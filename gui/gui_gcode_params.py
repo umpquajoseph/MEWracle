@@ -5,7 +5,7 @@ Fusion's Modify > Change Parameters, for scaffolds, in two tables that look
 the same and float over the picture one at a time:
 
   * **Parameters** -- one column per scaffold on the plate, every plain
-    scaffold setting a row. Change a cell, press Return (or leave it) and
+    scaffold setting a row. Change a cell, press Enter (or leave it) and
     that cell is written; the preview takes every change at once when you
     press Done (or Esc, or switch collector).
   * **Layer parameters** -- one scaffold, one column per LAYER. A cell shows
@@ -407,32 +407,23 @@ _TIPS = {
     "r_cells": "How many cells close around and along, and their size.",
 }
 
-#: the line under each table's title, by (mode, tube)
+#: the line under each table's title, by (mode, tube). Two lines at most:
+#: what a row, a dot count, a grade or Start X/Y means is in that control's
+#: own tooltip; this says only what no tooltip can: the picture takes the
+#: edits at Done (`_gcp_flush`), not per cell, and right-click has more.
 _HINTS = {
     ("scaffold", False):
-        "Every scaffold's settings, one column each. Change a value and "
-        "press Return: that scaffold is rebuilt in the picture. Right-click "
-        "a value to copy it to every scaffold, or to set it layer by layer. "
-        "Grade the spacing makes the pores grow across the scaffold or "
-        "from the bottom layer to the top. A dot count (·3) means that many layers "
-        "differ. Start X/Y is the footprint's lower-left corner, measured "
-        "from g-code zero.",
+        "One column per scaffold. The picture updates when you press Done. "
+        "Right-click a value to copy it to every scaffold or set it per layer.",
     ("layer", False):
-        "One column per layer. Grey values are the scaffold's; type a "
-        "different value to make that layer differ. To grade a value, type "
-        "it in the layers at both ends, then right-click a layer between "
-        "them and choose Grade. Layers outside the two, such as a sparse "
-        "base, keep their values. Right-click a value to put the "
-        "scaffold's back.",
+        "One column per layer; grey values are the scaffold's. Type a value "
+        "to make a layer differ. Right-click to grade or to undo it.",
     ("scaffold", True):
-        "Every scaffold's tube, one column each. Change a value and press "
-        "Return: that tube is rebuilt in the picture. Resolved is what "
-        "the software built. Right-click a value to copy it to every "
-        "scaffold. A dot count (·3) means that many layers differ.",
+        "One column per scaffold's tube. The picture updates when you press "
+        "Done. Right-click a value to copy it to every scaffold.",
     ("layer", True):
-        "One column per layer. Grey values are the scaffold's; type a "
-        "different value or pick another pattern to make that layer "
-        "differ. Right-click a value to put the scaffold's back.",
+        "One column per layer; grey values are the scaffold's. Type a value "
+        "or pick a pattern to make a layer differ. Right-click to undo it.",
 }
 
 #: how many per-layer changes the list under the scaffold table names
