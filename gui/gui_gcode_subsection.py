@@ -1308,7 +1308,8 @@ class _GcodeSubsectionMixin:
         source = lines
         import gui_preview
         sides = meta2.get("tube_sides") or gui_preview.PREVIEW_TUBE_SIDES
-        if panel._tubes_enabled() and gui_preview.tubes_fit(lines, sides):
+        if panel._tubes_enabled() and gui_preview.tubes_fit(
+                lines, sides, full=panel.full_tubes()):
             tube = vtk.vtkTubeFilter()
             tube.SetInputData(lines)
             base = max(meta2.get("tube_diameter", meta2["fiber_diameter"]) / 2.0, 1e-5)

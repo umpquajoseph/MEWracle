@@ -1066,7 +1066,8 @@ class ViewerPanel(ttk.Frame):
             # the viewer drew a coarser quality than the one asked for
             fn = getattr(self.app, "_render_stepped_down", None)
             if callable(fn):
-                fn(str(msg.get("asked") or ""), str(msg.get("shown") or ""))
+                fn(str(msg.get("asked") or ""), str(msg.get("shown") or ""),
+                   bool(msg.get("kept")))
         elif kind == "state":
             # keep the last one: it is the only window into what the CHILD actually
             # thinks it is showing (playhead, and for machine-live the reveal cursor
@@ -1681,6 +1682,12 @@ class ViewerPanel(ttk.Frame):
                      foreground=pal["hint"], font="MewBody")
         st.configure("ViewerCardGroup.TLabel", background=card,
                      foreground=pal["hint"], font="MewNavSection")
+        # a tick box on a card (the Simulation's "Lower the quality to fit
+        # memory"): the card behind it in every state, not the page's
+        st.configure("ViewerCard.TCheckbutton", background=card,
+                     foreground=pal["fg"], font="MewBody")
+        st.map("ViewerCard.TCheckbutton",
+               background=[("active", card), ("!active", card)])
         # the readout's -/+ steppers: ViewerBtn's look, with tight padding so a
         # value fits between them in the rail's width
         opts = ("font", "anchor", "background", "foreground", "borderwidth",

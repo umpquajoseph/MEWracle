@@ -388,9 +388,11 @@ def test_term_b_is_the_chord_below_the_circle():
 
 def test_the_span_free_ratio_is_the_plans():
     """Because both terms go as span^2 the ratio is
-    span-free, `chord/droop = sin^2(psi)/(8*R*c)` with `c = SAG_COEFF/diameter`.
-    Checked at psi = 90 on more than one mandrel, as phase 4's bar (b) asks."""
-    c = gf.SAG_COEFF / DIAM
+    span-free, `chord/droop = sin^2(psi)/(8*R*c)` with `c` the droop law's
+    coefficient, depth = c * span^2 (`gf.SAG_COEFF`; until 2026-12-02 the
+    built-in law was SAG_COEFF / diameter). Checked at psi = 90 on more than
+    one mandrel, as phase 4's bar (b) asks."""
+    c = gf.SAG_COEFF
     rows = []
     for radius in (0.75, 1.5, 11.0):
         cyl = CylinderFrame(radius)

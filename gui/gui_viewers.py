@@ -846,6 +846,11 @@ class _ViewerMixin:
                 faces = min(faces, int(render.split(":", 1)[1]))
             render = "tube:%d" % faces
         args += ["--render", render]
+        # the Simulation page's "Lower the quality to fit memory",
+        # unticked: draw the quality above, always
+        fit = getattr(self, "sim_fit_memory", None)
+        if fit is not None and not fit.get() and render.startswith("tube:"):
+            args.append("--keep-quality")
         # _SimMixin forwards the printhead-animator knobs here; the unoverridden
         # hook returns [] so the player launches on its own defaults.
         args += self._sim_play_args(path)

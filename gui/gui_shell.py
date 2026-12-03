@@ -24,6 +24,7 @@ import gui_curtain
 import gui_fonts
 import gui_form
 import gui_pagestack
+import gui_prefs
 import gui_physics_diagrams
 import gui_widgets
 import gui_tips
@@ -726,31 +727,61 @@ class _ShellMixin:
         st.bind("<Configure>", lambda e: st.configure(
             wraplength=max(1, e.width - 4)), add="+")
 
-    def _render_stepped_down(self, asked, shown):
+    def _render_stepped_down(self, asked, shown, kept=False):
         """The viewer drew `shown` instead of the Display quality asked for
-        (not enough free memory for `asked`). The box keeps the request, so
-        a smaller design gets it back; the line under it says what is on
-        screen."""
+        (`asked` did not fit the one memory rule, `draw_budget`). The box
+        keeps the request, so a smaller design gets it back; the line under
+        it is the rule's one line, and the button beside it draws the
+        quality asked anyway (`--keep-quality`, which always gets it).
+
+        `kept` is the viewer's old flag for a quality it was told to keep
+        and still could not; since the one rule (2026-12-02) a kept quality
+        is never stepped down, so it is never set."""
         lbl = getattr(self, "_sim_render_note_lbl", None)
         if lbl is None or not shown:
             return
-        # ...and how to still see the fibers: many stacked layers drawn as
-        # lines fill the picture, but the first layers and a close view do not
-        self._sim_render_note.set(
-            "Showing %s: %s needs more free memory than this computer has "
-            "now. To see single fibers, zoom in, or drag the timeline back "
-            "to the first layers." % (shown, asked or "the quality above"))
+        import draw_budget
+        self._sim_render_note.set(draw_budget.reduced_note("simulation"))
         lbl.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        btn = getattr(self, "_sim_full_btn", None)
+        if btn is not None:
+            btn.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self._sim_refit_foot()
+
+    def _sim_refit_foot(self):
+        """Re-place the Simulation's foot card after the readout grew or
+        shrank. The panel places that card at its requested height only on
+        a viewport resize (`_place_overlays`), so a note shown later was cut
+        off at the card's old height, with the button under it."""
+        panel = getattr(self, "_unified_panel", None)
+        fit = getattr(panel, "_place_overlays", None)
+        if callable(fit):
+            # measure first: an idle call alone could run before grid had
+            # sized the new rows, and placed the card at its old height
+            panel.after_idle(lambda: (panel.update_idletasks(), fit()))
+
+    def _sim_draw_full(self):
+        """"Draw full quality anyway" on the quality readout: untick "Lower
+        the quality to fit memory" (remembered) and re-open the
+        simulation at the quality asked."""
+        self.sim_fit_memory.set(False)
+        self._sim_fit_memory_chosen()
 
     def _render_note_clear(self):
         lbl = getattr(self, "_sim_render_note_lbl", None)
         if lbl is not None:
             self._sim_render_note.set("")
             lbl.grid_remove()
-        # the same note in the status line goes with it, or it names a
+        btn = getattr(self, "_sim_full_btn", None)
+        if btn is not None:
+            btn.grid_remove()
+        self._sim_refit_foot()
+        # the same note in the status line goes with it, or it speaks of a
         # quality the box no longer reads
+        import draw_budget
         st = getattr(self, "status", None)
-        if st is not None and str(st.get()).startswith("Large design: showing"):
+        if (st is not None
+                and str(st.get()) == draw_budget.reduced_note("simulation")):
             st.set("")
 
     def _sim_render_chosen(self):
@@ -760,6 +791,12 @@ class _ShellMixin:
         if panel is None or getattr(panel, "session", None) is None:
             return
         self.play_gcode(static=True)
+
+    def _sim_fit_memory_chosen(self):
+        """"Lower the quality to fit memory" ticked or unticked: remember
+        it, and re-open the simulation that is showing so it takes effect."""
+        gui_prefs.update(sim_fit_memory=bool(self.sim_fit_memory.get()))
+        self._sim_render_chosen()
 
     def _viewer_running_changed(self, role, running):
         """An embedded viewer opened or went idle (ViewerPanel._set_running)."""
@@ -1010,8 +1047,36 @@ class _ShellMixin:
                 quality, textvariable=self._sim_render_note,
                 style="ViewerCard.TLabel", wraplength=300, justify="left"),
                 "live")
+            # ...and the override for it, shown only beside that note
+            self._sim_full_btn = ttk.Button(
+                quality, text="Draw full quality anyway",
+                style="ViewerBtn.TButton", command=self._sim_draw_full)
+            add_tip(self._sim_full_btn,
+                    "Draw the Display quality asked for, without lowering it "
+                    "to fit memory. Remembered: it unticks “Lower "
+                    "the quality to fit memory” below.")
             self.sim_render.trace_add(
                 "write", lambda *_a: self._render_note_clear())
+            # The user's say over the step-down: ticked (the default), a
+            # design too large for the quality above under the one memory
+            # rule (`draw_budget`) is drawn coarser; unticked, it is drawn
+            # at the quality above, always (`--keep-quality`).
+            # Remembered across sessions (gui_prefs), not part of a preset.
+            fit_tip = ("Ticked, a design too large for the Display quality "
+                       "is drawn at a coarser one, the same way every time, "
+                       "and the computer keeps room for everything "
+                       "else.\n\nUntick it to always draw the quality you "
+                       "chose. If a design is too large for the computer, "
+                       "the viewer then closes; the app stays open.")
+            self.sim_fit_memory = tk.BooleanVar(
+                value=bool(gui_prefs.get("sim_fit_memory", True)))
+            fit = gui_form.mark(ttk.Checkbutton(
+                quality, text="Lower the quality to fit memory",
+                variable=self.sim_fit_memory,
+                style="ViewerCard.TCheckbutton",
+                command=self._sim_fit_memory_chosen), "field")
+            fit.grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+            add_tip(fit, fit_tip)
             # A new quality applies at once to the simulation that is open.
             # It used to wait for Open simulation, so a reader who picked
             # Fibers (fast) kept looking at the old picture and the old note.

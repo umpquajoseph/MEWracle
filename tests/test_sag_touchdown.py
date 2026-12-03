@@ -71,8 +71,9 @@ _LAW_TOL = 1e-5
 
 
 def _c(mult=1.0):
-    """The shipped law's coefficient: depth = c * span**2 (SAG_DIAM_EXP = 1)."""
-    return gtf.SAG_COEFF * mult / _D ** gtf.SAG_DIAM_EXP
+    """The shipped law's coefficient: depth = c * span**2 (paper Eq 7, no
+    diameter term)."""
+    return gtf.SAG_COEFF * mult
 
 
 def _bridge(mult=1.0, res=_RES, engine="exact", stage=None):

@@ -250,7 +250,7 @@ def bundle_from_depo(depo_path, fallback_diameter=0.0, expect=None) -> GeometryB
     Raises `DepoMismatch` when the cache is unreadable/corrupt, or when `expect`
     (a dict of required meta flags, e.g. {"transformed": 1.0}) is given and any flag
     disagrees -- so a caller demanding a PHYSICS deposition never silently gets a
-    plain geometric-sag cache (or vice-versa).
+    plain (no-physics) cache (or vice-versa).
 
     Radius source, priority order: dynamic diameter-by-time -> per-fibre base
     diameter (`load_depo_pdia`) -> `fallback_diameter` (the nominal)."""

@@ -621,12 +621,42 @@ class _GcodeTwoDesignsMixin:
         if hasattr(self, "_gce_design_regen"):
             self._gce_design_regen()
 
+    def _gce_designer_put_back(self, keep, keep_n, keep_m, always=False):
+        """The designer's own design, as `_gce_preset_scope` found it.
+        `always`: its scaffold count is set even when unchanged (a Load,
+        whose count trace re-settles the designer's scaffold rail)."""
+        for n, val in keep_m.items():
+            try:
+                if getattr(self, n).get() != val:
+                    getattr(self, n).set(val)
+            except tk.TclError:
+                pass
+        for v, vals in zip(self.scaf_vars, keep):
+            for k, val in vals.items():
+                try:
+                    if v[k].get() != val:
+                        v[k].set(val)
+                except (AttributeError, tk.TclError):
+                    pass
+        if always or self.s_count.get() != keep_n:
+            self.s_count.set(keep_n)
+
     @contextlib.contextmanager
-    def _gce_preset_scope(self):
+    def _gce_preset_scope(self, load=True):
         """The page's Presets panel: Load / Save / Update act on the
         PAGE's design. The designer's vars carry it for the duration (so the
         plain preset code and its widget syncs run unchanged), then the
-        designer gets its own design back."""
+        designer gets its own design back.
+
+        `load=False` is a Save, an Update or Ctrl+S: the scope only READS
+        the page's design. Nothing comes back to the page and no picture is
+        marked stale, so a save leaves the design and its picture exactly as
+        they were. Reported: saving a 30-layer design rebuilt its preview
+        and the new picture was worse. The way back for a Load re-sets the
+        page's count, follows the designer's widgets and regenerates, which
+        marks every picture stale (`_pv_all_dirty`): the live picture is
+        rebuilt on the memory then free, and an export-quality or generated
+        picture on show is dropped for the live one."""
         keep = [{k: x.get() for k, x in v.items()
                  if k not in _NOT_DESIGN and _is_value(x)}
                 for v in self.scaf_vars]
@@ -634,6 +664,11 @@ class _GcodeTwoDesignsMixin:
         # the tube: page scaffold 1's goes in, so a Save writes it as m.*
         names = TUBE_KEYS + ("m_copies",) if hasattr(self, "m_family") else ()
         keep_m = {n: getattr(self, n).get() for n in names}
+        # a read: the designer's vars change and change back, and no
+        # picture is to follow either change
+        quiet = getattr(self, "_pv_suppress", False)
+        if not load:
+            self._pv_suppress = True
         self._scaf_grow(self._gce_scaffold_count())
         self._gce_copy_vars(self.gce_scaf_vars, self.scaf_vars)
         self.s_count.set(self.gce_s_count.get())
@@ -641,6 +676,18 @@ class _GcodeTwoDesignsMixin:
         self._gce_in_preset_scope = True
         self._gce_tube_take = False
         self._gce_scope_count = None
+        if not load:
+            try:
+                yield
+            finally:
+                self._gce_in_preset_scope = False
+                self._gce_tube_take = False
+                self._gce_scope_count = None
+                try:
+                    self._gce_designer_put_back(keep, keep_n, keep_m)
+                finally:
+                    self._pv_suppress = quiet
+            return
         try:
             yield
         finally:
@@ -658,20 +705,7 @@ class _GcodeTwoDesignsMixin:
             if self._gce_tube_take:
                 self._gce_tube_from_designer()
             self._gce_tube_take = False
-            for n, val in keep_m.items():
-                try:
-                    if getattr(self, n).get() != val:
-                        getattr(self, n).set(val)
-                except tk.TclError:
-                    pass
-            for v, vals in zip(self.scaf_vars, keep):
-                for k, val in vals.items():
-                    try:
-                        if v[k].get() != val:
-                            v[k].set(val)
-                    except (AttributeError, tk.TclError):
-                        pass
-            self.s_count.set(keep_n)
+            self._gce_designer_put_back(keep, keep_n, keep_m, always=True)
             self._gce_designer_follow()
             self._gce_after_page_load()
 

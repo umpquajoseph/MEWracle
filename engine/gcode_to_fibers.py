@@ -1879,15 +1879,21 @@ def decimate_keep(points, tol, radius=0.0):
         else:
             rad = None
 
+    def span_err(lo, hi):
+        e = _span_max_dist(pts, lo, hi)
+        if r > 0.0:
+            e = e + r * _span_max_turn(seg_unit, pts, lo, hi)
+        if rad is not None:
+            e = e + _span_max_rdev(rad, cum, lo, hi)
+        return e
+
     keep = np.arange(n, dtype=np.int64)
+    d = None
     for p in range(_DECIMATE_MAX_PASSES):
         if len(keep) < 3:
             break
-        d = _span_max_dist(pts, keep[:-2], keep[2:])
-        if r > 0.0:
-            d = d + r * _span_max_turn(seg_unit, pts, keep[:-2], keep[2:])
-        if rad is not None:
-            d = d + _span_max_rdev(rad, cum, keep[:-2], keep[2:])
+        if d is None:
+            d = span_err(keep[:-2], keep[2:])
         cand = d <= tol                                  # interior t -> keep[t+1]
         if not cand.any():
             break
@@ -1903,7 +1909,23 @@ def decimate_keep(points, tol, radius=0.0):
                 break
         drop = np.zeros(len(keep), dtype=bool)
         drop[1:-1] = sel
-        keep = keep[~drop]
+        # Carry each span's error into the next pass where the span is
+        # unchanged: a triple whose ends were adjacent before this pass's drops
+        # spans the same original points, so it measures the same, bit for
+        # bit. Only spans a drop widened are measured again. Same kept points
+        # as measuring every span every pass, at a fraction of the work once
+        # the straight runs are gone (9.2 s -> see the commit for the bench).
+        old = np.flatnonzero(~drop)
+        keep = keep[old]
+        if len(keep) < 3:
+            break
+        same = (old[2:] - old[:-2]) == 2
+        nd = np.empty(len(keep) - 2, dtype=np.float64)
+        nd[same] = d[old[:-2][same]]
+        redo = ~same
+        if redo.any():
+            nd[redo] = span_err(keep[:-2][redo], keep[2:][redo])
+        d = nd
     return keep
 
 
@@ -2029,34 +2051,29 @@ def disk_prism_mesh(cx, cy, radius, zmin, zmax, vert_offset, segments=64):
 # what lets a single-layer print sag.
 
 # Between two supports the centreline sags as a downward parabola whose midspan
-# depth grows with the SQUARE of the span (self-weight bridging:
-# depth = SAG_COEFF * span**2 / diameter, times the user's sag_multiplier), so the
-# sag scales with pore size on its own. The droop is NOT artificially capped: it is
-# bounded only by the fibre coming to rest on what is below it, or settling onto
-# the bed where there is nothing under the span. The three constants below are the
-# calibration; the only user control is the dimensionless `sag_multiplier`.
+# depth grows with the SQUARE of the span: paper Eq (7), depth = SAG_COEFF *
+# span**2 with no diameter term, times the user's sag_multiplier. The droop is NOT
+# artificially capped: it is bounded only by the fibre coming to rest on what is
+# below it, or settling onto the bed where there is nothing under the span.
+#
+# SAG_COEFF and SAG_SPAN_EXP are NOT defined here. They come from `droop_law`, the
+# one place the physics `Calibration` defaults read too, so the solver's built-in
+# law and the paper's law at default calibration are one law by construction.
+# Until 2026-12-02 this module carried its own, 0.01 * span**2 / d, which drooped
+# a 10 um fibre 2.9 times deeper and was what every path that installed no law
+# used (`droop_law`'s docstring has the history).
 
-#   SAG_COEFF      base droop strength; /diameter keeps the sag-to-span ratio
-#                  scale-free. 0.01 recalibrates the droop so multiplier 1.0
-#                  matches what the old 0.02 coefficient gave at 0.5.
 #   SAG_STEP_D     droop sampling step, in diameters, at multiplier 1. The sag
 #                  parabola has span-INDEPENDENT curvature (d2z/ds2 = 8*SAG_COEFF
-#                  *mult/diameter), so a fixed arc-length step resolves it equally
-#                  at any pore size. Scaled finer as the multiplier grows.
+#                  *mult), so a fixed arc-length step resolves it equally at any
+#                  pore size. Scaled finer as the multiplier grows. The chord
+#                  error it leaves is 9 * SAG_COEFF * d diameters: 0.03 d at a
+#                  10 um fibre, 0.1 d at 30 um.
 #   CREST_RADIUS_D crest-rounding radius, in diameters, for the bend a stiff
 #                  fibre makes as it drapes over the one below (_round_crests).
-SAG_COEFF = 0.01
+from droop_law import SAG_COEFF, SAG_SPAN_EXP  # noqa: E402
 SAG_STEP_D = 3.0
 CREST_RADIUS_D = 1.0
-
-# Exponents of the droop law. depth = SAG_COEFF * mult * span**SAG_SPAN_EXP
-# / diameter**SAG_DIAM_EXP. Named constants so the law can be re-fitted to real
-# sag measurements by changing these four numbers alone -- nothing else in the
-# solver assumes a particular power. SAG_STEP_D's constant-curvature argument
-# holds only while SAG_SPAN_EXP == 2; if a fit changes it, revisit the sampling
-# step in apply_sag.
-SAG_SPAN_EXP = 2.0
-SAG_DIAM_EXP = 1.0
 
 # Periodic sag reset (see `_SagState.maybe_reset`). Real prints show the deposited
 # fibres lying straight again every so many layers, with droop re-accumulating from
@@ -2173,22 +2190,26 @@ def crest_extent(span, free, eff, diameter, dh=0.0):
 def sag_depth(span, diameter, sag_multiplier=1.0):
     """Free midspan droop of a fiber bridging an unsupported `span` (mm).
 
-    The self-weight bridging law, isolated in one place so a calibration from
-    real sag data can replace it without touching the solver:
+    Paper Eq (7) at the shipped calibration, the solver's built-in law:
 
-        depth = SAG_COEFF * sag_multiplier
-                * span**SAG_SPAN_EXP / diameter**SAG_DIAM_EXP
+        depth = SAG_COEFF * sag_multiplier * span**SAG_SPAN_EXP
+
+    with both constants from `droop_law`, the same numbers
+    `mew_physics.Calibration` defaults to -- so this IS
+    `MEWModel.bridge_sag_depth` at the default calibration. `diameter` is part
+    of the droop-law contract every law shares and is unused here: the paper's
+    law asserts no diameter dependence (`Calibration.sag_diam_exp` = 0).
 
     This is the FREE droop (before the fiber comes to rest on whatever is
     beneath it); the solver clamps it onto the structure below afterwards.
     `span` may be a scalar or a numpy array; returns the same shape."""
-    return (SAG_COEFF * sag_multiplier
-            * np.power(span, SAG_SPAN_EXP) / diameter ** SAG_DIAM_EXP)
+    return SAG_COEFF * sag_multiplier * np.power(span, SAG_SPAN_EXP)
 
 
 # Optional droop-law seam, identity-by-default like `_FIBER_TRANSFORM`. None ->
-# the built-in GEOMETRIC `sag_depth` (byte-identical). The physics layer installs
-# a grounded tensioned-thread law via `set_sag_law`; the batch solver AND the live
+# the built-in `sag_depth`, the paper's law at the shipped c. The physics layer
+# installs the rig calibration's law via `set_sag_law` (the same law, with a c
+# the user may have edited on the Physics card); the batch solver AND the live
 # `_SagState` march both read it through `_sag_law`, so a SINGLE install reshapes
 # the exported scaffold and the real-time re-lay alike. No physics import here --
 # the seam is a plain callable.
@@ -2196,17 +2217,18 @@ _SAG_LAW = None
 
 
 def set_sag_law(law):
-    """Install the droop law the sag solver uses (None -> geometric `sag_depth`).
-    Mirror of `set_fiber_transform`: a module global so it threads through `main`,
-    `apply_sag`, and the live `_SagState` march without per-call plumbing.
-    The physics callers (`mew_export`, `gcode_player`) set it; the plain CLI does not."""
+    """Install the droop law the sag solver uses (None -> the built-in `sag_depth`,
+    the paper's law at the shipped c). Mirror of `set_fiber_transform`: a module
+    global so it threads through `main`, `apply_sag`, and the live `_SagState`
+    march without per-call plumbing. The physics callers (`mew_export`,
+    `gcode_player`) set it from the run's calibration; the plain CLI does not."""
     global _SAG_LAW
     _SAG_LAW = law
 
 
 def _sag_law(span, diameter, sag_multiplier=1.0):
-    """The droop law currently in force: the installed physical law if any, else
-    the geometric `sag_depth`. Same (span, diameter, sag_multiplier) contract;
+    """The droop law currently in force: the installed calibrated law if any, else
+    the built-in `sag_depth`. Same (span, diameter, sag_multiplier) contract;
     `span` may be scalar or array. Every droop in the solver goes through here so
     a single install switches the whole pipeline (batch export + live march)."""
     if _SAG_LAW is None:
@@ -7061,13 +7083,13 @@ class _SagState:
             def span_depth(a, b, hL, hR, span, k=None):
                 # Self-weight droop of a bridge grows with the SQUARE of its
                 # span (a uniformly loaded strand hangs as a parabola), so the
-                # midspan deflection is SAG_COEFF * span**2 / diameter, scaled by
-                # the user's sag_multiplier. The droop is NOT clamped: where it is
-                # deep enough to reach the structure below, the rest-on-top step
-                # after this (maximum(z_par, floor_arc)) stops it there -- a
-                # physical contact, not an artificial cap -- and where there is
-                # nothing under the span it simply settles onto the bed (the
-                # floor). The /diameter keeps the sag-to-span ratio scale-free.
+                # midspan deflection is the droop law in force (`_sag_law`: paper
+                # Eq (7), c * span**2), scaled by the user's sag_multiplier. The
+                # droop is NOT clamped: where it is deep enough to reach the
+                # structure below, the rest-on-top step after this
+                # (maximum(z_par, floor_arc)) stops it there -- a physical
+                # contact, not an artificial cap -- and where there is nothing
+                # under the span it simply settles onto the bed (the floor).
                 depth = _sag_law(span, diameter, sag_multiplier)
                 if curved:
                     depth = depth + fib.curved_extra(
@@ -7216,7 +7238,7 @@ class _SagState:
             # --- output samples: backbone + per-span parabola points --------- #
             # Each span is sampled at a fixed arc step (the well-tested density),
             # BUT a span that does not actually droop is skipped entirely. The free
-            # parabola dives SAG_COEFF*mult*span^2/d below the chord, yet the fibre
+            # parabola dives _sag_law(span) below the chord, yet the fibre
             # then rests on whatever is beneath, so the EFFECTIVE sagitta is
             # bounded by the drop from the support chord to the bed. Below the
             # sampling tolerance the span lies flat and its linear chord is already
@@ -7533,9 +7555,9 @@ def apply_sag(paths, diameter, *, sag_multiplier=1.0,
               layer_by_deposition=False, frame=None, progress=None,
               world=False, _banded=False):
     """Return sagged polylines for each input fiber (see the module section above).
-    The droop comes from geometry alone -- span between crossover supports and fibre
-    diameter, via SAG_COEFF -- with no per-run tuning and no cap: it is bounded by
-    the fibre coming to rest on what is below.
+    The droop comes from the span between crossover supports alone, via the droop
+    law in force (`_sag_law`: paper Eq (7), c * span**2) -- with no per-run tuning
+    and no cap: it is bounded by the fibre coming to rest on what is below.
 
     sag_multiplier: the one user control, a dimensionless scale on the droop (the
       output sampling step auto-tightens with it). point_times: parallel (N,) print
@@ -8468,7 +8490,12 @@ _DEPO_DECIM_RULE = 2
 # lifted a dynamic-diameter fibre by the nominal radius; it now lifts each point
 # by its own, as `bed_at` does. Same g-code, same flags, so a generation-9
 # `.depo` would keep thick sections sunk into the bed and thin ones floating.
-_DEPO_CACHE_GENERATION = 10
+#
+# 10 -> 11: ONE DROOP LAW. The built-in law a run with no installed law droops
+# by (`phys_sag` 0 in this key) is now the paper's c * span**2 instead of the
+# geometric 0.01 * span**2 / d. Same g-code, same flags, so a generation-10
+# `.depo` with `phys_sag` 0 would keep the old, 2.9x deeper droop at 10 um.
+_DEPO_CACHE_GENERATION = 11
 
 
 def _depo_cache_meta(diameter, no_sag, sag_multiplier, self_crossings=True,

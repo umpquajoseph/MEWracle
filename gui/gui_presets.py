@@ -1097,7 +1097,11 @@ class _PresetsMixin(_RevertMixin):
         """Snapshot the persisted vars that belong to `kind`. File-path boxes
         aren't in _persist_map, so they're excluded for free."""
         keys = self._keys_for_kind(kind)
-        return {k: w.get() for k, w in self._persist_map().items() if k in keys}
+        snap = {k: w.get() for k, w in self._persist_map().items() if k in keys}
+        # the preview's Sagging / 3-D tubes boxes as the user left them, not
+        # as the one memory rule unticked them (`_pv_saved_boxes`)
+        keep = getattr(self, "_pv_saved_boxes", None)
+        return keep(snap) if callable(keep) else snap
 
     #: where a design (scaffold) preset keeps its copy of the Physics page
     DESIGN_PHYSICS_KEY = "_physics"

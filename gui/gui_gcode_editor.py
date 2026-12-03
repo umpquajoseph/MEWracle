@@ -36,7 +36,6 @@ G-code text tab."""
 
 from gui_common import *
 
-import difflib
 import json
 import math
 import queue
@@ -51,6 +50,7 @@ import numpy as np
 import gui_fonts
 import gui_form
 import gui_widgets
+import line_diff
 from gui_preview import PREVIEW_DISABLED_STATUS, PREVIEW_POLL_MS
 from gui_tips import add_tip
 
@@ -179,6 +179,14 @@ def _whole_lines(lines):
 # ---------------------------------------------------------------------------
 # the editor widget
 # ---------------------------------------------------------------------------
+
+def _drawn_unsagged(meta):
+    """Whether a live picture was drawn without the sag it asked for: the
+    drape refused the text (`sag_refused`), or the one memory rule skipped
+    it (`sag_skipped`). Generate's own solved result replaces such a picture
+    when it is of the same text (`_gce_result_try`)."""
+    return bool(meta.get("sag_refused") or meta.get("sag_skipped"))
+
 class GcodeEditor(ttk.Frame):
     """A g-code text editor: a line-number gutter with change marks, the text,
     both scrollbars, an inline Find / Replace bar and an inline Go-to-line bar.
@@ -1078,31 +1086,40 @@ class GcodeEditor(ttk.Frame):
         self._find_msg.set(f"Replaced {n}." if n else "No matches.")
 
 
+_RE_G0 = re.compile(r"^\s*G0\b")
+
+
 def _line_renumber(src, dst):
     """int array: 1-based line of `src` -> its line in `dst`, where `dst` is
     `src` through the output options (travels respelled G1, layer Z lines
-    dropped). A dropped line takes the line before it."""
+    dropped). A dropped line takes the line before it.
+
+    The diff is difflib's, line for line (`line_diff.opcodes`): difflib
+    itself took 37 s on a 100-layer scaffold's 200,000 lines, and the
+    picture waited for it."""
     def norm(t):
-        return [re.sub(r"^\s*G0\b", "G1", ln.strip())
-                for ln in t.split("\n")]
+        return [_RE_G0.sub("G1", s) if s.startswith("G0") else s
+                for s in (ln.strip() for ln in t.split("\n"))]
     a, b = norm(src), norm(dst)
     to = np.zeros(len(a) + 2, np.int64)
-    for tag, i0, i1, j0, j1 in difflib.SequenceMatcher(
-            None, a, b, autojunk=False).get_opcodes():
+    for tag, i0, i1, j0, j1 in line_diff.opcodes(a, b):
+        if tag == "equal":
+            to[i0 + 1:i1 + 1] = np.arange(j0 + 1, j1 + 1)
+            continue
         # a changed run pairs its lines in order, but never with a line
         # that is only a comment: `dst` has the export's own (the layer
         # markers, the start block's notes) and `src` has none, so pairing
         # with them put the lead-in move on `;LAYER_COUNT:20`, two lines up,
-        # and clicking the lead-in lit nothing
+        # and clicking the lead-in lit nothing. Lines past the pairs take
+        # the run's last line.
         js = [j for j in range(j0, j1) if b[j] and b[j][0] not in ";("] \
             if tag == "replace" else []
         js = js or list(range(j0, j1))
-        for k in range(i1 - i0):
-            to[i0 + k + 1] = (js[k] + 1 if k < len(js)
-                              else max(j0 + (j1 - j0), 1))
-    for i in range(1, len(to)):
-        if to[i] == 0:
-            to[i] = to[i - 1] or 1
+        n = min(len(js), i1 - i0)
+        to[i0 + 1:i0 + 1 + n] = np.asarray(js[:n], np.int64) + 1
+        to[i0 + 1 + n:i1 + 1] = max(j1, 1)
+    for i in np.flatnonzero(to[1:] == 0) + 1:
+        to[i] = to[i - 1] or 1
     return to
 
 
@@ -1131,8 +1148,7 @@ def diff_marks(base_lines, lines):
     if max(len(old), len(new)) > _DIFF_MAX_MIDDLE:
         ops = [("replace", 0, len(old), 0, len(new))]
     else:
-        ops = difflib.SequenceMatcher(None, old, new,
-                                      autojunk=False).get_opcodes()
+        ops = line_diff.opcodes(old, new)
     for tag, i0, i1, j0, j1 in ops:
         if tag == "equal":
             continue
@@ -1346,10 +1362,20 @@ class _GcodeEditorMixin:
         self._gce_disp = self._build_gce_display(page)
         # a small status box in the bottom-left corner
         self.gce_corner_var = tk.StringVar(value="Press G for the g-code")
-        self._gce_corner = ttk.Label(page, textvariable=self.gce_corner_var,
-                                     style="Hint.TLabel", padding=(8, 3),
-                                     borderwidth=1, relief="solid")
-        gui_form.mark(self._gce_corner, "live")
+        # the box and, beside its words, "Draw full quality anyway" while the
+        # picture is reduced by the one memory rule (`_gce_pv_full_btn_sync`)
+        self._gce_corner = ttk.Frame(page)
+        lbl = ttk.Label(self._gce_corner, textvariable=self.gce_corner_var,
+                        style="Hint.TLabel", padding=(8, 3),
+                        borderwidth=1, relief="solid")
+        lbl.pack(side="left", fill="y")
+        gui_form.mark(lbl, "live")
+        import draw_budget
+        import gui_preview
+        self._gce_full_btn = ttk.Button(
+            self._gce_corner, text=draw_budget.FULL_BUTTON,
+            command=self._gce_pv_full_quality_on)
+        add_tip(self._gce_full_btn, gui_preview.FULL_QUALITY_TIP)
         pv = getattr(self, "_gce_pv_panel", None)
         if pv is not None:
             pv._status_var.trace_add(
@@ -1846,6 +1872,36 @@ class _GcodeEditorMixin:
         gui_revert.skip(disp)
         return disp
 
+    def _gce_pv_full_btn_sync(self, show):
+        """"Draw full quality anyway" beside the status box's words, while
+        the picture is reduced by the one memory rule and full quality was
+        not asked for yet (`PreviewPanel.reduced`). The Scaffold designer
+        and the Simulation offer the same button in the same words."""
+        btn = getattr(self, "_gce_full_btn", None)
+        if btn is None:
+            return
+        if show and not btn.winfo_manager():
+            btn.pack(side="left", padx=(6, 0))
+        elif not show and btn.winfo_manager():
+            btn.pack_forget()
+        else:
+            return
+        self._gce_layout_soon()
+
+    def _gce_pv_full_quality_on(self):
+        """The button: rebuild the picture at full quality, sag and every
+        tube, whatever it costs, and keep asking for it for the rest of the
+        session, on every preview page (`_pv_full_quality_on`). Nothing is
+        reduced after it: if the build runs the computer out of memory, it
+        was asked for."""
+        on = getattr(self, "_pv_full_quality_on", None)
+        if on is not None:
+            on()
+            return
+        self._pv_full_quality = True
+        self._gce_pv_full_btn_sync(False)
+        self._gce_pv_schedule(now=True, force=True)
+
     def _gce_corner_refresh(self):
         """The corner box: the picture's status when it has one, else the
         one hint the page keeps on screen."""
@@ -1853,6 +1909,10 @@ class _GcodeEditorMixin:
         st = pv._status_var.get().strip() if pv is not None else ""
         self.gce_corner_var.set(st or ("Press G for the g-code"
                                        if not self._gce_code_shown else ""))
+        # the override follows the picture, whoever reduced it: its build,
+        # or the panel drawing its tubes as lines
+        if pv is not None:
+            self._gce_pv_full_btn_sync(pv.reduced())
         self._gce_layout_soon()
 
     # ------------------------------------------------------------------ #
@@ -2386,7 +2446,7 @@ class _GcodeEditorMixin:
 
     def _on_tab_changed(self, _event=None):
         # Out of sight, the picture gives back its tubes before anything the
-        # switch starts (Simulation's viewer) sizes itself to free memory.
+        # switch starts (Simulation's viewer) is drawn.
         panel = getattr(self, "_gce_pv_panel", None)
         if panel is not None and hasattr(panel, "hold_mesh"):
             panel.hold_mesh(not self._gce_page_shown())
@@ -2581,6 +2641,8 @@ class _GcodeEditorMixin:
         """Run the designer's argv in a subprocess of its own -- never
         `self.proc`, which belongs to Generate."""
         self._gce_stop_regen()
+        # the picture building now draws the text this one replaces
+        self._gce_pv_void_now()
         self.gce_link_var.set("This page's design · updating…")
         creationflags = 0x08000000 if IS_WINDOWS else 0
         try:
@@ -2617,6 +2679,11 @@ class _GcodeEditorMixin:
                     continue                    # overtaken by a newer one
                 self._gce_regen = None
                 self._gce_regen_done(job, code, log)
+                if self._gce_pv_after is None:
+                    # no picture asked of what came out (the same text, a
+                    # text held for the user, or none at all): the one this
+                    # regeneration stopped is drawn again
+                    self._gce_pv_refresh_if_stale()
         except queue.Empty:
             pass
         if self._gce_regen is not None:
@@ -2755,7 +2822,9 @@ class _GcodeEditorMixin:
         if getattr(self, "_pv_suppress", False) or not hasattr(self, "gce"):
             return
         # an app-wide input of the picture moved (`_pv_all_dirty`): the
-        # picture is stale even when the text it regenerates to is not
+        # picture is stale even when the text it regenerates to is not, and
+        # the one building now was asked with the old value
+        self._gce_pv_void_now()
         self._gce_pv_missed = True
         if not self._gce_page_shown():
             return
@@ -3427,9 +3496,15 @@ class _GcodeEditorMixin:
         # the radii ride with the times, so one mask thins all three alike
         rider = (ptimes if radii is None else
                  [np.column_stack([t, r]) for t, r in zip(ptimes, radii)])
-        paths, rider, thin_bound = gui_preview.thin_for_display(
-            paths, rider, max_bound=max(gui_preview._DISPLAY_STEP_MM,
-                                        2.0 * diameter))
+        # the one memory rule (`draw_budget`): the export's own sag is the
+        # point of this picture, so it is never skipped; tubes that do not
+        # fit are drawn as lines
+        paths, rider, thin_bound, _lod, draw_as = gui_preview.fit_for_drawing(
+            paths, rider, options.get("tube_sides"), lod=False,
+            full=bool(options.get("full_quality")
+                      or options.get("full_tubes")),
+            held=int(options.get("held_bytes") or 0),
+            max_bound=max(gui_preview._DISPLAY_STEP_MM, 2.0 * diameter))
         if radii is None:
             ptimes = rider
         else:
@@ -3453,6 +3528,12 @@ class _GcodeEditorMixin:
                          flavor=options.get("preview_flavor", "klipper")),
                      tube_sides=options.get("tube_sides"),
                      export_quality=True,
+                     # the export's own sag, never skipped here
+                     sag_skipped=False,
+                     draw_as=draw_as,
+                     reduced_by=(None if draw_as == "tubes" else
+                                 "lines" if thin_bound is None else "thin"),
+                     full_quality=bool(options.get("full_quality")),
                      decimated=thin_bound is not None, thin_bound=thin_bound,
                      n_pts=int(sum(len(p) for p in paths)))
         # The live overlay is already in plate coordinates, at the zero the
@@ -3506,7 +3587,7 @@ class _GcodeEditorMixin:
             return
         shown, depo, gcode = res
         meta = full[1] or {}
-        if (not meta.get("sag_refused") or meta.get("export_quality")
+        if (not _drawn_unsagged(meta) or meta.get("export_quality")
                 or shown != self.gce.get_text() or not os.path.isfile(depo)
                 or getattr(self, "_gce_eq_proc", None) is not None
                 or getattr(self, "_gce_result_busy", False)):
@@ -3517,6 +3598,7 @@ class _GcodeEditorMixin:
             options = {}
         basis = dict(meta)
         basis.pop("sag_refused", None)
+        basis.pop("reduced_by", None)
         self._gce_result_busy = True
         panel.set_status("Drawing the generated result…")
         box = {}
@@ -3610,6 +3692,17 @@ class _GcodeEditorMixin:
         return (self._gce_pv_missed
                 or self._gce_pv_key_now() != getattr(self, "_gce_pv_sent", None))
 
+    def _gce_pv_void_now(self):
+        """A parameter of the picture moved: the build in flight, and a job
+        still waiting for the worker, can only draw what is being replaced.
+        They stop at their next stage (`_gce_pv_loop`'s `stop`), and the
+        picture is marked stale, so it is drawn anew even when what replaces
+        it is the same text (`_gce_regen_tick`)."""
+        if getattr(self, "_gce_pv_active", False) \
+                or getattr(self, "_gce_pv_mail", None) is not None:
+            self._gce_pv_void = self._gce_pv_gen
+            self._gce_pv_missed = True
+
     def _gce_pv_refresh_if_stale(self):
         """Redraw when the picture was drawn from another text or another
         zero, or a redraw was missed while the page was hidden, unless a
@@ -3683,6 +3776,21 @@ class _GcodeEditorMixin:
             1 if now else _PREVIEW_IDLE_MS,
             lambda: self._gce_pv_kick(force=force))
 
+    def _gce_pv_make_room(self, panel, options):
+        """Before a picture is built: tell the build what the one on screen
+        holds (`draw_budget.budget_bytes`'s `held`), and hand it
+        `make_room`, which the build (on its worker) calls when its drape
+        needs the room the picture's tubes hold: the next `_gce_pv_tick`
+        gives them back (`PreviewPanel.release_tubes`, the picture shows
+        centrelines until the new one lands) and the build carries on."""
+        options["held_bytes"] = panel.drawn_bytes()
+
+        def make_room(wait_s=15.0):
+            done = threading.Event()
+            self._gce_pv_room_ask = done
+            done.wait(wait_s)
+        options["make_room"] = make_room
+
     def _gce_pv_kick_now(self):
         self._gce_pv_schedule(now=True, force=True)
 
@@ -3698,6 +3806,12 @@ class _GcodeEditorMixin:
         if not self._gce_page_shown():
             # drawn when the page shows again (`_gce_pv_refresh_if_stale`)
             self._gce_pv_missed = self._gce_pv_missed or draw
+            return
+        if draw and not force and getattr(self, "_gce_regen", None) is not None:
+            # a regeneration is making the text this would draw over: its
+            # picture comes when that text lands (`_gce_regen_tick`)
+            self._gce_pv_missed = True
+            panel.set_status("updating…")
             return
         if draw and not force and getattr(self, "_run_in_flight",
                                           lambda: False)():
@@ -3729,6 +3843,8 @@ class _GcodeEditorMixin:
             options = self._gce_pv_options()
         except Exception:  # noqa: BLE001 -- a half-typed field: no physics
             options = {}
+        if draw:
+            self._gce_pv_make_room(panel, options)
         doc = self._gce_doc
         dia = doc.get("diameter") or self._gce_designer_diameter()
         arc = self._gce_pv_arc(options)
@@ -3798,6 +3914,12 @@ class _GcodeEditorMixin:
         """The worker's options for the picture. `"after"`, when given, runs
         on the worker with the build's meta (`gui_gcode_calibrate`)."""
         options = self._pv_snapshot_options(0)
+        # the one memory rule's switches (`draw_budget`): "Draw full quality
+        # anyway", once pressed, and "Reduce detail away from the camera"
+        quality = getattr(self, "_pv_quality_options", None)
+        options.update(quality() if quality is not None else {
+            "full_quality": bool(getattr(self, "_pv_full_quality", False)),
+            "lod": True})
         # the picture's own facets (Settings > Quality > Live preview), not the
         # export's: "Preview at export quality" swaps the export's in
         # (`_gce_export_preview_args`)
@@ -3899,12 +4021,23 @@ class _GcodeEditorMixin:
             adopt = None
             paths = meta = err = None
 
+            def stop(gen=gen):
+                # a newer job in the mail, or a parameter moved since this
+                # one was sent (`_gce_pv_void_now`): this picture would be
+                # thrown away on landing, so the build stops
+                return (self._gce_pv_mail is not None
+                        or getattr(self, "_gce_pv_void", 0) >= gen)
+
             def stage(words, gen=gen):
                 # the build's stage, for the window's progress line; a plain
-                # attribute, read there, written only here
+                # attribute, read there, written only here. Each stage starts
+                # by asking `stop`, so every stage of the build can end it
+                # (the builders call this at theirs, as `on_stage`)
+                if stop():
+                    raise BuildSuperseded("a newer edit replaced this build")
                 self._gce_pv_stage = (gen, words)
-            stage("reading the g-code")
             try:
+                stage("reading the g-code")
                 text = source()
                 if isinstance(text, tuple):
                     text, adopt = text
@@ -3914,11 +4047,6 @@ class _GcodeEditorMixin:
                     if "build" in tube:     # a tube with its own builder
                         paths, meta = tube["build"](text, path)
                     else:
-                        # a newer job in the mail: this picture would be
-                        # thrown away on landing, so the build may stop
-                        def stop():
-                            return self._gce_pv_mail is not None
-
                         def sink(tp, tmeta, gen=gen):
                             # the commanded tube, up while relay and drape run
                             if not stop():
@@ -3940,20 +4068,25 @@ class _GcodeEditorMixin:
                         text, path, shown,
                         frame=meta.get("frame")
                         or mew_frame.CylinderFrame(meta["radius"]),
-                        flavor=options.get("preview_flavor", "klipper"))
+                        flavor=options.get("preview_flavor", "klipper"),
+                        should_stop=stop)
                     meta["line_clock"] = clock
                 elif draw:
                     stage("reading the toolpath")
                     paths, meta = build_preview_paths_from_text(
-                        text, path, dict(options, on_stage=stage),
+                        text, path,
+                        dict(options, on_stage=stage, should_stop=stop),
                         fiber_diameter=dia, mode=mode, arc_segments=arc)
                     stage("matching the picture to the lines")
                     meta["line_clock"] = self._gce_hl_clock_of(
                         text, path, shown,
-                        flavor=options.get("preview_flavor", "klipper"))
+                        flavor=options.get("preview_flavor", "klipper"),
+                        should_stop=stop)
                     if after is not None:
                         after(meta, path, mode, arc)
                 if draw and meta is not None:
+                    if stop():
+                        continue    # superseded while the clock was read
                     if options.get("subsection_layers"):
                         try:
                             import gcode_to_fibers as g2f
@@ -3975,6 +4108,8 @@ class _GcodeEditorMixin:
                         # moves the same way
                         meta = self._gce_shift_clock(
                             meta, options.get("preview_shift"))
+                    if stop():
+                        continue
             except BuildSuperseded:
                 continue        # the newer job's own picture replaces it
             except Exception as exc:  # noqa: BLE001
@@ -3983,6 +4118,16 @@ class _GcodeEditorMixin:
 
     def _gce_pv_tick(self):
         self._gce_pv_poll = None
+        ask = getattr(self, "_gce_pv_room_ask", None)
+        if ask is not None:
+            # the build's drape asked for the picture's room (`make_room`)
+            self._gce_pv_room_ask = None
+            try:
+                panel = getattr(self, "_gce_pv_panel", None)
+                if panel is not None:
+                    panel.release_tubes()
+            finally:
+                ask.set()
         landed = getattr(self, "_gce_pv_held", None)
         self._gce_pv_held = None
         try:
@@ -4085,9 +4230,10 @@ class _GcodeEditorMixin:
             bits.insert(0, "NOT the real landing, drawn without sag: "
                         f"{meta['sag_refused']}")
         import gui_preview
-        thin = gui_preview.display_thin_note(meta)
-        if thin:
-            bits.append(thin)
+        reduced = gui_preview.display_thin_note(meta)
+        if reduced:
+            # the one memory rule reduced it: its one line, alone
+            bits = [reduced]
         # the plate check the Scaffold designer's summary makes
         # (`gui_preview._design_frame`): this page is where Generate, Save
         # and Send are pressed, so a print off the plate is said here, first
@@ -4100,13 +4246,16 @@ class _GcodeEditorMixin:
             state["status"] = (f"toolpath only · {meta.get('layers')} layers"
                                " · updating…")
         state["status_error"] = off
+        self._gce_pv_full_btn_sync(gui_preview.preview_reduced(meta))
+        # the bottom bar's boxes say what the picture shows
+        self._pv_mirror_reduction(meta)
         self._gce_pv_full = (paths, meta)
         self._gce_pv_show()
         if self._gce_pv_holder is not None:
             self._gce_pv_holder._size_plate(panel, state)
             self._gce_pv_holder.set_collector_visible(self._gce_rod_wanted())
             self._gce_pv_holder.set_plate_visible(self._pv_plate_wanted())
-        if meta.get("sag_refused") and not meta.get("export_quality"):
+        if _drawn_unsagged(meta) and not meta.get("export_quality"):
             self.root.after_idle(self._gce_result_try)
         if self._gce_pv_btn.winfo_manager():
             # the strip lost its Update preview button: refit it. Only then,
@@ -4204,21 +4353,29 @@ class _GcodeEditorMixin:
     # ------------------------------------------------------------------ #
     # the highlight: the caret's line (or the open edit's lines) in yellow
     # ------------------------------------------------------------------ #
-    def _gce_hl_clock_of(self, text, path, shown, frame=None, flavor="klipper"):
+    def _gce_hl_clock_of(self, text, path, shown, frame=None, flavor="klipper",
+                         should_stop=None):
         """WORKER: the player's own line clock (`gcode_player.parse_path`,
         the clock `parse_gcode` keeps in step with). Parse the same canonical
         text as the picture, then map its lines to the machine-spelled text
-        the page shows. None when it cannot be had; the picture never waits
-        on it. `frame` is a
+        the page shows. None when it cannot be had, or when `should_stop()`
+        says the build was superseded after the parse. The picture lands
+        with it, so it is the build's last stage. `frame` is a
         tube's rotary frame (the clock then carries A, in the rod's frame)."""
         try:
             import gcode_player
             verts, times, _d, _f, seg_line, _df, _r = \
                 gcode_player.parse_path(path, frame=frame)
+            if should_stop is not None and should_stop():
+                return None
             if text != shown:
-                from mew_gcode import read_line
-                normal = "\n".join(read_line(line, flavor)
-                                   for line in shown.split("\n"))
+                from mew_gcode import get_flavor, read_line, spells_moves
+                fl = get_flavor(flavor)
+                if spells_moves(fl) or fl.aliases:
+                    normal = "\n".join(read_line(line, fl)
+                                       for line in shown.split("\n"))
+                else:   # every word is spelled as read: `read_line` keeps
+                    normal = shown      # each line as typed
                 if text != normal:
                     to = _line_renumber(text, normal)
                     seg_line = to[np.asarray(seg_line, np.int64)]

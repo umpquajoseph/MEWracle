@@ -234,14 +234,24 @@ def test_incremental_equals_batch_under_physical_sag():
     law installed in the shared sag-law seam: the march and the batch solve read
     the seam identically, so swapping the droop law never breaks deposition-order
     causality. Tight pores so the law is in its partial-sag regime; a guard checks
-    it actually changed the geometry vs the geometric default (not a no-op)."""
+    it actually changed the geometry vs the built-in default (not a no-op).
+
+    Since 2026-12-02 the built-in `sag_depth` and the calibration's law share one
+    c (`engine/droop_law.py`), so at default calibration they droop alike. The
+    installed law therefore carries a doubled `sag_coeff`: what is pinned is that
+    the seam ROUTES the calibration's law, not that the two laws differ."""
+    import dataclasses
     import gcode_to_fibers as gtf
+    from mew_physics import Calibration
     # tight-pitch stack -> partial (unclamped) sag, where the droop law shows
     paths, ptimes = _grid(n_layers=3, n_lines=5, span=2.0, pitch=0.3, npts=41)
     geo_p = _orch(paths, ptimes)
     geo_p.advance_to(_tmax(ptimes) + 1.0)
     geo_fibres = geo_p.committed_fibers()[0]               # geometric reference
-    gtf.set_sag_law(_model().make_sag_law(temperature=_T))
+    cal = dataclasses.replace(Calibration(),
+                              sag_coeff=2.0 * Calibration().sag_coeff)
+    gtf.set_sag_law(MEWModel(working_distance=_GAP, calibration=cal)
+                    .make_sag_law(temperature=_T))
     try:
         orch = _orch(paths, ptimes)
         assert orch.applicable

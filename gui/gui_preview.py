@@ -106,46 +106,616 @@ PREVIEW_DEBOUNCE_MS = 150
 # preview does not call it unless a caller explicitly passes max_pts.
 PREVIEW_MAX_PTS = 800_000
 PREVIEW_TUBE_SIDES = 6          # "Tubes -- fast" facets (the STL viewer owns exact)
-#: Bytes of `vtkTubeFilter` output per output point: double coordinates (24),
-#: float normals (12), the strip connectivity (~16) and a carried scalar (8).
-TUBE_BYTES_PER_POINT = 60
 
 
-def _free_memory_bytes():
-    """The memory a mesh can take now, or None (vtk_helpers.free_memory_bytes)."""
-    import vtk_helpers
-    return vtk_helpers.free_memory_bytes()
+#: centreline points per block of `lean_tubes`' ring build: its float64
+#: temporaries are ~50 B a ring vertex, so a block costs ~300 MB at 12 sides
+_LEAN_BLOCK_PTS = 500_000
 
 
-def tubes_fit(lines_pd, sides):
-    """Whether tubing `lines_pd` with `sides` facets fits in half the free
-    memory. VTK aborts the whole process when an allocation fails, so a
-    print too large to tube (a 150-layer 10 mm scaffold needs ~2 GB of
-    tubes) must be drawn as centrelines instead, never attempted. This does
-    not thin the print: the centrelines carry every point."""
-    free = _free_memory_bytes()
-    if free is None:
-        return True
-    need = lines_pd.GetNumberOfPoints() * (int(sides) + 1) \
-        * TUBE_BYTES_PER_POINT
-    return need <= free // 2
+def lean_tubes(vtk, lines_pd, radius, sides, radius_array=None):
+    """`lines_pd`'s polylines as `sides`-sided tubes, built for memory: the
+    same picture `vtkTubeFilter` draws, at about a third of what it holds.
+
+    Every centreline point gets exactly one ring of `sides` vertices, in
+    point order (vertex `i * sides + k` is point `i`'s k-th), so the tube's
+    vertices line up with the centreline's: every point-data array of
+    `lines_pd` is carried by repeating it `sides` times (float64 narrowed to
+    float32), and a reader that maps a clock onto the rings by
+    `np.repeat(t, sides)` reads the right times. `vtkTubeFilter` dropped a
+    whole fiber at a coincident point and so broke that order.
+
+    What it does not keep, and why that is safe: the points and normals are
+    float32 (4 nm at 50 mm, against a 10 um fiber), the strips are int32
+    (`vtkCellArray` keeps the array it is given), and no end caps. The
+    filter's output was float64 points beside the input's float64 copy and
+    64-bit strips, plus every carried array at 8 bytes a vertex.
+
+    The ring is perpendicular to the averaged tangent (the filter's rule),
+    oriented on the tangent crossed with +Z, and on +X where the tangent runs
+    within 12 degrees of vertical: a fiber turning in plan keeps its facets
+    turning with it, with no twist to drift, and no sequential frame walk.
+    The normals are the ring's own radial directions, exact as the filter's.
+
+    `radius_array`: the name of a per-point radius array on `lines_pd`
+    (the filter's vary-radius-by-absolute-scalar), else every ring is
+    `radius`."""
+    from vtk.util import numpy_support as ns
+    sides = max(3, int(sides))
+    P = ns.vtk_to_numpy(lines_pd.GetPoints().GetData())
+    n = len(P)
+    lines = lines_pd.GetLines()
+    offs = ns.vtk_to_numpy(lines.GetOffsetsArray()).astype(np.int64)
+    conn = ns.vtk_to_numpy(lines.GetConnectivityArray())
+    if n and not (len(conn) == n and np.array_equal(
+            conn, np.arange(n, dtype=conn.dtype))):
+        raise ValueError("lean_tubes needs one polyline per point run")
+    out = vtk.vtkPolyData()
+    if n < 2:
+        out.SetPoints(vtk.vtkPoints())
+        return out
+    # segment directions, unit, and zero across a polyline boundary
+    seg = np.diff(P, axis=0)
+    first = np.zeros(n, dtype=bool)
+    first[offs[:-1][offs[:-1] < n]] = True
+    seg[first[1:]] = 0.0
+    L = np.sqrt(np.einsum("ij,ij->i", seg, seg))
+    seg /= np.where(L > 0.0, L, 1.0)[:, None]
+    # a point's tangent: the sum of the segments either side of it
+    tan = np.zeros((n, 3))
+    tan[:-1] += seg
+    tan[1:] += seg
+    del seg, L
+    tl = np.sqrt(np.einsum("ij,ij->i", tan, tan))
+    tan[tl <= 1e-12] = (1.0, 0.0, 0.0)
+    tl[tl <= 1e-12] = 1.0
+    tan /= tl[:, None]
+    del tl
+    # the ring's first axis: tangent x Z, or tangent x X near vertical
+    e1 = np.column_stack([tan[:, 1], -tan[:, 0], np.zeros(n)])
+    steep = np.abs(tan[:, 2]) > math.cos(math.radians(12.0))
+    if steep.any():
+        ts = tan[steep]
+        e1[steep] = np.column_stack([np.zeros(len(ts)), ts[:, 2], -ts[:, 1]])
+    e1 /= np.sqrt(np.einsum("ij,ij->i", e1, e1))[:, None]
+    e2 = np.cross(tan, e1)
+    del tan, steep
+    ang = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False)
+    ca, sa = np.cos(ang), np.sin(ang)
+    rad = None
+    if radius_array and lines_pd.GetPointData().HasArray(radius_array):
+        rad = np.asarray(ns.vtk_to_numpy(
+            lines_pd.GetPointData().GetArray(radius_array)), np.float64)
+    # VTK owns both buffers (filled through numpy views of them), so a
+    # shallow copy of the tubes can never outlive its memory
+    vv = vtk.vtkFloatArray()
+    vv.SetNumberOfComponents(3)
+    vv.SetNumberOfTuples(n * sides)
+    nv = vtk.vtkFloatArray()
+    nv.SetNumberOfComponents(3)
+    nv.SetNumberOfTuples(n * sides)
+    nv.SetName("Normals")
+    verts = ns.vtk_to_numpy(vv).reshape(n, sides, 3)
+    norms = ns.vtk_to_numpy(nv).reshape(n, sides, 3)
+    for a in range(0, n, _LEAN_BLOCK_PTS):
+        b = min(n, a + _LEAN_BLOCK_PTS)
+        off = (ca[None, :, None] * e1[a:b, None, :]
+               + sa[None, :, None] * e2[a:b, None, :])
+        norms[a:b] = off
+        r = float(radius) if rad is None else rad[a:b, None, None]
+        off *= r
+        off += P[a:b, None, :]
+        verts[a:b] = off
+        del off
+    del e1, e2, verts, norms
+    pts = vtk.vtkPoints()
+    pts.SetData(vv)
+    out.SetPoints(pts)
+    out.GetPointData().SetNormals(nv)
+    # strips: side k of polyline j zigzags (i, k) <-> (i, k+1) along it; all
+    # of side 0's strips, then side 1's, ... (the cells' order is free)
+    lo, hi = offs[:-1], offs[1:]
+    use = (hi - lo) >= 2
+    lo, hi = lo[use], hi[use]
+    m = hi - lo
+    if len(m):
+        g = np.concatenate([np.arange(a0, b0) for a0, b0 in zip(lo, hi)]) \
+            if len(m) > 1 or lo[0] != 0 or hi[0] != n else np.arange(n)
+        idt = np.int32 if n * sides < 2 ** 31 - 1 else np.int64
+        g = g.astype(idt) * sides
+        cid = np.empty((sides, len(g), 2), dtype=idt)
+        for k in range(sides):
+            cid[k, :, 0] = g + k
+            cid[k, :, 1] = g + (k + 1) % sides
+        del g
+        so = np.zeros(sides * len(m) + 1, dtype=idt)
+        np.cumsum(np.tile(2 * m, sides), out=so[1:])
+        strips = vtk.vtkCellArray()
+        strips.SetData(ns.numpy_to_vtk(so, deep=1),
+                       ns.numpy_to_vtk(cid.reshape(-1), deep=1))
+        del cid
+        out.SetStrips(strips)
+    # every point-data array of the centreline, one value per ring vertex
+    src = lines_pd.GetPointData()
+    scal = src.GetScalars()
+    for i in range(src.GetNumberOfArrays()):
+        arr = src.GetArray(i)
+        if arr is None:
+            continue
+        a = ns.vtk_to_numpy(arr)
+        if a.dtype == np.float64:
+            a = a.astype(np.float32)
+        va = ns.numpy_to_vtk(np.ascontiguousarray(np.repeat(a, sides, axis=0)),
+                             deep=1, array_type=(None if a.dtype != np.uint8
+                                                 else vtk.VTK_UNSIGNED_CHAR))
+        va.SetName(arr.GetName())
+        if scal is not None and arr.GetName() == scal.GetName():
+            out.GetPointData().SetScalars(va)
+        else:
+            out.GetPointData().AddArray(va)
+    return out
 
 
-def highlight_tubes_fit(n_pts):
+# ---------------------------------------------------------------------------
+# Detail that follows the view
+# ---------------------------------------------------------------------------
+# A drawn point costs about 2.7 KB at 12 sides whatever the mesh is made of
+# (`display_price`): most of it is the graphics driver's and VTK's copies of
+# the uploaded buffers. A 30-layer, 20 mm, 10 um scaffold needs about 1M
+# points to keep every span's sag smooth everywhere, and a 100-layer one about
+# 3.5M, far past what a 3.5 GB job can draw; thinned uniformly to fit, every
+# span became a straight chord and the stack read as spaghetti. But a chord
+# only shows where a screen pixel is smaller than its error: in the whole
+# scaffold's view a pixel is about 14 um, in a close view under 1 um. So the
+# drawn tubes take their detail from the camera (`select_detail`): every
+# point the drape kept, where the screen can show it, and coarser away from
+# the view, refreshed when the camera stops (`PreviewPanel._lod_refresh`).
+# The picture's paths, times and per-point arrays -- what picking, the
+# colour modes, the time cut and Play read -- stay the uniform coarse thin
+# (`build_detail`), and the drawn tubes carry their arrays mapped from it.
+
+#: level k keeps a point while every original stays within about
+#: `_LOD_TOL0 * 2 ** k` (mm) of the kept polyline (`detail_levels`)
+_LOD_TOL0 = 0.0005
+_LOD_LEVELS = 13                      # 0.5 um .. 2 mm
+#: memory a drape point costs while the picture is up: 21 B held (float32
+#: xyz, float64 time, its level) and, at the peak of a view's selection
+#: (`select_detail`, on its thread), about 40 B of working arrays
+_LOD_RAW_BYTES = 64
+#: the uniform thin under the picture (paths, picking) takes at most this
+#: share of the point budget; the view's detail takes the rest
+_LOD_COARSE_SHARE = 0.35
+#: the finest the view asks for, in screen pixels of chord error
+_LOD_MIN_PX = 0.25
+#: a rebuilt mesh is made while the last is still drawn: the build's own
+#: centreline and tube (`lean_tubes`, ~550 B a point at 12 sides) are
+#: priced on top of the drawn mesh by this factor
+_LOD_SWAP_FACTOR = 1.25
+
+
+def display_price(sides):
+    """Bytes of memory one drawn centreline point costs at `sides` facets:
+    the centreline and its arrays, the `lean_tubes` mesh, and what the first
+    Render adds (the driver's and VTK's copies of the uploaded buffers).
+    Measured 2026-12-02 on 398k points of the 10-layer, 20 mm, 10 um scaffold
+    drawn as the G-code window draws it (four carried arrays, coloured by
+    layer, the time-cut attribute; NVIDIA RTX 4060 laptop): 1665 B at 6
+    sides, 2701 B at 12 (`_diagnostics/crossing_preview_20261201/
+    knot_mem_probe.py`). Linear in sides between them."""
+    s = max(3, int(sides or PREVIEW_TUBE_SIDES))
+    return 630.0 + 173.0 * s
+
+
+def detail_levels(paths):
+    """Per path, an int8 array: each point's detail level, the coarsest
+    level at which it is still kept.
+
+    The levels are NESTED: level k thins level k-1's survivors within
+    `_LOD_TOL0 * 2 ** k` (`preview_sag._thin3_fast_mask`, 3-D), so the
+    points kept at level k are exactly those with a level >= k, every
+    original stays within twice that bound of them (the bounds add, and
+    sum to less than double the last), and each path's two ends are kept at
+    every level. Level 0 is every point given: the drape's output is
+    already thinned within `_LOD_TOL0` (`preview_sag`'s 0.05 d of a 10 um
+    fibre), so its pass would keep them all at the cost of the largest one.
+    Then passes over ever fewer."""
+    out = []
+    top = _LOD_LEVELS - 1
+    for p in paths:
+        p = np.asarray(p, dtype=np.float64)
+        n = len(p)
+        lev = np.zeros(n, dtype=np.int8)
+        idx = np.arange(n)
+        for k in range(1, _LOD_LEVELS):
+            if len(idx) <= 2:
+                break
+            idx = idx[_thin3_fast_mask(p[idx], _LOD_TOL0 * 2.0 ** k)]
+            lev[idx] = k
+        lev[idx] = top
+        out.append(lev)
+    return out
+
+
+def build_detail(paths, ptimes, cap, price):
+    """The view-following picture's data, when `paths` outgrow `cap` drawn
+    points: `(coarse_paths, coarse_times, bound, lod)`, or None when the
+    budget cannot even hold the raw points' own memory, or there is no
+    print clock to match by (then the caller thins uniformly, as before).
+
+    `coarse_*` are the paths and times the picture is built from (picking,
+    colours, the time cut, Play): the finest uniform level that fits
+    `_LOD_COARSE_SHARE` of the budget; `bound` its chord bound (mm, twice
+    the level's tolerance). `lod` holds the drape's points as float32,
+    their print times and detail levels, each fiber's span (`offs`), and
+    the points the drawn picture may hold in all (`budget`), priced at
+    `price` bytes."""
+    if ptimes is None or len(ptimes) != len(paths):
+        return None
+    n = int(sum(len(p) for p in paths))
+    raw_pts = n * _LOD_RAW_BYTES / float(price)
+    budget = int(cap - raw_pts)
+    if budget < max(_DISPLAY_FLOOR_PTS, 0.25 * cap):
+        return None
+    lev_list = detail_levels(paths)
+    lev = np.concatenate(lev_list)
+    # points kept at each level, and the finest level that fits the share
+    hist = np.bincount(lev.astype(np.int64) + 1, minlength=_LOD_LEVELS + 1)
+    kept = np.cumsum(hist[::-1])[::-1][1:]          # kept[k]: lev >= k
+    want = _LOD_COARSE_SHARE * budget
+    fits = np.flatnonzero(kept <= want)
+    level = int(fits[0]) if len(fits) else _LOD_LEVELS - 1
+    offs = np.zeros(len(paths) + 1, dtype=np.int64)
+    np.cumsum([len(p) for p in paths], out=offs[1:])
+    coarse = [np.ascontiguousarray(np.asarray(p, dtype=np.float64)[m >= level])
+              for p, m in zip(paths, lev_list)]
+    coarse_t = [np.ascontiguousarray(np.asarray(t, dtype=np.float64)[m >= level])
+                for t, m in zip(ptimes, lev_list)]
+    P = np.empty((n, 3), dtype=np.float32)
+    T = np.empty(n, dtype=np.float64)
+    for i, p in enumerate(paths):
+        P[offs[i]:offs[i + 1]] = p
+        T[offs[i]:offs[i + 1]] = ptimes[i]
+    lod = dict(P=P, T=T, lev=lev, offs=offs, budget=budget, level=level,
+               n_raw=n)
+    return coarse, coarse_t, round(2.0 * _LOD_TOL0 * 2.0 ** level, 6), lod
+
+
+def view_of_camera(cam, width, height):
+    """What `select_detail` needs of a vtkCamera and its window (pixels)."""
+    return dict(pos=tuple(cam.GetPosition()), fp=tuple(cam.GetFocalPoint()),
+                up=tuple(cam.GetViewUp()), angle=float(cam.GetViewAngle()),
+                parallel=bool(cam.GetParallelProjection()),
+                pscale=float(cam.GetParallelScale()),
+                w=int(max(width, 1)), h=int(max(height, 1)))
+
+
+def same_view(a, b):
+    """Whether two `view_of_camera` snapshots draw the same detail."""
+    if a is None or b is None:
+        return False
+    if (a["w"], a["h"], a["parallel"]) != (b["w"], b["h"], b["parallel"]):
+        return False
+    va = np.r_[a["pos"], a["fp"], a["up"], a["angle"], a["pscale"]]
+    vb = np.r_[b["pos"], b["fp"], b["up"], b["angle"], b["pscale"]]
+    scale = max(1e-9, float(np.linalg.norm(np.subtract(a["pos"], a["fp"]))))
+    return bool(np.all(np.abs(va - vb) <= 1e-6 * scale + 1e-12))
+
+
+#: how far (mm) a drawn fiber may sit from the drape's point at the same
+#: print time and still be taken for that fiber (`lod_match`)
+_LOD_MATCH_MM = 0.5
+
+
+def lod_match(lod, paths, ptimes, shift=None):
+    """How the drawn picture's fibers (`paths`, `ptimes`: the panel's own,
+    after any shift or cut the page made) sit on the drape's: a dict of the
+    offset (mm, the page's `preview_shift`) and, per drawn fiber, the drape
+    fiber it lies on and the range of drape points strictly inside its print
+    time (`lo`, `hi`); or None when the picture is not this drape's (no
+    clock, or a fiber that sits elsewhere than the drape at its own time).
+
+    Matching by print time, not by point, is what lets the page cut hidden
+    stretches (`gui_gcode_cad.cut_hidden`) or a subsection (which adds the
+    cut's own end points) and keep the detail: each drawn fiber is one
+    stretch of one drape fiber in time."""
+    if lod is None or ptimes is None or len(ptimes) != len(paths) \
+            or not len(paths):
+        return None
+    off = np.zeros(3) if shift is None else np.asarray(shift, np.float64)
+    if off.shape != (3,):
+        return None
+    P, T, offs = lod["P"], lod["T"], lod["offs"]
+    t0 = T[offs[:-1]]
+    t1 = T[offs[1:] - 1]
+    order = np.argsort(t0, kind="stable")
+    m = len(paths)
+    src = np.full(m, -1, dtype=np.int64)
+    lo = np.zeros(m, dtype=np.int64)
+    hi = np.zeros(m, dtype=np.int64)
+    checked = 0
+    for i in range(m):
+        tp = ptimes[i]
+        if len(tp) < 2 or len(paths[i]) != len(tp):
+            continue
+        tf, tl = float(tp[0]), float(tp[-1])
+        mid = 0.5 * (tf + tl)
+        k = int(np.searchsorted(t0[order], mid, side="right")) - 1
+        j = None
+        for kk in (k, k - 1, k + 1):     # neighbours: fibers may overlap
+            if 0 <= kk < len(order):
+                jj = int(order[kk])
+                if t0[jj] <= tf + 1e-9 and t1[jj] >= tl - 1e-9:
+                    j = jj
+                    break
+        if j is None:
+            continue
+        a, b = int(offs[j]), int(offs[j + 1])
+        Tj = T[a:b]
+        # the drawn fiber must lie on this drape fiber: its middle point
+        # against the drape's point at the same print time
+        q = len(tp) // 2
+        f = a + min(int(np.searchsorted(Tj, float(tp[q]))), b - a - 1)
+        if float(np.max(np.abs(np.asarray(paths[i][q], np.float64) - off
+                               - P[f]))) > _LOD_MATCH_MM:
+            if checked < 3:
+                return None             # not this drape's picture
+            continue
+        checked += 1
+        src[i] = j
+        lo[i] = a + int(np.searchsorted(Tj, tf, side="right"))
+        hi[i] = a + int(np.searchsorted(Tj, tl, side="left"))
+    if not checked:
+        return None
+    return dict(off=tuple(float(v) for v in off), src=src, lo=lo, hi=hi,
+                n_shown=int(sum(len(p) for p in paths)))
+
+
+def select_detail(lod, match, view, budget=None):
+    """The drape points to draw from `view` (`view_of_camera`) between the
+    drawn fibers' own points (`lod_match`): sorted indices into `lod`'s
+    points, at most `budget` of them (default: `lod["budget"]` less the
+    drawn fibers' own points).
+
+    A point is drawn when its detail level is at least the level its place
+    on screen needs: a chord error of `k` pixels there (`_LOD_MIN_PX` at
+    the finest), growing with the square of the distance past the window's
+    edge, so the screen gets the detail it can show and nothing beyond it
+    does. `k` is the smallest that fits the budget, found in one partition:
+    point i is drawn for every `log2 k` below its threshold
+    `level_i + 1 - log2(pixel_i / _LOD_TOL0)`."""
+    P = lod["P"]
+    n = len(P)
+    if budget is None:
+        budget = int(lod["budget"]) - int(match["n_shown"])
+    if budget <= 0:
+        return np.zeros(0, dtype=np.int64)
+    # the candidates: drape points inside a drawn fiber's print time
+    ok = match["src"] >= 0
+    lo, hi = match["lo"][ok], match["hi"][ok]
+    ok = hi > lo
+    lo, hi = lo[ok], hi[ok]
+    if not len(lo):
+        return np.zeros(0, dtype=np.int64)
+    edge = np.zeros(n + 1, dtype=np.int32)
+    np.add.at(edge, lo, 1)
+    np.add.at(edge, hi, -1)
+    cand = np.flatnonzero(np.cumsum(edge[:-1], dtype=np.int32) > 0)
+    del edge
+    lev = lod["lev"][cand]
+    keep = lev >= 0
+    cand, lev = cand[keep], lev[keep]
+    off = np.asarray(match["off"], np.float64)
+    pos = np.asarray(view["pos"], np.float64) - off
+    fp = np.asarray(view["fp"], np.float64) - off
+    d = fp - pos
+    dist = float(np.linalg.norm(d))
+    if dist <= 0.0:
+        return cand
+    d /= dist
+    up = np.asarray(view["up"], np.float64)
+    up = up - d * float(up @ d)
+    nu = float(np.linalg.norm(up))
+    up = up / nu if nu > 0 else np.array([0.0, 0.0, 1.0])
+    right = np.cross(d, up)
+    aspect = view["w"] / float(view["h"])
+    th = math.tan(math.radians(0.5 * view["angle"]))
+    q = (P[cand] - fp.astype(np.float32)).astype(np.float32)
+    x = q @ right.astype(np.float32)
+    y = q @ up.astype(np.float32)
+    if view["parallel"]:
+        half_h = np.float32(max(view["pscale"], 1e-9))
+        sx = x / (half_h * np.float32(aspect))
+        sy = y / half_h
+        pix = np.full(len(cand), 2.0 * half_h / view["h"], dtype=np.float32)
+    else:
+        z = (q @ d.astype(np.float32)) + np.float32(dist)   # depth from eye
+        zc = np.maximum(z, np.float32(1e-6 * dist))
+        sx = x / (zc * np.float32(th * aspect))
+        sy = y / (zc * np.float32(th))
+        pix = zc * np.float32(2.0 * th / view["h"])
+        sx[z <= 0.0] = np.float32(1e6)                      # behind the eye
+    del q, x, y
+    e = np.maximum(np.abs(sx), np.abs(sy))
+    del sx, sy
+    # past the window's edge (with a tenth to spare) the bound grows fast
+    grow = np.maximum(e / np.float32(1.1), np.float32(1.0))
+    pix *= grow * grow
+    del e, grow
+    theta = (lev.astype(np.float32) + np.float32(1.0)
+             - np.log2(pix / np.float32(_LOD_TOL0)))
+    del pix
+    lo_t = math.log2(_LOD_MIN_PX)
+    if int(np.count_nonzero(theta > lo_t)) > budget:
+        kth = len(theta) - budget - 1           # index in ascending order
+        lo_t = max(lo_t, float(np.partition(theta, kth)[kth]))
+    return cand[theta > lo_t]
+
+
+def detail_lines(vtk, lod, match, sel, paths, ptimes, lines_pd):
+    """The centreline polydata the view draws: each of the picture's
+    fibers (`paths`, `ptimes`, whose centrelines and arrays `lines_pd` is)
+    with the drape points `sel` (`select_detail`) set in between its own,
+    by print time. A drape point takes every array of the drawn point
+    before it on its fiber -- its layer, scaffold, speed and radius -- and
+    the print clock (`mew_view_t`) is carried on by the drape's own times,
+    so the time cut falls where the fiber was laid."""
+    from vtk.util import numpy_support as ns
+    sel = np.asarray(sel, dtype=np.int64)
+    counts = np.array([len(p) for p in paths], dtype=np.int64)
+    n_sh = int(counts.sum())
+    sh_path = np.repeat(np.arange(len(paths), dtype=np.int64), counts)
+    sh_t = np.concatenate([np.asarray(t, np.float64) for t in ptimes]) \
+        if len(paths) else np.zeros(0)
+    # which drawn fiber each drape point fills: the one whose range holds it
+    ok = np.flatnonzero((match["src"] >= 0) & (match["hi"] > match["lo"]))
+    rlo, rhi = match["lo"][ok], match["hi"][ok]
+    order = np.argsort(rlo, kind="stable")
+    ok, rlo, rhi = ok[order], rlo[order], rhi[order]
+    r = np.searchsorted(rlo, sel, side="right") - 1
+    inr = r >= 0
+    inr[inr] = sel[inr] < rhi[r[inr]]
+    sel, r = sel[inr], r[inr]
+    f_path = ok[r]
+    f_t = lod["T"][sel]
+    # one sequence, by fiber then time, the drawn points first at a tie
+    path_all = np.r_[sh_path, f_path]
+    t_all = np.r_[sh_t, f_t]
+    kind = np.r_[np.zeros(n_sh, np.int8), np.ones(len(sel), np.int8)]
+    seq = np.lexsort((kind, t_all, path_all))
+    # a drape point at the very time of a drawn one is that point
+    ks, ps, ts = kind[seq], path_all[seq], t_all[seq]
+    dup = np.zeros(len(seq), dtype=bool)
+    dup[1:] = (ks[1:] == 1) & (ps[1:] == ps[:-1]) & (ts[1:] == ts[:-1])
+    seq = seq[~dup]
+    is_sh = seq < n_sh
+    # the drawn point at or before each entry (each fiber starts with one)
+    last = np.where(is_sh, seq, -1)
+    np.maximum.accumulate(last, out=last)
+    last = np.maximum(last, 0)
+    fi = seq - n_sh                               # index into `sel` (fine)
+    L = ns.vtk_to_numpy(lines_pd.GetPoints().GetData())
+    pts = np.empty((len(seq), 3), dtype=np.float64)
+    pts[is_sh] = L[seq[is_sh]]
+    pts[~is_sh] = lod["P"][sel[fi[~is_sh]]].astype(np.float64) \
+        + np.asarray(match["off"], np.float64)
+    cell_counts = np.bincount(path_all[seq], minlength=len(paths))
+    cell_offs = np.zeros(len(paths) + 1, dtype=np.int64)
+    np.cumsum(cell_counts, out=cell_offs[1:])
+    cells = vtk.vtkCellArray()
+    cells.SetData(ns.numpy_to_vtkIdTypeArray(cell_offs, deep=True),
+                  ns.numpy_to_vtkIdTypeArray(
+                      np.arange(len(seq), dtype=np.int64), deep=True))
+    points = vtk.vtkPoints()
+    points.SetData(ns.numpy_to_vtk(np.ascontiguousarray(pts), deep=True))
+    pd = vtk.vtkPolyData()
+    pd.SetPoints(points)
+    pd.SetLines(cells)
+    dt = np.zeros(len(seq), dtype=np.float64)
+    dt[~is_sh] = f_t[fi[~is_sh]] - sh_t[last[~is_sh]]
+    src = lines_pd.GetPointData()
+    scal = src.GetScalars()
+    for i in range(src.GetNumberOfArrays()):
+        arr = src.GetArray(i)
+        if arr is None:
+            continue
+        a = ns.vtk_to_numpy(arr)
+        v = a[last]
+        if arr.GetName() == "mew_view_t":
+            v = (v.astype(np.float64) + dt).astype(a.dtype)
+        va = ns.numpy_to_vtk(np.ascontiguousarray(v), deep=True,
+                             array_type=(vtk.VTK_UNSIGNED_CHAR
+                                         if a.dtype == np.uint8 else None))
+        va.SetName(arr.GetName())
+        if scal is not None and arr.GetName() == scal.GetName():
+            pd.GetPointData().SetScalars(va)
+        else:
+            pd.GetPointData().AddArray(va)
+    return pd
+
+
+class _LodTubeJob:
+    """`_LeanTubeJob` for the view-following picture: the drape points the
+    view needs (`select_detail`), the picture's centrelines with them set
+    in (`detail_lines`), and `lean_tubes` over those. `view` is the camera
+    it was built for."""
+
+    def __init__(self, vtk, lod, match, view, paths, ptimes, lines_pd,
+                 radius, sides, radius_array=None, capped=False):
+        self._args = (vtk, lod, match, view, paths, ptimes, lines_pd, radius,
+                      sides, radius_array)
+        self.capped = capped
+        self.view = view
+        self.n_pts = None
+        self._out = None
+
+    def Update(self):
+        vtk, lod, match, view, paths, ptimes, lines_pd, radius, sides, ra = \
+            self._args
+        sel = select_detail(lod, match, view)
+        pd = detail_lines(vtk, lod, match, sel, paths, ptimes, lines_pd)
+        del sel
+        self.n_pts = pd.GetNumberOfPoints()
+        if not self.capped:
+            self._out = lean_tubes(vtk, pd, radius, sides, ra)
+            return
+        # a subsection's cut fibres end flat at the box: the filter's caps
+        tube = vtk.vtkTubeFilter()
+        tube.SetInputData(pd)
+        tube.SetRadius(radius)
+        if ra:
+            tube.SetInputArrayToProcess(
+                0, 0, 0, vtk.vtkDataObject.FIELD_ASSOCIATION_POINTS, ra)
+            tube.SetVaryRadiusToVaryRadiusByAbsoluteScalar()
+        tube.SetNumberOfSides(sides)
+        tube.SetCapping(1)
+        tube.Update()
+        self._out = tube.GetOutput()
+
+    def GetOutput(self):
+        return self._out
+
+
+class _LeanTubeJob:
+    """`lean_tubes` behind `vtkTubeFilter`'s two calls (`Update`,
+    `GetOutput`), so the panel's sync and threaded builds take either."""
+
+    def __init__(self, vtk, lines_pd, radius, sides, radius_array=None):
+        self._args = (vtk, lines_pd, radius, sides, radius_array)
+        self._out = None
+
+    def Update(self):
+        self._out = lean_tubes(*self._args)
+
+    def GetOutput(self):
+        return self._out
+
+
+def tubes_fit(lines_pd, sides, full=False):
+    """Whether tubing `lines_pd` with `sides` facets fits under the one rule
+    (`draw_budget.fits`, a point priced at `display_price`). VTK aborts the
+    whole process when an allocation fails, so a print too large to tube is
+    drawn as centrelines instead, never attempted, and the page says the
+    picture is reduced. This does not thin the print: the centrelines carry
+    every point. `full` ("Draw full quality anyway"): whenever the process
+    can take them at all (`draw_budget.hard_bytes`)."""
+    import draw_budget
+    return draw_budget.fits(lines_pd.GetNumberOfPoints()
+                            * display_price(sides), full=full)
+
+
+def highlight_tubes_fit(n_pts, held=0, full=False):
     """Whether a highlight of `n_pts` centreline points may be drawn as
-    tubes, by the rule the picture itself is sized by (`display_budget_pts`:
-    `_DISPLAY_BYTES_PER_PT` a point, tube and first Render, in
-    `_DISPLAY_SHARE` of the headroom), read now -- after the picture took
-    its share. The highlight is a second tube mesh over the lit fiber, so a
-    whole scaffold selected (Move's usual case) cost as much again as the
-    picture: +1.0 GB on a 20x20 mm waved scaffold, with no budget at all,
-    and VTK aborts the process when an allocation fails. One that does not
-    fit is drawn as centrelines; True when the headroom cannot be read."""
-    import vtk_helpers
-    room = vtk_helpers.memory_headroom_bytes()
-    if room is None:
-        return True
-    return n_pts * _DISPLAY_BYTES_PER_PT <= _DISPLAY_SHARE * room
+    tubes under the one rule, together with the picture under it (`held`,
+    its tubes' bytes, `PreviewPanel.drawn_bytes`). The highlight is a second
+    tube mesh over the lit fiber, so a whole scaffold selected (Move's usual
+    case) cost as much again as the picture: +1.0 GB on a 20x20 mm waved
+    scaffold, and VTK aborts the process when an allocation fails. One that
+    does not fit is drawn as centrelines."""
+    import draw_budget
+    return draw_budget.fits(n_pts * display_price(12) + max(0, int(held or 0)),
+                            full=full)
+
+
 PREVIEW_POLL_MS = 90            # result-queue poll while a build is in flight
 #: A plate scaffold whose last build took at least this long (seconds) shows its
 #: COMMANDED toolpath first, drawn the way the full build will be, while the jet
@@ -448,20 +1018,21 @@ def decimate_paths(paths, cap=PREVIEW_MAX_PTS, tol=_CHORD_TOL_MM):
     return out, True
 
 
-#: the live preview's display budget comes from the memory this process can
-#: still take (`vtk_helpers.memory_headroom_bytes`), read when the picture is
-#: built: a machine with room draws every point, and only one that would fail
-#: draws thinned. Drawing costs about 2.2 KB of memory per centreline point
-#: (the 6-sided tube, then its first Render: +1.5 GB for 0.69M points),
-#: so the 2.7M points of a 20x20 mm, 30-layer scaffold
-#: graded to 150 um pores could not be drawn in a 3.5 GB job, and a 150-layer
-#: one aborted inside Render(). The drawing may take half the headroom, the
-#: rest kept for the Generate worker; the headroom is read after the drape, so
-#: the drape's own budget (also half) is not added to this one.
-_DISPLAY_BYTES_PER_PT = 2200
-_DISPLAY_SHARE = 0.5
+#: The preview's memory rule is `draw_budget`'s, the one every picture of a
+#: design reads (the Simulation's too): a picture may use a fixed share of
+#: the memory the computer HAS, and one that does not fit is drawn at reduced
+#: quality in one order -- the sag skipped first, then lines for tubes
+#: (`_fit_drawing`, `_paths_from_gcode_file`). "Draw full quality anyway"
+#: (`opts["full_quality"]`) lifts all of it. Until 2026-12-02 this section
+#: held four budgets of its own, each a share of the memory free at the
+#: moment (`_paths_from_gcode_file`'s history note).
+#:
 #: never thinned below this many points: the default 10 mm scaffold is 0.14M
 _DISPLAY_FLOOR_PTS = 150_000
+#: memory one centreline point costs drawn as a line, not a tube: the
+#: centreline and its arrays and their upload, `display_price`'s part that
+#: does not grow with the sides (an upper bound: a line uploads no normals)
+LINE_PRICE = 630.0
 
 
 #: Memory one drape sample costs, by what is draped (`preview_sag.drape_sag`'s
@@ -471,48 +1042,114 @@ _DISPLAY_FLOOR_PTS = 150_000
 #: mandrel tube costs far more a sample (wrapped, and drawn per point):
 #: `gui_mandrel_preview._DRAPE_BYTES_PER_SAMPLE`.
 PLATE_DRAPE_BYTES_PER_SAMPLE = 100
-#: the share of the headroom a live drape may take; the rest is the drawing's
-#: (`display_budget_pts`, read after the drape has let go of its memory, so the
-#: two shares are never held at once).
-_DRAPE_SHARE = 0.5
 
 
-def drape_budget_samples(bytes_per_sample):
-    """The drape samples a live preview may take now, or None for no limit
-    (the memory free cannot be read). Sized on the memory this process can
-    still take (`vtk_helpers.memory_headroom_bytes`, which counts a job's cap),
-    read when the picture is built: a machine with room drapes the whole print
-    (up to the drape's own time guard), and only one where the drape would
-    fail draws it unsagged and says so (`drape_refusal`)."""
-    import vtk_helpers
-    room = vtk_helpers.memory_headroom_bytes()
-    if room is None:
+#: The bottom bar's boxes the one rule turns off when it reduces a picture
+#: (`_PreviewMixin._pv_mirror_reduction`): the sag it skipped, the tubes it
+#: drew as lines. Asked for 2026-12-02: "forcing off tubes and sagging in the
+#: preview should uncheck the tubes and sagging boxes on the bottom bar".
+PV_FORCED_BOXES = {"sag": "pv_show_sag", "tubes": "pv_show_tubes"}
+
+
+#: the override's tooltip, on every preview page
+FULL_QUALITY_TIP = ("Build this picture at full quality, with its sag and "
+                    "every tube, however long it takes and however much "
+                    "memory it needs. Kept for the rest of this session.")
+
+
+def display_cap_pts(sides, held=0):
+    """The centreline points a tube picture may draw at `sides` facets under
+    the one rule (`draw_budget.budget_bytes`), or None when the computer's
+    memory cannot be read. `held`: the bytes the picture on screen holds
+    (`PreviewPanel.drawn_bytes`), given back before the new one is drawn;
+    it counts only against a hard limit (a job's cap)."""
+    import draw_budget
+    budget = draw_budget.budget_bytes(held)
+    if budget is None:
         return None
-    return int(_DRAPE_SHARE * room / float(bytes_per_sample))
+    return max(_DISPLAY_FLOOR_PTS, int(budget / display_price(sides)))
 
 
-def drape_refusal(exc, budget):
-    """The status-line clause for a drape that refused (`DrapeBudgetExceeded`):
-    the memory free when `budget` is what stopped it, else the drape's own
-    words (its time guard, or a print too wide to drape)."""
-    import preview_sag
-    if (getattr(exc, "samples", None) is not None and budget is not None
-            and budget < preview_sag._MAX_DRAPE_SAMPLES
-            and exc.samples > budget):
-        return ("there is not enough memory free to sag this in the live "
-                "preview (about %.1f million fiber samples)" % (exc.samples / 1e6))
-    return str(exc)
+def _fit_drawing(paths, ptimes, sides, lod=True, full=False, held=0,
+                 max_bound=0.04):
+    """How `paths` (and their print times, or None) are drawn as TUBES under
+    the one rule: `(paths, ptimes, thin_bound, lod_data)`, or None when
+    tubes do not fit and the caller must reduce (skip the sag, then draw
+    lines: `_fit_lines`).
 
+    In order: every point, when they fit; then, with "Reduce detail away
+    from the camera" on (`lod`), the view-following picture (`build_detail`),
+    which keeps the drape's own detail where the camera looks; then a thin
+    within the finest bound the preview ever uses (`_DISPLAY_STEP_MM`, a
+    fifth of a 10 um fiber: nothing a screen shows), when that fits. Never a
+    coarser thin: that drew every sagged span as a straight chord, and a
+    30-layer scaffold as spaghetti (2026-12-01).
 
-def display_budget_pts():
-    """The centreline points the preview may draw now, or None for no limit
-    (the headroom cannot be read, as on a machine that is not Windows)."""
-    import vtk_helpers
-    room = vtk_helpers.memory_headroom_bytes()
-    if room is None:
+    `full` ("Draw full quality anyway"): the same order, under what this
+    process can take before an allocation fails (`draw_budget.hard_bytes`)
+    instead of the rule's share: every point as a tube when the machine can
+    hold them, else the view-following picture, else the finest thin. Not
+    every point regardless: past the hard limit the tubes are never built,
+    and the page kept the old picture under the new one's status line
+    (2026-12-03, 9.5 M points, 25.7 GB under a 3.5 GB cap)."""
+    total = int(sum(len(p) for p in paths))
+    price = display_price(sides)
+    if full:
+        import draw_budget
+        hard = draw_budget.hard_bytes(held)
+        cap = (None if hard is None else
+               max(_DISPLAY_FLOOR_PTS, int(hard / price)))
+    else:
+        cap = display_cap_pts(sides, held)
+    if cap is None or total <= cap:
+        return paths, ptimes, None, None
+    if lod and ptimes is not None:
+        built = build_detail(paths, ptimes, cap, price)
+        if built is not None:
+            return built
+    masks = [_thin3_display_mask(p, _DISPLAY_STEP_MM) for p in paths]
+    if sum(int(m.sum()) for m in masks) > cap:
         return None
-    return max(_DISPLAY_FLOOR_PTS,
-               int(_DISPLAY_SHARE * room / _DISPLAY_BYTES_PER_PT))
+    out = [np.ascontiguousarray(np.asarray(p)[m]) for p, m in zip(paths, masks)]
+    out_t = (None if ptimes is None else
+             [np.ascontiguousarray(np.asarray(t)[m])
+              for t, m in zip(ptimes, masks)])
+    return out, out_t, _DISPLAY_STEP_MM, None
+
+
+def _fit_lines(paths, ptimes, full=False, held=0, max_bound=0.04):
+    """`paths` drawn as LINES under the one rule, the reduction after the
+    sag: `(paths, ptimes, thin_bound)`. Every point when they fit; else, the
+    last resort, thinned to fit (`thin_for_display`). With `full`, "fit" is
+    what this process can take before an allocation fails
+    (`draw_budget.hard_bytes`), not the rule's share (`_fit_drawing`)."""
+    import draw_budget
+    budget = (draw_budget.hard_bytes(held) if full
+              else draw_budget.budget_bytes(held))
+    total = int(sum(len(p) for p in paths))
+    if budget is None or total * LINE_PRICE <= budget:
+        return paths, ptimes, None
+    return thin_for_display(paths, ptimes,
+                            cap=max(_DISPLAY_FLOOR_PTS,
+                                    int(budget / LINE_PRICE)),
+                            max_bound=max_bound)
+
+
+def fit_for_drawing(paths, ptimes, sides, lod=True, full=False, held=0,
+                    max_bound=0.04):
+    """A finished picture's drawing under the one rule, for a picture whose
+    sag cannot be skipped (the export's own, or none): tubes when they fit
+    (`_fit_drawing`), else lines (`_fit_lines`). Returns `(paths, ptimes,
+    thin_bound, lod_data, draw_as)`, `draw_as` "tubes" or "lines"."""
+    got = _fit_drawing(paths, ptimes, sides, lod=lod, full=full, held=held,
+                       max_bound=max_bound)
+    if got is not None:
+        return (*got, "tubes")
+    out, out_t, bound = _fit_lines(paths, ptimes, full=full, held=held,
+                                   max_bound=max_bound)
+    return out, out_t, bound, None, "lines"
+
+
 #: the first bound tried, mm, and the guess's shape: on a draped scaffold the
 #: kept share fell as about (bound / 2 um) ** -0.73 from 37 % at 2 um
 #: (measured on the 2.7M-point scaffold above: 25 % at 4 um, 14 % at 8 um,
@@ -577,48 +1214,11 @@ def _thin3_mask(p, tol):
 
 
 def _thin3_fast_mask(p, tol):
-    """`_thin3_mask`'s cheap first stage: the same parity passes, but a pass
-    touches only the KEPT vertices. Each kept segment carries a bound `e` on how
-    far the originals it replaced lie from it; dropping vertex v between a and
-    b is safe when max(e_left, e_right) + |v, seg(a, b)| <= tol, since every
-    point of the old segments is within |v, seg(a, b)| of the new one (distance
-    to a segment is convex). The bound over-counts, so it keeps more vertices
-    than `_thin3_mask` for the same `tol`, at a fraction of the cost: 0.8 s
-    against 4.7 s on 2.7M draped points."""
-    n = len(p)
-    if n <= 2:
-        return np.ones(n, dtype=bool)
-    k = np.arange(n)
-    e = np.zeros(n - 1)                 # bound of kept segment j: k[j]->k[j+1]
-    parity, stall = 1, 0
-    while len(k) > 2 and stall < 2:
-        cand = np.arange(max(parity, 1), len(k) - 1, 2)
-        parity ^= 1
-        if len(cand) == 0:
-            stall += 1
-            continue
-        a, v, b = p[k[cand - 1]], p[k[cand]], p[k[cand + 1]]
-        ab = b - a
-        L = np.sqrt(np.einsum("ij,ij->i", ab, ab))
-        u = ab / np.where(L > 1e-15, L, np.inf)[:, None]
-        q = v - a
-        qu = np.einsum("ij,ij->i", q, u)
-        s = np.clip(qu, 0.0, L)
-        d = np.sqrt(np.maximum(
-            np.einsum("ij,ij->i", q, q) - 2.0 * s * qu + s * s, 0.0))
-        bound = np.maximum(e[cand - 1], e[cand]) + d
-        ok = bound <= tol
-        drop = cand[ok]
-        stall = stall + 1 if len(drop) < max(1, len(cand) // 100) else 0
-        if len(drop):
-            e[drop - 1] = bound[ok]     # the merged segment, at its left slot
-            keep = np.ones(len(k), dtype=bool)
-            keep[drop] = False
-            k = k[keep]
-            e = e[keep[:-1]]
-    out = np.zeros(n, dtype=bool)
-    out[k] = True
-    return out
+    """`preview_sag._thin3_fast_mask`, which the drape also thins its own
+    output with; it lives in the engine because the engine may not import
+    the GUI."""
+    import preview_sag
+    return preview_sag._thin3_fast_mask(p, tol)
 
 
 #: the share of a thin's bound spent by its fast first stage
@@ -639,33 +1239,106 @@ def _thin3_display_mask(p, tol):
     return out
 
 
+#: the first bound is MEASURED, not guessed from a fixed curve: a contiguous
+#: slice from the middle of every fiber, about this many points in all, is
+#: thinned at doubling bounds and the bound whose kept share just fits is
+#: read off between them (`_display_tol`). The fixed curve above was fitted
+#: to a drape sampled at 33 um; the drape samples at the fiber diameter now
+#: (2026-12-01), where the same bound keeps a far smaller share, and the
+#: curve chose 20 um for a 30-layer, 10 um scaffold that fits at 6 um.
+_DISPLAY_PROBE_PTS = 150_000
+#: past `max_bound` the bound keeps widening, to this many times it, before
+#: the last resort of a stride: a stride samples a draped fiber blindly and
+#: draws it as a random zigzag (a 100-layer, 10 um scaffold at 2 GB free),
+#: where a wider bound still draws each fiber where it lies, straighter.
+_DISPLAY_BOUND_STRETCH = 4.0
+#: full display-thin passes at most (`thin_for_display`'s bisection)
+_DISPLAY_THIN_PASSES = 6
+
+
+def _display_tol(src, need, max_bound):
+    """The first bound for `thin_for_display`: the smallest that keeps about
+    `need` (a share) of `src`, measured on a probe (`_DISPLAY_PROBE_PTS`),
+    within [`_DISPLAY_STEP_MM`, `max_bound`]. Falls back to the fixed curve
+    when the print is too small to probe."""
+    total = sum(len(p) for p in src)
+    frac = min(1.0, _DISPLAY_PROBE_PTS / float(max(total, 1)))
+    probe = []
+    for p in src:
+        m = int(len(p) * frac)
+        if m < 64:
+            continue
+        a = (len(p) - m) // 2
+        probe.append(p[a:a + m])
+    n = sum(len(p) for p in probe)
+    if n < 1000:
+        tol = _DISPLAY_STEP_MM * max(1.0, (_DISPLAY_KEPT_AT_STEP / need)
+                                     ** (1.0 / _DISPLAY_KEPT_SLOPE))
+        return min(tol, max_bound)
+    want = 0.85 * need     # under: the probe ran 8% optimistic at 100 layers
+    t_lo, k_lo = None, None
+    t = _DISPLAY_STEP_MM
+    while True:
+        k = sum(int(_thin3_display_mask(p, t).sum()) for p in probe) / float(n)
+        if k <= want:
+            if t_lo is None:
+                return min(t, max_bound)
+            # log-log between the last bound that kept too much and this one
+            f = ((math.log(want) - math.log(k_lo))
+                 / (math.log(k) - math.log(k_lo))) if k < k_lo else 1.0
+            return min(t_lo * (t / t_lo) ** min(max(f, 0.0), 1.0), max_bound)
+        if t >= max_bound:
+            return max_bound
+        t_lo, k_lo = t, k
+        t = min(2.0 * t, max_bound)
+
+
 def thin_for_display(paths, ptimes, cap=None, max_bound=0.04):
     """`(paths, ptimes, bound)`: the polylines and their per-point times (None
     passes through), thinned for drawing until the total is under `cap`
-    (None: `display_budget_pts()`, read now; no limit when that is None).
+    (None: `display_cap_pts` at the preview's own facets, read now; no limit
+    when that is None).
 
     Every pass thins the ORIGINALS (`_thin3_display_mask`), so `bound` (mm) is the
     true worst distance of any original point from what is drawn; None when
-    nothing was thinned. The first bound is guessed from the share that must
-    go (`_DISPLAY_KEPT_*`), and each pass that still overruns `cap` widens it
-    by half, up to `max_bound` (pass twice the fiber diameter). Past that the
-    last result is strided down to `cap` -- the same indices for points and
+    nothing was thinned. The first bound is measured on a probe of the print
+    (`_display_tol`), then bisected between a bound that overran `cap` and
+    one that fitted, widening at most a quarter a pass, up to `_DISPLAY_BOUND_STRETCH` times `max_bound` (pass twice the
+    fiber diameter) when it must. Past that the last result is strided down to `cap` -- the same indices for points and
     times, each path's ends kept -- and `bound` is "stride"."""
     if cap is None:
-        cap = display_budget_pts()
+        cap = display_cap_pts(PREVIEW_TUBE_SIDES)
     total = sum(len(p) for p in paths)
     if cap is None or total <= cap:
         return paths, ptimes, None
     src = [np.asarray(p, dtype=np.float64) for p in paths]
     need = cap / float(total)
-    tol = _DISPLAY_STEP_MM * max(1.0, (_DISPLAY_KEPT_AT_STEP / need)
-                                 ** (1.0 / _DISPLAY_KEPT_SLOPE))
-    tol = min(tol, max_bound)
-    while True:
+    max_bound = _DISPLAY_BOUND_STRETCH * max_bound
+    tol = _display_tol(src, need, max_bound)
+    # Past about the sag's depth the kept share falls off a cliff (a 30-layer
+    # drape kept 214k at 20 um and 78k at 25 um, against a 150k budget), so a
+    # step sized on the curve's slope overshoots. Bisect instead, between the
+    # last bound that overran and the best that fitted, keeping the best:
+    # at most `_DISPLAY_THIN_PASSES` full passes.
+    over, best = None, None
+    for _ in range(_DISPLAY_THIN_PASSES):
         masks = [_thin3_display_mask(p, tol) for p in src]
-        if sum(int(m.sum()) for m in masks) <= cap or tol >= max_bound:
-            break
-        tol = min(tol * 1.5, max_bound)
+        kept = sum(int(m.sum()) for m in masks)
+        if kept <= cap:
+            best = (tol, masks)
+            if over is None or kept >= 0.8 * cap or tol / over < 1.05:
+                break
+            tol = math.sqrt(over * tol)
+        else:
+            over = tol
+            if tol >= max_bound:
+                break
+            tol = (math.sqrt(tol * best[0]) if best is not None else
+                   min(tol * min(1.25, max(1.05, (kept / (0.95 * cap))
+                                           ** (1.0 / _DISPLAY_KEPT_SLOPE))),
+                       max_bound))
+    if best is not None:
+        tol, masks = best
     out = [np.ascontiguousarray(p[m]) for p, m in zip(src, masks)]
     out_t = (None if ptimes is None else
              [np.ascontiguousarray(np.asarray(t)[m])
@@ -682,15 +1355,33 @@ def thin_for_display(paths, ptimes, cap=None, max_bound=0.04):
 
 
 def display_thin_note(meta, lead=""):
-    """The preview chip's words for a thinned drawing, or "" (`lead` comes
-    first only when there is a note)."""
-    if not meta.get("decimated"):
+    """The preview's words for a picture drawn at reduced quality under the
+    one rule (`preview_reduced`): `draw_budget.REDUCED_NOTE`, after `lead`;
+    "" otherwise. One sentence, and no memory figures, whatever was reduced
+    (the sag, the tubes, or a picture's lines thinned): which one is the
+    meta's `reduced_by`, for whoever needs it. The view-following detail is
+    a setting, not a reduction, and says nothing."""
+    if not preview_reduced(meta):
         return ""
-    b = meta.get("thin_bound")
-    if isinstance(b, (int, float)):
-        return (f"{lead}large design: drawn simplified, within "
-                f"{b * 1000:.0f} µm")
-    return f"{lead}large design: drawn simplified"
+    import draw_budget
+    return f"{lead}{draw_budget.REDUCED_NOTE}"
+
+
+def _thin_is_floor(bound):
+    """Whether a display thin went no coarser than `_DISPLAY_STEP_MM`, the
+    finest bound it ever tries: then the picture is not called reduced."""
+    return (isinstance(bound, (int, float))
+            and bound <= _DISPLAY_STEP_MM * (1.0 + 1e-6))
+
+
+def preview_reduced(meta):
+    """Whether this picture was drawn at reduced quality by the one rule
+    (`meta["reduced_by"]`: "sag", "lines" or "thin") and full quality was
+    not asked for already: when the page shows `draw_budget.REDUCED_NOTE`
+    and offers "Draw full quality anyway"."""
+    if meta.get("full_quality") or meta.get("provisional"):
+        return False
+    return bool(meta.get("reduced_by"))
 
 
 def _array_copies(arr):
@@ -751,15 +1442,18 @@ def preview_sag(paths, ptimes, spec, options, frame=None, max_samples=None):
     number of polylines (each may be resampled). `spec` is the scaffold spec,
     `options` the worker options dict -- options["sag"] carries
     {"multiplier": float, "reset_layers": int, "fuse_law": callable|None,
-    "fuse_band": tuple|None} from the Export panel's sag-multiplier and
-    reset-sagging fields plus the Physics page's fusion toggle. `fuse_law` is
+    "fuse_band": tuple|None, "law": callable|None} from the Export panel's
+    sag-multiplier and reset-sagging fields plus the Physics page's fusion
+    toggle. `law` is the droop law the export installs (`_pv_sag_law`), None
+    for the geometric `sag_depth`. `fuse_law` is
     evaluated HERE (not in the engine) at this scaffold's own fiber diameter -- for
     BOTH contact kinds, junction and wall -- so `preview_sag` needs no physics
     import; `fuse_band` is the wall/junction blend band that goes with them (None
     when the calibration draws no distinction).
 
-    `max_samples`: the caller's memory budget (`drape_budget_samples`),
-    passed straight through; None leaves only the drape's own guards.
+    `max_samples`: the caller's cap on the drape's samples (`math.inf` once
+    `draw_budget.drape_fits` has passed it), passed straight through; None
+    leaves the drape's own 16 M guard.
 
     `frame`: passed straight through to `preview_sag.drape_sag` -- a curved
     collector's frame, or `None` for the flat/mandrel callers.
@@ -793,7 +1487,8 @@ def preview_sag(paths, ptimes, spec, options, frame=None, max_samples=None):
                              fuse_sink=fuse, fuse_wall=fuse_w,
                              band=sag.get("fuse_band"), frame=frame,
                              max_samples=max_samples,
-                             should_stop=options.get("should_stop"))
+                             should_stop=options.get("should_stop"),
+                             sag_law=sag.get("law"))
 
 
 def cts_check(physics, speed_mm_min):
@@ -1013,6 +1708,9 @@ def build_preview_paths(spec, gcode_path, options=None, max_pts=None,
     opts = options or {}
     t0 = time.perf_counter()
     gcode, arc_seg = preview_gcode(spec, opts)
+    # the g-code is made: a stage, so a caller's `on_stage` may end a build
+    # a newer edit replaced before the parse starts
+    (opts.get("on_stage") or (lambda _words: None))("reading the toolpath")
     with open(gcode_path, "w") as fh:
         fh.write(gcode)
     return _paths_from_gcode_file(
@@ -1148,9 +1846,14 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
             # lay each repeated layer once (`mew_deposition._RepeatLays`):
             # at 0/90 deg the relay of layers 3..N is a copy of layers 1-2
             reuse_repeats=True)
+        # the relay asks once a fibre, so a build a newer edit replaced stops
+        # inside it (`laid_fibers`' `checkpoint`), not seconds later
+        check = ((lambda: on_stage("laying the jet"))
+                 if opts.get("on_stage") else None)
         # travel-aware transforms take the 3rd arg and merge the laid travels in
-        paths, ptimes = (transform(paths, ptimes, travels) if rtravel
-                         else transform(paths, ptimes))
+        paths, ptimes = (transform(paths, ptimes, travels, checkpoint=check)
+                         if rtravel else transform(paths, ptimes,
+                                                   checkpoint=check))
     elif rtravel:
         # physics off: the travel is still deposited, on its commanded line
         paths, ptimes = gcode_to_fibers.merge_travels(paths, ptimes, travels)
@@ -1168,39 +1871,107 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
     # hundreds of crest samples into each crossing-search cell; on a 1 mm
     # zig-zag linear pattern that took the drape from 1.2 s to 29 s. `sag_grid`
     # is None with the grid off, which keeps that preview byte-identical.
+    #
+    # THE ONE MEMORY RULE (`draw_budget`), in its order: the sag is skipped
+    # when the drape would not fit (its samples past `LIVE_DRAPE_SAMPLES`, or
+    # its memory past the budget), and a sagged picture whose tubes would not
+    # fit is drawn without its sag before anything else is given up; only
+    # then are tubes drawn as lines (`_fit_drawing`, `_fit_lines`). "Draw
+    # full quality anyway" (`full`) lifts all of it. `reduced_by` says which
+    # step was taken, and the page shows `draw_budget.REDUCED_NOTE`.
+    #
+    # Until 2026-12-02 the drape took the memory free less 512 MB, inside a
+    # fixed 16 M-sample cap no button lifted, past which it coarsened its
+    # raster cell to fit rather than refuse (a 20 x 20 mm, 100-layer, 10 um
+    # scaffold draped at two diameters, its crossings read less sharply);
+    # and the drawing took half the memory free, read when it was built.
+    import draw_budget
     sagged = False
     sag_refused = None
+    reduced_by = None
+    full = bool(opts.get("full_quality"))
+    # each limit lifted on its own: by the button (`full`), or by ticking
+    # the box the rule unticked (`_PreviewMixin._pv_full_for`)
+    full_sag = full or bool(opts.get("full_sag"))
+    full_tubes = full or bool(opts.get("full_tubes"))
+    lod_on = bool(opts.get("lod", True))
+    held = int(opts.get("held_bytes") or 0)
+    unsagged = None                     # (paths, times), when there is sag
+    drape_samples = None
+    made_room = False
     if opts.get("sag"):
         on_stage("sagging")
         import preview_sag as _engine
         sag_grid = (getattr(transform, "sag_grid", None) if phys is not None
                     else None)
         drawn, drawn_t = paths, ptimes
-        drape_budget = None
+        unsagged = (drawn, drawn_t)
         try:
             if sag_grid:
                 paths, ptimes = gcode_to_fibers.split_for_sag(paths, ptimes,
                                                               sag_grid)
             sag = opts["sag"]
             if sag.get("exact"):
-                paths, ptimes = gcode_to_fibers.apply_sag(
-                    paths, fiber_diameter, point_times=ptimes,
-                    sag_multiplier=float(sag.get("multiplier", 1.0)),
-                    sag_reset_layers=int(sag.get("reset_layers", 0)))
+                # the exact solver reads the droop law off the module seam,
+                # which nothing in the app's own process installs: without
+                # this, "export quality" drooped by the geometric stand-in
+                # while the export itself used the paper's law
+                prev_law = gcode_to_fibers._SAG_LAW
+                if sag.get("law") is not None:
+                    gcode_to_fibers.set_sag_law(sag["law"])
+                try:
+                    paths, ptimes = gcode_to_fibers.apply_sag(
+                        paths, fiber_diameter, point_times=ptimes,
+                        sag_multiplier=float(sag.get("multiplier", 1.0)),
+                        sag_reset_layers=int(sag.get("reset_layers", 0)))
+                finally:
+                    gcode_to_fibers.set_sag_law(prev_law)
+                sagged = True
             else:
-                drape_budget = drape_budget_samples(
-                    PLATE_DRAPE_BYTES_PER_SAMPLE)
-                paths, ptimes = preview_sag(paths, ptimes, spec, opts,
-                                            max_samples=drape_budget)
-            if sag_grid:
+                # its samples at its finest cell, one every half diameter of
+                # fiber laid: the rule's first question
+                drape_samples = draw_budget.drape_samples(paths,
+                                                          fiber_diameter)
+                need = drape_samples * PLATE_DRAPE_BYTES_PER_SAMPLE
+                if not draw_budget.drape_fits(
+                        drape_samples, PLATE_DRAPE_BYTES_PER_SAMPLE,
+                        held=held, full=full_sag):
+                    paths, ptimes = drawn, drawn_t
+                    reduced_by = "sag"
+                    if full_sag:
+                        # the override asked, but the machine cannot hold
+                        # the drape at all: say so, never fail mid-drape
+                        sag_refused = (
+                            "Not enough memory to compute this picture's "
+                            "sag (about %.1f GB): drawn without it"
+                            % (need / 2.0 ** 30))
+                else:
+                    # The drape and the picture on screen would be up at
+                    # once: past the budget, the page gives that picture's
+                    # tubes back first (`PreviewPanel.release_tubes`)
+                    make_room = opts.get("make_room")
+                    if held and make_room is not None and not \
+                            draw_budget.fits(need + held, held=held):
+                        on_stage("sagging: making room")
+                        made_room = True
+                        make_room()
+                        opts["held_bytes"] = held = 0   # given back already
+                    # the rule has decided: the drape's own sample cap does
+                    # not decide again, or coarsen its cell to fit
+                    paths, ptimes = preview_sag(paths, ptimes, spec, opts,
+                                                max_samples=math.inf)
+                    sagged = True
+            if sagged and sag_grid:
                 paths, ptimes = gcode_to_fibers.carry_sag_onto_drawn(
                     paths, ptimes, drawn, drawn_t)
-            sagged = True
         except _engine.DrapeBudgetExceeded as exc:
-            # a hand-edited text the drape cannot afford: drawn undraped,
-            # and the status line says so instead of "updating" forever
+            # the drape's own guards against a text it cannot make sense of
+            # (one fiber retracing itself thousands of times, a print far too
+            # wide for its raster): drawn undraped, with the drape's words,
+            # which no override changes
             paths, ptimes = drawn, drawn_t
-            sag_refused = drape_refusal(exc, drape_budget)
+            sagged = False
+            sag_refused = str(exc)
 
     # -- array tiling ------------------------------------------------------ #
     # The scaffold's rectangular array is replicated LAST -- each copy is the
@@ -1209,23 +1980,48 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
     # copies are far enough apart (spacing >= footprint) that they sag
     # independently, so post-sag tiling matches a per-copy solve.
     on_stage("drawing")
-    paths, ptimes, gcode_paths = _tile_print(paths, ptimes, gcode_paths,
+    tiled_gcode = gcode_paths
+    paths, ptimes, gcode_paths = _tile_print(paths, ptimes, tiled_gcode,
                                              gcode_times, arr, t_stab_end)
     plate = opts.get("plate")
     frame_bbox, off = _design_frame(paths, ptimes, t_first, plate, t_last)
 
     n_raw = sum(len(p) for p in paths)
     # A caller's own cap (`decimate_paths`, XY) when it asks; otherwise the
-    # design is never capped, and only its DRAWING is thinned past the display
-    # budget, within a stated sub-fiber bound (`thin_for_display`), its times
-    # with it, so the page still lights a line's fiber by its time.
+    # design is never capped, and only its DRAWING follows the one rule: every
+    # point, or the view-following picture, as tubes; else the picture
+    # without its sag; else lines.
     thin_bound = None
+    lod = None
+    draw_as = "tubes"
     if max_pts is not None:
         paths, decimated = decimate_paths(paths, max_pts)
     else:
-        paths, ptimes, thin_bound = thin_for_display(
-            paths, ptimes, max_bound=max(_DISPLAY_STEP_MM,
-                                         2.0 * float(fiber_diameter)))
+        sides = opts.get("tube_sides")
+        bound = max(_DISPLAY_STEP_MM, 2.0 * float(fiber_diameter))
+        if ptimes is not None and lod_on and n_raw > (
+                display_cap_pts(sides, held) or math.inf):
+            on_stage("drawing: choosing the detail")
+        got = _fit_drawing(paths, ptimes, sides, lod=lod_on, full=full_tubes,
+                           held=held, max_bound=bound)
+        if got is None and sagged and not full_sag:
+            # a sagged picture too large to tube: its sag goes first
+            paths, ptimes, gcode_paths = _tile_print(
+                unsagged[0], unsagged[1], tiled_gcode, gcode_times, arr,
+                t_stab_end)
+            sagged = False
+            reduced_by = "sag"
+            n_raw = sum(len(p) for p in paths)
+            got = _fit_drawing(paths, ptimes, sides, lod=lod_on,
+                               full=full_tubes, held=held, max_bound=bound)
+        if got is not None:
+            paths, ptimes, thin_bound, lod = got
+        else:
+            paths, ptimes, thin_bound = _fit_lines(paths, ptimes,
+                                                   full=full_tubes, held=held,
+                                                   max_bound=bound)
+            draw_as = "lines"
+            reduced_by = "lines" if thin_bound is None else "thin"
         decimated = thin_bound is not None
     pts = np.concatenate(paths, axis=0)
     lo, hi = pts.min(axis=0), pts.max(axis=0)
@@ -1242,6 +2038,21 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
         sag=bool(sagged),
         sag_exact=bool(sagged and opts["sag"].get("exact")),
         sag_refused=sag_refused,
+        # the one rule's reduction, None when the picture is at full
+        # quality: "sag" (drawn without it), "lines" (and without sag), or
+        # "thin" (lines, thinned to fit: the last resort)
+        reduced_by=reduced_by,
+        # the rule skipped a sag that was asked for (whatever came after)
+        sag_skipped=bool(opts.get("sag") and not sagged
+                         and reduced_by is not None and not sag_refused),
+        draw_as=draw_as,
+        # the drape's samples at its finest, and whether the picture on
+        # screen gave its tubes back for it (`make_room`)
+        drape_samples=drape_samples,
+        drape_made_room=(made_room if opts.get("sag") else None),
+        full_quality=full,
+        full_sag=full_sag,
+        full_tubes=full_tubes,
         array=_array_copies(arr) if arr else 1,
         bbox=(tuple(float(x) for x in lo), tuple(float(x) for x in hi)),
         frame_bbox=frame_bbox,
@@ -1253,6 +2064,9 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
         ptimes=(None if decimated and thin_bound is None else ptimes),
         elapsed=time.perf_counter() - t0,
         off_plate=off,
+        # the drape's points and detail levels the drawn tubes follow the
+        # view with (`build_detail`); None when every point is drawn
+        lod=lod,
     )
     return paths, meta
 
@@ -1507,6 +2321,12 @@ class PreviewPanel(ttk.Frame):
         self._status_lbl.grid(row=4, column=0, sticky="w",
                               pady=(gui_fonts.SP["s"], 0))
         self._status_error = False
+        # "Draw full quality anyway", under the status line while the
+        # picture is reduced by the one rule (`draw_budget`), on a panel
+        # whose page sets `on_full_quality` (the Scaffold designer's; the
+        # G-code window keeps its own beside its corner box)
+        self.on_full_quality = None
+        self._full_btn = None
         # the subtitle and the status line wrap at the panel's own width: a
         # narrow window gives the panel less than the subtitle's 330 px, and
         # a label wider than its cell is cut, not wrapped
@@ -1525,6 +2345,8 @@ class PreviewPanel(ttk.Frame):
         self._hl = None                 # the highlight layer (set_highlight)
         self._dead = False              # embed failed; stay degraded
         self._mesh_held = False         # page out of sight: no tubes (hold_mesh)
+        self._lod_after = None          # pending view-detail check (_lod_tick)
+        self._lod_moved_t = 0.0         # when the camera last moved
         self._state = None              # the state dict currently shown
         self._drag = None               # (mode, last_x, last_y)
         # Click-to-select (`pick_at`). `on_pick(hit)` is called on a left
@@ -1721,6 +2543,8 @@ class PreviewPanel(ttk.Frame):
             self._ren.AddActor(self._origin_actor)
             cam = self._ren.GetActiveCamera()
             cam.SetParallelProjection(True)
+            # the view-following detail is rebuilt once the camera rests
+            cam.AddObserver("ModifiedEvent", self._lod_camera_moved)
             self._apply_studio_light()
             if self.want_view_cube:
                 self._make_view_cube()
@@ -2046,6 +2870,7 @@ class PreviewPanel(ttk.Frame):
                 state["lines_pd"] = self._lines_polydata(vtk, state)
                 state["tubes_pd"] = None
                 state["display_mode"] = None
+                state.pop("lines_only", None)
             self._actor.SetVisibility(1)            # undo a `clear`
             self._actor.GetProperty().SetColor(
                 *state.get("color", (0.8, 0.25, 0.2)))
@@ -2167,24 +2992,20 @@ class PreviewPanel(ttk.Frame):
             a.GetProperty().SetColor(*_HIGHLIGHT_RGB)
         if polylines:
             pd = self._polylines_polydata(vtk, polylines)
-            if tubes and not highlight_tubes_fit(pd.GetNumberOfPoints()):
-                # too large to tube in the memory free now: centrelines,
-                # drawn the way the picture's own are
+            if tubes and not highlight_tubes_fit(
+                    pd.GetNumberOfPoints(), held=self.drawn_bytes(),
+                    full=self.full_tubes()):
+                # too large to tube beside the picture under the one rule:
+                # centrelines, drawn the way the picture's own are
                 tubes = False
                 fa.GetProperty().SetLineWidth(self._LINE_WIDTH_PX)
                 fa.GetProperty().SetLighting(False)
             if tubes:
-                tube = vtk.vtkTubeFilter()
-                tube.SetInputData(pd)
                 # wide enough that its flat faces clear the fiber's
-                # corners: both are PREVIEW_TUBE_SIDES-gons, twisted
-                # differently, and a face sits at cos(pi/n) of a corner
-                # (1.04x left blue stripes along a 6-sided tube)
-                tube.SetRadius(max(d / 2.0 * 1.02 / math.cos(
-                    math.pi / sides), 1e-5))
-                tube.SetNumberOfSides(sides)
-                tube.Update()
-                pd = tube.GetOutput()
+                # corners: a face sits at cos(pi/n) of a corner (1.04x left
+                # blue stripes along a 6-sided tube)
+                pd = lean_tubes(vtk, pd, max(d / 2.0 * 1.02 / math.cos(
+                    math.pi / sides), 1e-5), sides)
             fm.SetInputData(pd)
         else:
             self._hl_release(fm, fa)
@@ -2284,15 +3105,18 @@ class PreviewPanel(ttk.Frame):
         state = self._state
         if state is None:
             return
+        text = state.get("status", "")
         if state.get("display_mode") != "lines":
-            note = ""
+            pass
         elif state.get("tubes_too_big"):
-            note = (" · drawn as centerlines: this print is too large to "
-                    "draw as tubes in the memory free now")
+            # reduced by the one rule: its one line, said once
+            import draw_budget
+            if draw_budget.REDUCED_NOTE not in text:
+                text = draw_budget.REDUCED_NOTE
         else:
-            note = " · centerlines (tick 'Draw fibers as 3-D tubes' for tubes)"
-        self.set_status(state.get("status", "") + note,
-                        state.get("status_error", False))
+            text += " · centerlines (tick 'Draw fibers as 3-D tubes' for tubes)"
+        self.set_status(text, state.get("status_error", False))
+        self._sync_full_button()
 
     def _lines_polydata(self, vtk, state):
         """numpy polylines -> one centreline vtkPolyData (the tube filter's
@@ -2434,10 +3258,103 @@ class PreviewPanel(ttk.Frame):
             self._update_display_mode(force=True)
             self._render_soon()
 
+    def drawn_bytes(self):
+        """The memory the picture on screen holds in its tubes, priced as
+        `display_price` prices a drawn point (0 when it draws centrelines,
+        or nothing). Read by the page when it asks for a new picture
+        (`draw_budget.budget_bytes`'s `held`)."""
+        state = self._state
+        if state is None or self._mesh_held \
+                or state.get("display_mode") != "tubes":
+            return 0
+        tubes = state.get("tubes_pd")
+        if tubes is None:
+            return 0
+        sides = (state.get("meta") or {}).get("tube_sides") \
+            or PREVIEW_TUBE_SIDES
+        return int(tubes.GetNumberOfPoints() / float(sides)
+                   * display_price(sides))
+
+    def release_tubes(self):
+        """Draw the picture as centrelines and give back its tube mesh and
+        graphics buffers, until the next picture lands: for a rebuild whose
+        drape needs the room they hold (the build's `make_room`)."""
+        state = self._state
+        if state is None or state.get("lines_pd") is None \
+                or self._mapper is None:
+            return
+        state["lines_only"] = True
+        state["tubes_pd"] = None
+        state.pop("tube_job", None)
+        state.pop("lod_job", None)
+        self._mapper.SetInputData(state["lines_pd"])
+        if self._win is not None:
+            try:
+                self._actor.ReleaseGraphicsResources(self._win)
+            except Exception:  # noqa: BLE001 -- the memory is a courtesy
+                pass
+        if self._hl is not None:
+            for k in ("fiber", "dots"):
+                self._hl_release(*self._hl[k])
+        self._update_display_mode(force=True)
+        self._render_soon()
+
+    def full_quality(self):
+        """Whether "Draw full quality anyway" was pressed this session (the
+        app's `_pv_full_quality`, one flag for every preview page)."""
+        return bool(getattr(self.app, "_pv_full_quality", False))
+
+    def full_tubes(self):
+        """Whether the one rule's limit on tubes is lifted: by the button,
+        or by ticking "3-D tubes" after the rule unticked it (the app's
+        `_pv_full_for`)."""
+        full_for = getattr(self.app, "_pv_full_for", None)
+        if callable(full_for):
+            return bool(full_for("tubes"))
+        return self.full_quality()
+
+    def reduced(self):
+        """Whether the picture up is drawn at reduced quality under the one
+        rule and full quality was not asked for: its build reduced it
+        (`preview_reduced`), or the panel drew its tubes as lines."""
+        state = self._state
+        if state is None or self.full_quality():
+            return False
+        meta = state.get("meta") or {}
+        if meta.get("provisional"):
+            return False
+        return bool(preview_reduced(meta) or (
+            state.get("tubes_too_big")
+            and state.get("display_mode") == "lines"))
+
+    def _sync_full_button(self):
+        """Show the override under the status line while `reduced`, on a
+        panel whose page handles it (`on_full_quality`)."""
+        if self.on_full_quality is None:
+            return
+        show = self.reduced()
+        if show and self._full_btn is None:
+            import draw_budget
+            self._full_btn = ttk.Button(self, text=draw_budget.FULL_BUTTON,
+                                        command=self.on_full_quality)
+            gui_tips.add_tip(self._full_btn, FULL_QUALITY_TIP)
+        if self._full_btn is None:
+            return
+        if show and not self._full_btn.winfo_manager():
+            self._full_btn.grid(row=5, column=0, sticky="w",
+                                pady=(gui_fonts.SP["s"], 0))
+        elif not show and self._full_btn.winfo_manager():
+            self._full_btn.grid_remove()
+
     def _tubes_enabled(self):
         """The Preview-options "Draw fibers as 3-D tubes" switch (default on).
         Read through the app so a missing var (e.g. an isolated panel test)
         degrades to the auto tube/line behaviour."""
+        wanted = getattr(self.app, "_pv_box_wanted", None)
+        if callable(wanted):
+            # the user's choice, not the one rule's untick: the rule's own
+            # decision rides the picture (`meta["draw_as"]`)
+            return wanted("tubes")
         var = getattr(self.app, "pv_show_tubes", None)
         try:
             return bool(var.get()) if var is not None else True
@@ -2457,10 +3374,19 @@ class PreviewPanel(ttk.Frame):
             return                      # rebuilt by hold_mesh(False)
         vtk = _VTK
         mode = "tubes" if self._tubes_enabled() else "lines"
+        if state.get("lines_only") or state.get("tubes_failed"):
+            mode = "lines"              # given back, or the tubes failed
         if mode == "tubes" and state.get("tubes_pd") is None:
+            # the one rule (`draw_budget`): a build that already decided
+            # says so (`meta["draw_as"]`); any other picture is asked here
             meta = state["meta"]
-            state["tubes_too_big"] = not tubes_fit(
-                state["lines_pd"], meta.get("tube_sides") or PREVIEW_TUBE_SIDES)
+            if meta.get("draw_as") in ("tubes", "lines"):
+                state["tubes_too_big"] = meta["draw_as"] == "lines"
+            else:
+                state["tubes_too_big"] = not tubes_fit(
+                    state["lines_pd"],
+                    meta.get("tube_sides") or PREVIEW_TUBE_SIDES,
+                    full=self.full_tubes())
             if state["tubes_too_big"]:
                 mode = "lines"
         if mode == state.get("display_mode") and not force:
@@ -2470,9 +3396,8 @@ class PreviewPanel(ttk.Frame):
             if state.get("tubes_pd") is None:
                 if self._tubes_async(vtk, state):
                     return          # the last picture stays up meanwhile
-                tube = self._tube_filter(vtk, state)
-                tube.Update()
-                state["tubes_pd"] = tube.GetOutput()
+                if not self._tubes_here(vtk, state):
+                    return self._update_display_mode(force=True)
             self._mapper.SetInputData(state["tubes_pd"])
             prop.SetLineWidth(1.0)
             # Matte diffuse shading, matching the STL viewer's solid fibers
@@ -2513,8 +3438,49 @@ class PreviewPanel(ttk.Frame):
         self._refresh_status()
 
     @staticmethod
-    def _tube_filter(vtk, state):
-        """The tube filter for `state`'s centrelines, set up, not yet run."""
+    def _lod_match_of(state):
+        """`lod_match` of `state`'s picture against its build's detail,
+        worked out once per centreline set (None: no view-following)."""
+        meta = state.get("meta") or {}
+        lod = meta.get("lod")
+        lines = state.get("lines_pd")
+        if lod is None or lines is None:
+            return None
+        got = state.get("lod_match")
+        if got is not None and got[0] is lines:
+            return got[1]
+        paths, ptimes = state.get("paths"), meta.get("ptimes")
+        match = None
+        if paths is not None and ptimes is not None and \
+                lines.GetNumberOfPoints() == sum(len(p) for p in paths):
+            match = lod_match(lod, paths, ptimes, meta.get("preview_shift"))
+        state["lod_match"] = (lines, match)
+        return match
+
+    def _tube_filter(self, vtk, state):
+        """The tube filter for `state`'s centrelines, set up, not yet run:
+        the view-following picture from the camera as it is now
+        (`_LodTubeJob`) when the build left its detail (`meta["lod"]`) and
+        the picture's fibers lie on it (`lod_match`); else `lean_tubes`
+        (`_LeanTubeJob`), or `vtkTubeFilter` for a picture whose cut fibres
+        end in caps (a subsection) -- the lean tube draws no caps."""
+        meta = state["meta"]
+        lines = state["lines_pd"]
+        radius = max(meta.get("tube_diameter", meta["fiber_diameter"]) / 2.0,
+                     1e-5)
+        sides = meta.get("tube_sides") or PREVIEW_TUBE_SIDES
+        ra = ("fiber_radius" if lines.GetPointData().HasArray("fiber_radius")
+              else None)
+        match = self._lod_match_of(state)
+        if match is not None and self._ren is not None \
+                and self._win is not None:
+            view = view_of_camera(self._ren.GetActiveCamera(),
+                                  *self._win.GetSize())
+            return _LodTubeJob(vtk, meta["lod"], match, view, state["paths"],
+                               meta["ptimes"], lines, radius, sides, ra,
+                               capped=bool(meta.get("cap_tubes")))
+        if not meta.get("cap_tubes"):
+            return _LeanTubeJob(vtk, lines, radius, sides, ra)
         tube = vtk.vtkTubeFilter()
         tube.SetInputData(state["lines_pd"])
         meta = state["meta"]
@@ -2529,6 +3495,29 @@ class PreviewPanel(ttk.Frame):
         # a subsection's cut fibres end flat at the box, not open
         tube.SetCapping(1 if meta.get("cap_tubes") else 0)
         return tube
+
+    #: what the page says when a picture's tubes could not be built
+    TUBES_FAILED_NOTE = ("Not enough memory to draw this picture as 3-D "
+                         "tubes: drawn as lines")
+
+    def _tubes_here(self, vtk, state):
+        """Build `state`'s tubes on this thread: True, with `tubes_pd` and
+        `lod_view` set; or False when they cannot be built (out of memory),
+        with `tubes_failed` set and the page told, so the picture is drawn
+        as lines instead of the last one staying up under its status line
+        (2026-12-03: the error was lost in a Tk callback)."""
+        try:
+            tube = self._tube_filter(vtk, state)
+            tube.Update()
+            out = tube.GetOutput()
+        except Exception:  # noqa: BLE001 -- out of memory, or any failure
+            state["tubes_failed"] = True
+            state.pop("tubes_pd", None)
+            self.set_status(self.TUBES_FAILED_NOTE)
+            return False
+        state["tubes_pd"] = out
+        state["lod_view"] = getattr(tube, "view", None)
+        return True
 
     #: centreline points from which `_tubes_async` builds off the Tk thread
     #: (below it the tubes take a few milliseconds)
@@ -2554,7 +3543,8 @@ class PreviewPanel(ttk.Frame):
         if job is not None and job["lines"] is lines:
             return True             # already on its way
         tube = self._tube_filter(vtk, state)
-        job = {"lines": lines, "out": None, "done": threading.Event()}
+        job = {"lines": lines, "out": None, "done": threading.Event(),
+               "view": getattr(tube, "view", None)}
 
         def run():
             try:
@@ -2582,11 +3572,26 @@ class PreviewPanel(ttk.Frame):
                 or state.get("tubes_pd") is not None:
             return                  # a newer picture replaced this one
         if job["out"] is None:
-            # the thread failed: build it here, as it always was
-            tube = self._tube_filter(_VTK, state)
-            tube.Update()
-            job["out"] = tube.GetOutput()
+            # the thread failed: build it here, as it always was; failing
+            # here too, the picture is drawn as lines and says so
+            if not self._tubes_here(_VTK, state):
+                try:
+                    self._update_display_mode(force=True)
+                    self._render_soon()
+                except Exception as exc:  # noqa: BLE001
+                    self.set_status(f"preview render failed ({exc})")
+                return
+            job["out"] = state.pop("tubes_pd")
+            job["view"] = state.pop("lod_view", None)
+        # the last picture's graphics buffers go before the new mesh is
+        # drawn, so the two are never uploaded at once (`draw_budget.budget_bytes`
+        # counts the old one's room back in)
+        try:
+            self._actor.ReleaseGraphicsResources(self._win)
+        except Exception:  # noqa: BLE001 -- the memory is a courtesy
+            pass
         state["tubes_pd"] = job["out"]
+        state["lod_view"] = job["view"]
         try:
             self._update_display_mode(force=True)
             view = self._view()
@@ -2596,6 +3601,104 @@ class PreviewPanel(ttk.Frame):
             self._render_soon()
         except Exception as exc:  # noqa: BLE001
             self.set_status(f"preview render failed ({exc})")
+
+    # -- the view-following detail -----------------------------------------#
+    #: the camera must rest this long before the detail follows it (ms)
+    _LOD_SETTLE_MS = 250
+
+    def _lod_camera_moved(self, *_):
+        """The camera's ModifiedEvent: note the time, and check the detail
+        once it has rested `_LOD_SETTLE_MS` (one pending check, however
+        many events a drag sends)."""
+        self._lod_moved_t = time.perf_counter()
+        if self._lod_after is not None:
+            return
+        try:
+            self._lod_after = self.winfo_toplevel().after(
+                self._LOD_SETTLE_MS, self._lod_tick)
+        except tk.TclError:                          # pragma: no cover -- gone
+            self._lod_after = None
+
+    def _lod_tick(self):
+        self._lod_after = None
+        left = (self._LOD_SETTLE_MS / 1000.0
+                - (time.perf_counter() - self._lod_moved_t))
+        if left > 0.01:                 # still moving: wait for it to rest
+            try:
+                self._lod_after = self.winfo_toplevel().after(
+                    int(left * 1000) + 1, self._lod_tick)
+            except tk.TclError:                      # pragma: no cover
+                self._lod_after = None
+            return
+        try:
+            self._lod_refresh()
+        except Exception as exc:  # noqa: BLE001 -- the coarse picture stays
+            self.set_status(f"preview detail failed ({exc})")
+
+    def _lod_refresh(self):
+        """Rebuild the drawn tubes for the camera as it now is, on a thread,
+        when the picture follows the view (`meta["lod"]`) and the camera
+        draws other detail than the tubes up were built for. The old tubes
+        stay up until the new land (`_lod_poll`)."""
+        state = self._state
+        if state is None or self._mesh_held or self._win is None:
+            return
+        if self._lod_match_of(state) is None:
+            return
+        if state.get("display_mode") != "tubes" \
+                or state.get("tubes_pd") is None:
+            return
+        if state.get("tube_job") is not None \
+                or state.get("lod_job") is not None:
+            return                      # one at a time; rechecked on landing
+        view = view_of_camera(self._ren.GetActiveCamera(),
+                              *self._win.GetSize())
+        if same_view(view, state.get("lod_view")):
+            return
+        tube = self._tube_filter(_VTK, state)
+        if not isinstance(tube, _LodTubeJob):
+            return
+        job = {"lines": state["lines_pd"], "out": None, "view": tube.view,
+               "done": threading.Event()}
+
+        def run():
+            try:
+                tube.Update()
+                job["out"] = tube.GetOutput()
+            except Exception:  # noqa: BLE001 -- the last picture stays
+                job["out"] = None
+            finally:
+                job["done"].set()
+        state["lod_job"] = job
+        threading.Thread(target=run, daemon=True).start()
+        self.after(15, lambda: self._lod_poll(state, job))
+
+    def _lod_poll(self, state, job):
+        if not job["done"].is_set():
+            try:
+                self.after(15, lambda: self._lod_poll(state, job))
+            except tk.TclError:
+                pass
+            return
+        if state.get("lod_job") is job:
+            state.pop("lod_job", None)
+        if self._state is not state or job["out"] is None \
+                or state.get("lines_pd") is not job["lines"] \
+                or state.get("display_mode") != "tubes" \
+                or state.get("tubes_pd") is None or self._mesh_held:
+            return
+        # Give the old mesh's graphics buffers back BEFORE the new one is
+        # drawn, so the two are never uploaded at once (the buffers are
+        # most of a drawn point's price, `display_price`).
+        try:
+            self._actor.ReleaseGraphicsResources(self._win)
+        except Exception:  # noqa: BLE001 -- the memory is a courtesy
+            pass
+        state["tubes_pd"] = job["out"]
+        state["lod_view"] = job["view"]
+        self._mapper.SetInputData(job["out"])
+        self._render_soon()
+        self._lod_camera_moved()        # it may have moved meanwhile
 
     def show_state(self, state, subtitle):
         """Pill-rail switch: save the outgoing camera, show `state`."""
@@ -3357,6 +4460,8 @@ class _PreviewMixin:
         else:
             panel.grid(row=0, column=2, sticky="nsew")
         self._pv_panel = panel
+        # the one rule's override, under the panel's status line
+        panel.on_full_quality = self._pv_full_quality_on
         # The panel exists -> fill its options row. Here, not in the page
         # builder, because the row is the panel's: the shell runs
         # _build_scaffold_container (which makes sim_physics_deposit) before this,
@@ -3410,6 +4515,8 @@ class _PreviewMixin:
             entries["pv.fill_per_tau"] = self.pv_fill_per_tau
         if hasattr(self, "pv_tube_sides"):
             entries["pv.tube_sides"] = self.pv_tube_sides
+        if hasattr(self, "pv_lod"):
+            entries["pv.lod"] = self.pv_lod
         if hasattr(self, "pv_auto_corner_grid"):
             entries["pv.auto_corner_grid"] = self.pv_auto_corner_grid
         if hasattr(self, "pv_show_collector"):
@@ -3475,6 +4582,14 @@ class _PreviewMixin:
         # what the STL spends and is no business of the picture's.
         if not hasattr(self, "pv_tube_sides"):
             self.pv_tube_sides = tk.StringVar(value="12")
+        # "Reduce detail away from the camera" (Settings > Quality > Live
+        # preview), ON by default: a design with more points than the one
+        # memory rule lets a picture draw (`draw_budget`) is drawn with full
+        # detail where the camera looks and less away from it
+        # (`build_detail`), instead of being drawn at reduced quality.
+        # Off, every point is drawn, so a large design loses its sag sooner.
+        if not hasattr(self, "pv_lod"):
+            self.pv_lod = tk.BooleanVar(value=True)
         # Studio lighting, ON by default and in every axis mode. The stock VTK
         # headlight lights a tube from exactly the view direction, so the
         # shading is symmetric across the fibre and it reads flat; the kit's
@@ -3771,16 +4886,20 @@ class _PreviewMixin:
             self._pv_disabled_traced = True
         tvar = getattr(self, "pv_show_tubes", None)
         if tvar is not None:
-            tvar.trace_add("write", lambda *_a: self._pv_refresh_display())
+            tvar.trace_add("write", lambda *_a: self._pv_box_written("tubes"))
         svar = getattr(self, "pv_show_sag", None)
         if svar is not None:
-            svar.trace_add("write", lambda *_a: self._pv_all_dirty())
+            svar.trace_add("write", lambda *_a: self._pv_box_written("sag"))
         gvar = getattr(self, "pv_show_gcode", None)
         if gvar is not None:            # the overlay is a restyle, like tubes
             gvar.trace_add("write", lambda *_a: self._pv_refresh_display())
         lvar = getattr(self, "pv_studio_light", None)
         if lvar is not None:            # lights only: no rebuild, no restyle
             lvar.trace_add("write", lambda *_a: self._pv_relight())
+        dvar = getattr(self, "pv_lod", None)
+        if dvar is not None and not getattr(self, "_pv_lod_traced", False):
+            dvar.trace_add("write", lambda *_a: self._pv_lod_changed())
+            self._pv_lod_traced = True
         for name in ("s_sag_mult", "s_sag_reset", "s_sag_reset_layers",
                      "pv_show_fusion", "sim_physical_fusion"):
             mvar = getattr(self, name, None)
@@ -3838,10 +4957,167 @@ class _PreviewMixin:
         return self._pv_law_and("pv_show_lag", "sim_physics_deposit")
 
     def _pv_sag_shown(self):
-        return self._pv_law_and("pv_show_sag", "sim_sag_law")
+        # the box as the user left it: a sag the one rule skipped is still
+        # asked for, so the rule can tell when the design fits again
+        law = getattr(self, "sim_sag_law", None)
+        return self._pv_box_wanted("sag") and (law is None or bool(law.get()))
 
     def _pv_fusion_shown(self):
         return self._pv_law_and("pv_show_fusion", "sim_physical_fusion")
+
+    def _pv_quality_options(self):
+        """The one memory rule's two switches for a preview build
+        (`draw_budget`): "Draw full quality anyway", pressed this session
+        (`_pv_full_quality`, one flag for every preview page), and Settings >
+        Quality's "Reduce detail away from the camera" (`pv_lod`, on by
+        default)."""
+        var = getattr(self, "pv_lod", None)
+        try:
+            lod = bool(var.get()) if var is not None else True
+        except tk.TclError:
+            lod = True
+        return {"full_quality": bool(getattr(self, "_pv_full_quality", False)),
+                "full_sag": self._pv_full_for("sag"),
+                "full_tubes": self._pv_full_for("tubes"),
+                "lod": lod}
+
+    def _pv_full_for(self, name):
+        """Whether the one rule's limit on "sag" or "tubes" is lifted, for
+        the rest of the session: by "Draw full quality anyway" (both), or
+        by ticking that box after the rule unticked it (that one alone,
+        `_pv_box_written`)."""
+        return (bool(getattr(self, "_pv_full_quality", False))
+                or name in getattr(self, "_pv_box_override", ()))
+
+    def _pv_full_quality_on(self):
+        """"Draw full quality anyway", on any preview page: every preview
+        is built at full quality for the rest of the session, sag and every
+        tube, whatever it costs (`draw_budget`'s override), starting with
+        the one on screen."""
+        self._pv_full_quality = True
+        self._pv_rebuild_lifted()
+
+    def _pv_rebuild_lifted(self):
+        """Every preview rebuilt after a limit of the one rule was lifted
+        (the button, or one box), starting with the one on screen."""
+        for panel in (getattr(self, "_pv_panel", None),
+                      getattr(self, "_gce_pv_panel", None)):
+            if panel is not None:
+                panel._sync_full_button()
+        sync = getattr(self, "_gce_pv_full_btn_sync", None)
+        if sync is not None:
+            sync(False)
+        self._pv_all_dirty()
+        # the mandrel half has its own build (`gui_mandrel`), which the flat
+        # half's dirty flags do not reach
+        active = getattr(self, "_mandrel_is_active", None)
+        if callable(active) and active():
+            self._refresh_mandrel_preview()
+        kick = getattr(self, "_gce_pv_schedule", None)
+        if kick is not None and getattr(self, "_gce_pv_panel", None) is not None:
+            kick(now=True, force=True)
+
+    # -- the bottom bar's boxes follow the one rule ---------------------------#
+    def _pv_forced(self):
+        """The boxes (`PV_FORCED_BOXES` names) the one rule has unticked."""
+        out = getattr(self, "_pv_forced_off", None)
+        if out is None:
+            out = self._pv_forced_off = set()
+        return out
+
+    def _pv_box_wanted(self, name):
+        """The user's own choice behind the "Sagging" ("sag") or "3-D tubes"
+        ("tubes") box: ticked, or unticked by the one rule rather than by
+        the user. What builds, presets and the panel read."""
+        var = getattr(self, PV_FORCED_BOXES[name], None)
+        if var is None:
+            return True
+        try:
+            on = bool(var.get())
+        except tk.TclError:
+            on = True
+        return on or name in self._pv_forced()
+
+    def _pv_set_box_quietly(self, name, value):
+        """Tick or untick a box for the one rule: no rebuild, no restyle
+        (the picture already shows it), and no trace takes it for a click."""
+        var = getattr(self, PV_FORCED_BOXES[name], None)
+        if var is None or bool(var.get()) == bool(value):
+            return
+        self._pv_mirroring = True
+        try:
+            var.set(bool(value))
+        finally:
+            self._pv_mirroring = False
+
+    def _pv_mirror_reduction(self, meta):
+        """The bottom bar says what the picture shows: a sag the one rule
+        skipped unticks "Sagging", tubes it drew as lines untick "3-D
+        tubes", and a picture that has them again ticks them back. A box
+        the user unticked is never ticked here: only one the rule took."""
+        if not meta or meta.get("provisional"):
+            return
+        forced = self._pv_forced()
+        if meta.get("sag_skipped"):
+            if self._pv_box_wanted("sag"):
+                forced.add("sag")
+                self._pv_set_box_quietly("sag", False)
+        elif "sag" in forced and (meta.get("sag")
+                                  or meta.get("preview_sagged")):
+            forced.discard("sag")
+            self._pv_set_box_quietly("sag", True)
+        draw_as = meta.get("draw_as")
+        if draw_as == "lines" and meta.get("reduced_by") in ("lines", "thin"):
+            if self._pv_box_wanted("tubes"):
+                forced.add("tubes")
+                self._pv_set_box_quietly("tubes", False)
+        elif draw_as == "tubes" and "tubes" in forced:
+            forced.discard("tubes")
+            self._pv_set_box_quietly("tubes", True)
+
+    def _pv_box_written(self, name):
+        """"Sagging" or "3-D tubes" written. Ticking one the one rule had
+        unticked asks for what it took away: that box's limit alone is
+        lifted for the session (`_pv_full_for`), and "Draw full quality
+        anyway" still lifts both. Any other write does what the box always
+        did (sag: rebuild; tubes: restyle)."""
+        if getattr(self, "_pv_mirroring", False):
+            return
+        forced = self._pv_forced()
+        if name in forced:
+            forced.discard(name)
+            var = getattr(self, PV_FORCED_BOXES[name], None)
+            if (var is not None and var.get()
+                    and not getattr(self, "_loading_preset", False)):
+                # that box's limit alone, for the session; the button
+                # lifts both
+                over = getattr(self, "_pv_box_override", None)
+                if over is None:
+                    over = self._pv_box_override = set()
+                over.add(name)
+                self._pv_rebuild_lifted()
+                return
+        if name == "sag":
+            self._pv_all_dirty()
+        else:
+            self._pv_refresh_display()
+
+    def _pv_saved_boxes(self, snap):
+        """A preset or history snapshot keeps the user's choice for the two
+        boxes, never the one rule's untick (`_snapshot_for_kind`)."""
+        for name, attr in PV_FORCED_BOXES.items():
+            key = "pv." + attr[len("pv_"):]
+            if key in snap:
+                snap[key] = self._pv_box_wanted(name)
+        return snap
+
+    def _pv_lod_changed(self):
+        """"Reduce detail away from the camera" ticked or unticked: every
+        preview is rebuilt, since whether a large design fits depends on it."""
+        self._pv_all_dirty()
+        kick = getattr(self, "_gce_pv_schedule", None)
+        if kick is not None and getattr(self, "_gce_pv_panel", None) is not None:
+            kick(now=True, force=True)
 
     def _pv_all_dirty(self):
         """A global (whole-print / physics) input changed: every scaffold's
@@ -3898,6 +5174,8 @@ class _PreviewMixin:
         path_word = "physics path" if phys else "g-code path"
         if sag:
             tail = "approximate sag. Simulation shows the exact sag."
+        elif meta is not None and preview_reduced(meta):
+            tail = "no sag (reduced quality). Simulation shows the sagging."
         elif meta is not None and meta.get("sag_refused"):
             tail = f"no sag: {meta['sag_refused']}."
         elif phys:
@@ -3948,6 +5226,7 @@ class _PreviewMixin:
             self._pv_panel.set_status(state["status"])
             return
         self._ds_quick(i, spec, options)
+        options.update(self._pv_quality_options())
         cts = state.get("cts_now")
         below = cts is not None and cts[0] < cts[1]
         if below:
@@ -4144,7 +5423,8 @@ class _PreviewMixin:
                     raise ValueError("reset sagging every N layers must be >= 1")
             fuse_law, fuse_band = self._pv_fusion_law()
             sag = {"multiplier": mult, "reset_layers": reset,
-                   "fuse_law": fuse_law, "fuse_band": fuse_band}
+                   "fuse_law": fuse_law, "fuse_band": fuse_band,
+                   "law": self._pv_sag_law()}
         array = self._pv_snapshot_array(i)
         stab = self._pv_snapshot_stabilization(i)
         plate = self._pv_snapshot_plate()
@@ -4286,13 +5566,42 @@ class _PreviewMixin:
         Tk thread; the returned closure is pure and safe to hand to the worker."""
         if not (hasattr(self, "pv_show_fusion") and self._pv_fusion_shown()):
             return None, None
+        got = self._pv_law_model()
+        if got is None:
+            return None, None
+        model, temp = got
+        return model.make_fusion_law(temperature=temp), model.fusion_wall_band()
+
+    def _pv_sag_law(self):
+        """The droop law for the preview drape: the PHYSICAL law the export and
+        the Simulation install whenever sagging is on (`gui_sim._sim_play_args`
+        sends `--physical-sag` with the Fiber sagging switch, independent of Jet
+        lag), built from the same rig calibration as `_pv_fusion_law`. None
+        (the drape's geometric `sag_depth`) when the physics modules are absent.
+
+        Until 2026-12-01 the preview always drooped by the geometric law,
+        0.01 * span^2 / d, while the export drooped by MEWron 22G's
+        0.342 * span^2: 2.9x deeper at a 10 um fiber, so a 0.25 mm span hung
+        6.1 diameters below its crossings in the preview and 2.1 in the
+        export, and a 30-layer stack previewed as tall pyramids
+        (`_diagnostics/crossing_preview_20261201/`)."""
+        got = self._pv_law_model()
+        if got is None:
+            return None
+        model, temp = got
+        return model.make_sag_law(temperature=temp)
+
+    def _pv_law_model(self):
+        """`(MEWModel, temperature or None)` built from the rig calibration
+        the export uses, for the preview's sag and fusion laws; None when the
+        physics modules are absent. Tk thread."""
         try:
             from mew_physics import MEWModel, Nozzle
         except Exception:  # noqa: BLE001 -- physics modules absent
-            return None, None
+            return None
         try:
             gap = float(self.sim_standoff.get())
-        except Exception:  # noqa: BLE001 -- irrelevant to fusion; keep the default
+        except Exception:  # noqa: BLE001 -- irrelevant to the laws; keep the default
             gap = 4.0
         models = self._calibration_models()
         if models is not None:
@@ -4308,7 +5617,7 @@ class _PreviewMixin:
                 temp = float(tvar.get())
             except Exception:  # noqa: BLE001 -- thermal term only; ratio 1 without it
                 temp = None
-        return model.make_fusion_law(temperature=temp), model.fusion_wall_band()
+        return model, temp
 
     def _pv_snapshot_array(self, i):
         """Scaffold `i`'s rectangular array as a worker dict, or None when its
@@ -4351,9 +5660,11 @@ class _PreviewMixin:
             prev_switch = sys.getswitchinterval()
             sys.setswitchinterval(PREVIEW_SWITCH_INTERVAL)
             try:
-                # a newer edit for this slot is waiting: this build's picture
-                # would be discarded on arrival, so it may stop early
-                stop = (lambda i=i: i in self._pv_mailbox)
+                # a newer edit for this slot is waiting, or the slot moved on
+                # without one (refused below CTS, the preview switched off):
+                # this build's picture would be discarded on arrival, so it
+                # stops, at its next stage or the drape's next fibre
+                stop = self._pv_stop_for(i, gen)
                 if i == PV_MANDREL:
                     from gui_mandrel_preview import build_mandrel_preview
                     paths, meta = build_mandrel_preview(
@@ -4366,7 +5677,9 @@ class _PreviewMixin:
                     gpath = os.path.join(SESSION_DIR,
                                          f"preview_s{i + 1}.gcode")
                     paths, meta = build_preview_paths(
-                        spec, gpath, dict(options, should_stop=stop),
+                        spec, gpath,
+                        dict(options, should_stop=stop,
+                             on_stage=self._pv_stage_check(stop)),
                         on_toolpath=(self._pv_toolpath_sink(i, gen)
                                      if options.get("toolpath_first")
                                      else None))
@@ -4375,6 +5688,28 @@ class _PreviewMixin:
                 self._pv_results.put((i, gen, None, None, exc))
             finally:
                 sys.setswitchinterval(prev_switch)
+
+    def _pv_stop_for(self, i, gen):
+        """WORKER: `should_stop` for the build of slot `i` at `gen`. A
+        scaffold's slot also stops when its `gen_sub` moved on with no job
+        sent; the 4- and 5-axis slots keep their own counters."""
+        if isinstance(i, int) and 0 <= i < len(self._pv_states):
+            state = self._pv_states[i]
+            return (lambda: i in self._pv_mailbox
+                    or state["gen_sub"] != gen)
+        return lambda: i in self._pv_mailbox
+
+    @staticmethod
+    def _pv_stage_check(stop):
+        """`on_stage` for a build: every stage starts by asking `stop`, so
+        the generation, the parse and the relay end a superseded build as
+        the drape's own per-fibre check does."""
+        def on_stage(_words):
+            if stop():
+                import preview_sag
+                raise preview_sag.BuildSuperseded(
+                    "a newer edit replaced this build")
+        return on_stage
 
     def _pv_toolpath_sink(self, i, gen):
         """`on_toolpath` for one build (worker thread): queue the commanded
@@ -4440,22 +5775,25 @@ class _PreviewMixin:
             state["diag"] = math.dist(*_frame_bbox(meta))
             # one form with the mandrel's line (gui_mandrel): what it is,
             # then how it was drawn
-            state["status"] = (
+            # reduced by the one rule (`draw_budget`): its one line, alone
+            state["status"] = display_thin_note(meta) or (
                 (f"array {meta['array']}× · " if meta.get("array", 1) > 1
                  else "")
                 + f"{meta['layers']} layers · {meta['n_pts']:,} points · "
                 + ("physics on · " if meta.get("physics") else "")
                 + ("approximate sag · " if meta.get("sag")
-                   else "no sag: too much to drape · "
+                   else f"no sag: {meta['sag_refused']} · "
                    if meta.get("sag_refused") else "sag off · ")
-                + f"drawn in {meta['elapsed']:.2f} s"
-                + display_thin_note(meta, " · "))
+                + f"drawn in {meta['elapsed']:.2f} s")
         # The state is always updated, so switching collectors back shows this
         # result -- but the PANEL is shared with the 4-axis half since the tab
         # merge, and a planar job still in flight when the toggle flips would
         # otherwise land its plate scaffold on top of the tube (the plate mesh
         # drawn over the collector rod).
         if i == self._active_scaffold_index() and not self._pv_curved_active():
+            if err is None:
+                # the bottom bar's boxes say what the picture shows
+                self._pv_mirror_reduction(meta)
             self._pv_panel.apply_state(state, self._pv_subtitle(i))
         self._pv_summary_changed()
 

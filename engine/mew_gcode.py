@@ -46,12 +46,13 @@ no-self-crossings marker never travel in a comment.
 from __future__ import annotations
 
 import copy
-import difflib
 import hashlib
 import json
 import math
 import re
 from dataclasses import dataclass, field, fields as _dc_fields
+
+import line_diff
 
 # =========================================================================== #
 # 1. The user-facing output rewrite -- moved here byte-identically from
@@ -4366,10 +4367,8 @@ class Document:
             hi_b -= 1
         if lo == hi_a and lo == hi_b:
             return res
-        sm = difflib.SequenceMatcher(None, a[lo:hi_a], b[lo:hi_b],
-                                     autojunk=False)
         ops = []
-        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        for tag, i1, i2, j1, j2 in line_diff.opcodes(a[lo:hi_a], b[lo:hi_b]):
             if tag != "equal":
                 ops.append((tag, i1 + lo, i2 + lo, j1 + lo, j2 + lo))
         # apply from the bottom so earlier positions stay valid for anchors

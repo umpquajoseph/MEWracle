@@ -64,6 +64,7 @@ import re
 import tempfile
 
 import scaffold_gcode
+from droop_law import SAG_COEFF as _SAG_COEFF, SAG_SPAN_EXP as _SAG_SPAN_EXP
 import array_travel
 import gcode_exit
 import mew_circle_fit
@@ -319,8 +320,8 @@ class SagParams:
     fibre_inset: float = 0.75      # mm, each bridging fibre inboard of a wall end
     lead: float = 5.0              # mm of bridging fibre either side of the row
     speed: float = 700.0           # print feed, mm/min
-    sag_coeff: float = 0.341588    # mm^(1-p), the droop law's c -- warnings only
-    sag_span_exp: float = 2.0      # the droop law's p -- warnings only
+    sag_coeff: float = _SAG_COEFF        # mm^(1-p), the droop law's c (engine/droop_law.py) -- warnings only
+    sag_span_exp: float = _SAG_SPAN_EXP  # the droop law's p (engine/droop_law.py) -- warnings only
     diam: float = 0.015            # fibre diameter, mm (= layer height, wall width)
     col_gap: float = 5.0           # base -> ladder gap, mm
     slide_w: float = 76.2

@@ -37,6 +37,22 @@ Three more walk the G-code CAD page (open it, then ~10 s in all):
                        (the tool also writes a bare feed line after the layer);
                        one undo gives the text back.
 
+Two more need no window (0.02 s and 0.1 s):
+
+  sim_fits_round       the Simulation's quality fit keeps a 30-layer, 10 um
+                       scaffold at 6 sides or more on 4 GB free, and its
+                       hardest thinning keeps every crossing's rise. RED
+                       controls (in memory, 2026-12-01): a 400 B triangle cost
+                       -> "draws 3-sided"; thinning without the kept highs and
+                       lows -> "no point drawn near the crossing".
+  one_droop_law        a 0.1 mm bridge at 10 um droops the paper's c * span^2
+                       (`engine/droop_law.py`) in the solver with and without
+                       the calibration's law installed and in the approximate
+                       solver; the app's installed law gives c * span^2, and
+                       the preview drape draws the same with its default law
+                       as with that one. Carries its own RED control: the old
+                       0.01 * span^2 / d patched back in must fail it.
+
 RULES (physical or cross-mode; none reads a stored file, hash or timing):
 
   worker_ran        the worker exits 0 and writes a g-code file and a `.depo`.
@@ -728,9 +744,342 @@ def page_speed_edit(sh):
     return None
 
 
+#: the 30-layer, 0.25 mm, 10 um design's sagged points as the Simulation
+#: thins them: at the standard tolerance, then at 0.25 and 0.5 of a diameter
+#: (measured on its export, 2026-12-01)
+SIM_FINE_POINTS = {0.1: 1_668_167, 0.25: 1_181_002, 0.5: 792_256}
+SIM_FREE = 4 * 2**30
+
+
+def sim_fits_round(_sh):
+    """The Simulation draws a fine-fibre scaffold as round fibres, crests kept.
+
+    Reported 2026-12-01: a 30-layer, 0.25 mm, 10 um scaffold opened 3-sided,
+    or as lines, on a machine with about 4 GB free. With that design's point
+    counts and a 4 GB budget (the one memory rule's on a 16 GB computer is
+    3.9 GB), the quality fit must keep at least 6 sides. Then a
+    fibre cresting at a crossing every 0.25 mm, thinned at the hardest
+    tolerance the fit uses, must still rise at least 0.3 diameters at every
+    crossing, and must actually have been thinned. Runs no app or viewer:
+    the fit is the viewer's own method on a stand-in with no window."""
+    import types
+    import draw_budget
+    import gcode_player as gp
+    budget_was = draw_budget.budget_bytes
+    draw_budget.budget_bytes = lambda held=0: SIM_FREE
+    try:
+        def fibres(n):
+            per = n // 30
+            dp = [np.zeros((per + (n % 30 if i == 0 else 0), 3), np.float32)
+                  for i in range(30)]
+            return dp, [np.zeros(len(p)) for p in dp]
+        P = gp.Player
+        stub = types.SimpleNamespace(
+            fiber_opts={}, embed=None, _note_host=lambda _t: None,
+            TUBE_TRI_BYTES=P.TUBE_TRI_BYTES, THIN_FLOOR=P.THIN_FLOOR)
+        s, _dp, _dt = P._tube_sides_that_fit(
+            stub, fibres(SIM_FINE_POINTS[0.1]), 12,
+            thin=lambda tol: fibres(SIM_FINE_POINTS[tol]))
+    finally:
+        draw_budget.budget_bytes = budget_was
+    if s < 6:
+        return ("the 30-layer 10 um design on a %d GB budget draws %d-sided"
+                % (SIM_FREE // 2**30, s))
+    d, sp = 0.01, 0.25
+    x = np.arange(0.0, 5.0, 0.0025)
+    # a crest of 0.65 d at each crossing, a sagged valley between
+    z = 0.65 * d * (0.5 + 0.5 * np.cos(2 * np.pi * x / sp))
+    p = np.column_stack([x, np.zeros_like(x), z])
+    t = x / (800 / 60.0)
+    tol = max(gp._THIN_HARDER_D)
+    kp, _kt = gp._thin_harder([p], [t], tol, d)
+    kp = kp[0]
+    if len(kp) > 0.5 * len(p):
+        return "thinning at %g d kept %d of %d points" % (tol, len(kp), len(p))
+    for k in range(1, int(5.0 / sp)):
+        near = np.abs(kp[:, 0] - k * sp) < 0.02
+        if not near.any():
+            return "no point drawn near the crossing at x = %.2f" % (k * sp)
+        rise = (kp[near, 2].max() - z.min()) / d
+        if rise < 0.3:
+            return "the crossing at x = %.2f rises %.2f d" % (k * sp, rise)
+    return None
+
+
+#: the fine-fibre design `page_crossings_rise` draws: small, so it builds in
+#: a fraction of a second, but at Start X/Y 40,10 like the default scaffold,
+#: so the lead-in from the machine zero and the exit move widen the drape's
+#: raster as they do on a real print
+FINE = (("width", "4"), ("height", "4"), ("stepover", "0.25"),
+        ("layers", "3"), ("start_x", "40"), ("start_y", "10"))
+FINE_D = 0.01
+#: below the fusion-predicted rise, the most a drawn crossing may fall short
+#: (in fibre diameters)
+RISE_SLACK = 0.15
+
+
+def page_crossings_rise(sh):
+    """Every crossing a fine fibre makes rises over the fibre below it.
+
+    Reported 2026-12-01: on a 10 um, 0.25 mm scaffold the G-code page's
+    preview drew some crossings flat, and the stack looked like spaghetti.
+    The drape's raster cell is sized by the whole extent, the travel from the
+    machine zero included, so it came out three diameters wide and a crossing
+    peak (two diameters) fell between its samples. Fusion predicts a rise of
+    (1 - fusion overlap) diameters; every interior crossing of layers 1 and up,
+    as DRAWN (the highest point within 20 um of it), must reach that less
+    RISE_SLACK.
+
+    RED ON main AT 8ab87d2a, on purpose: the worst crossing of this design
+    rises 0.29 diameters there (median 0.55 to 0.61, expected 0.65). The
+    fix belongs to the drape (`engine/preview_sag.py`); do not loosen this
+    to pass.
+
+    Heights are read along the drawn line, every fibre resampled every 2 um
+    between its own vertices: a flat drape thins its output within 0.05 d
+    (`engine/preview_sag.py`), so the bottom layer, straight on the bed, keeps a vertex
+    only every ~200 um, and a vertex-only reading found 33 of its 144
+    crossings though the line drawn passes through all of them. A sagged
+    crest is a vertex the thin keeps, so resampling never raises a peak."""
+    bad = _page_ready(sh)
+    if bad:
+        return bad
+    app = sh.app
+    sv = app._ft_page_scaffolds()
+    for k, v in FINE:
+        sv[0][k].set(v)
+    capture_ui.settle(sh.root, pumps=10, max_s=0.3)
+    ft = app._ft_vars()
+    ft["d"].set(str(FINE_D))
+    app._ft_apply(app._ft_solve())
+
+    def drawn():
+        full = getattr(app, "_gce_pv_full", None)
+        meta = (full[1] or {}) if full else {}
+        if (full is None or meta.get("provisional")
+                or getattr(app, "_gce_pv_active", False)
+                or getattr(app, "_gce_pv_after", None) is not None
+                or getattr(app, "_gce_d_after", None) is not None
+                or app._gce_regen is not None
+                or not math.isclose(float(meta.get("fiber_diameter") or 0),
+                                    FINE_D, rel_tol=1e-6)):
+            return None
+        return full[0]
+    end = time.time() + PREVIEW_WAIT_S
+    paths = None
+    while time.time() < end and paths is None:
+        capture_ui.settle(sh.root, pumps=10, max_s=0.2)
+        paths = drawn()
+    if paths is None:
+        return "the 10 um preview never finished within %.0f s" % PREVIEW_WAIT_S
+    overlap = float(app._persist_map()["cal.fusion_overlap"].get() or 0)
+    need = (1.0 - overlap) - RISE_SLACK
+    sp, x0, y0, R = 0.25, 40.0, 10.0, 0.02
+    n = int(round(4.0 / sp)) + 1
+
+    def peaks(p):
+        gx = np.round((p[:, 0] - x0) / sp).astype(int)
+        gy = np.round((p[:, 1] - y0) / sp).astype(int)
+        ok = ((np.abs(p[:, 0] - (x0 + sp * gx)) < R)
+              & (np.abs(p[:, 1] - (y0 + sp * gy)) < R)
+              & (gx >= 1) & (gx <= n - 2) & (gy >= 1) & (gy <= n - 2))
+        top = np.full(n * n, -np.inf)
+        np.maximum.at(top, gy[ok] * n + gx[ok], p[ok, 2])
+        top[np.isinf(top)] = np.nan
+        return top.reshape(n, n)[1:-1, 1:-1]
+
+    def along(p, step=0.002):
+        # the drawn line between the vertices, as the tube follows it
+        seg = np.diff(p, axis=0)
+        k = np.maximum(1, np.ceil(np.hypot(seg[:, 0], seg[:, 1]) / step)
+                       .astype(int))
+        t = np.concatenate([np.arange(1, m + 1) / m for m in k])
+        a = np.repeat(np.arange(len(seg)), k)
+        return np.vstack([p[:1], p[a] + seg[a] * t[:, None]])
+    layers = [along(np.asarray(p, dtype=float))
+              for p in paths if len(p) > 50]
+    if len(layers) != 3:
+        return "the preview drew %d layer-long fibres, not 3" % len(layers)
+    tops = [peaks(p) for p in layers]
+    worst = []
+    for i in range(1, len(tops)):
+        rise = (tops[i] - tops[i - 1]) / FINE_D
+        # the 12 x 12 crossings the straight passes make; the turnaround
+        # loops at the edges cross nothing on the grid
+        if int(np.isfinite(rise).sum()) < 144:
+            return ("layer %d: only %d of the 144 crossings drawn with a "
+                    "point near them" % (i, int(np.isfinite(rise).sum())))
+        worst.append((float(np.nanmin(rise)), i))
+    low, i = min(worst)
+    if low < need:
+        return ("layer %d: a crossing rises %.2f d over the layer below "
+                "(fusion predicts %.2f, at least %.2f wanted)"
+                % (i, low, 1.0 - overlap, need))
+    return None
+
+
+def page_save_is_a_read(sh):
+    """Saving the page's design as a preset changes nothing on the page.
+
+    Reported 2026-12-01: saving a 30-layer design rebuilt its preview from
+    the same g-code, and the new picture was worse (the rebuild is thinned
+    by the memory free at that moment, with the old picture still held).
+    Presses the Presets panel's own "Save current as new…" and then, with no
+    wait, finds nothing scheduled: no regenerate, no redraw, no picture
+    marked stale, the same text and every persisted value as before."""
+    bad = _page_ready(sh)
+    if bad:
+        return bad
+    app = sh.app
+    import gui_widgets
+    st = app._pstores["scaffold"]
+    keep = (st["dir"], list(st["presets"]), gui_widgets.ask_string)
+    kind = app._gce_preset_kind()
+    kind_was = kind.get()
+    st["dir"] = os.path.join(sh.tmp, "presets")
+    gui_widgets.ask_string = lambda *a, **k: "grid save check"
+    app._write_pointer = lambda updates: True      # the user's defaults stay
+    try:
+        kind.set("scaffold")                    # the panel opens on Design
+        if getattr(app, "_gce_panel_key", None) != "presets":
+            app._gce_panel_open("presets")
+        capture_ui.settle(sh.root, pumps=10, max_s=0.2)
+        btn = [w for w in app._gce_walk(app._gce_form)
+               if isinstance(w, tk.ttk.Button)
+               and w["text"].startswith("Save current as new")]
+        if not btn:
+            return "the Presets panel has no Save button"
+        text = app.gce.get_text()
+        persisted = {k: w.get() for k, w in app._persist_map().items()}
+        stale = [bool(s.get("dirty")) for s in getattr(app, "_pv_states", ())]
+        app._gce_pv_missed = False
+        btn[0].invoke()
+        if not os.listdir(st["dir"]):
+            return "the save wrote no preset file"
+        if getattr(app, "_gce_d_after", None) is not None:
+            return "the save scheduled a regenerate of the page"
+        if getattr(app, "_gce_touch_after", None) is not None \
+                or getattr(app, "_gce_pv_missed", False):
+            return "the save marked the page's picture stale (a rebuild)"
+        if any(s.get("dirty") and not was for s, was in
+               zip(getattr(app, "_pv_states", ()), stale)):
+            return "the save marked a preview stale"
+        if app.gce.get_text() != text:
+            return "the save changed the page's text"
+        moved = sorted(k for k, w in app._persist_map().items()
+                       if persisted.get(k) != w.get())
+        if moved:
+            return "the save changed %s" % ", ".join(moved[:5])
+        return None
+    finally:
+        if getattr(app, "_gce_panel_key", None) == "presets":
+            app._gce_panel_open("presets")          # close it again
+        st["dir"], st["presets"][:] = keep[0], keep[1]
+        gui_widgets.ask_string = keep[2]
+        del app._write_pointer                      # the class's own again
+        kind.set(kind_was)
+        capture_ui.settle(sh.root, pumps=10, max_s=0.2)
+
+
+#: the bridge `one_droop_law` sags: two supports SPAN apart, one fibre across
+#: them a diameter up. Short enough that the paper's law droops it 0.34 d,
+#: clear of the bed, where the old law would sink it onto the bed
+DROOP_D, DROOP_SPAN = 0.01, 0.1
+#: how far a drawn droop may stray from c * span^2 (measured: 0.0 %)
+DROOP_TOL = 0.02
+
+
+def _droop_paths():
+    d, sp = DROOP_D, DROOP_SPAN
+    y = np.linspace(-0.2, 0.2, 201)
+    sup = [np.column_stack([np.full_like(y, x), y, np.full_like(y, d / 2)])
+           for x in (0.0, sp)]
+    x = np.arange(-0.1, sp + 0.1 + 1e-9, 0.001)
+    return sup + [np.column_stack([x, np.zeros_like(x), np.full_like(x, 1.5 * d)])]
+
+
+def _droop_of(out):
+    """Midspan droop of the bridge (the last fibre): crest over the supports
+    less the height halfway between them."""
+    p = np.asarray(out[-1], dtype=float)
+    crest = float(np.interp([0.0, DROOP_SPAN], p[:, 0], p[:, 2]).max())
+    return crest - float(np.interp(DROOP_SPAN / 2, p[:, 0], p[:, 2]))
+
+
+def _droop_verdict(app):
+    import gcode_to_fibers as gtf
+    import preview_sag
+    import sag_approx
+    d, sp = DROOP_D, DROOP_SPAN
+    want = gtf.SAG_COEFF * sp ** 2
+
+    def off(depth):
+        return abs(depth / want - 1.0) > DROOP_TOL
+
+    law = app._pv_sag_law()
+    if law is None:
+        return "the app installs no droop law (physics modules absent)"
+    if off(law(sp, d, 1.0)):
+        return ("the app's installed law droops %.2f um, c * span^2 is %.2f um"
+                % (1e3 * law(sp, d, 1.0), 1e3 * want))
+
+    def solved(installed):
+        gtf.set_sag_law(installed)
+        try:
+            got = gtf.apply_sag(_droop_paths(), d)
+        finally:
+            gtf.set_sag_law(None)
+        return _droop_of(got[0] if isinstance(got, tuple) else got)
+    drawn = [("the solver with no law installed", solved(None)),
+             ("the solver with the app's law", solved(law)),
+             ("the approximate solver",
+              _droop_of(sag_approx.drape_sag(_droop_paths(), None, d)[0]))]
+    for name, depth in drawn:
+        if off(depth):
+            return ("%s droops %.2f um, c * span^2 is %.2f um"
+                    % (name, 1e3 * depth, 1e3 * want))
+    # The preview drape's own shape is approximate (`page_crossings_rise`
+    # holds it); here it must only droop by the same law by default as with
+    # the app's.
+    if _droop_of(preview_sag.drape_sag(_droop_paths(), None, d)[0]) !=             _droop_of(preview_sag.drape_sag(_droop_paths(), None, d,
+                                            sag_law=law)[0]):
+        return "the preview drape's default law is not the app's law"
+    return None
+
+
+def one_droop_law(sh):
+    """Every path droops a bridging fibre by one law, paper Eq 7.
+
+    Until 2026-12-02 a path that installed no law fell back to the old
+    0.01 * span^2 / d (2.9x deeper at 10 um) while the export drooped by the
+    calibration's c * span^2. c now lives only in `engine/droop_law.py`.
+
+    RED control, every run: the old law is patched in as the solver's
+    built-in `sag_depth`, and the check must then fail."""
+    import gcode_to_fibers as gtf
+    bad = _droop_verdict(sh.app)
+    if bad:
+        return bad
+    keep = gtf.sag_depth
+    gtf.sag_depth = lambda span, diameter, sag_multiplier=1.0: (
+        0.01 * sag_multiplier * np.power(span, 2.0) / diameter)
+    try:
+        red = _droop_verdict(sh.app)
+    finally:
+        gtf.sag_depth = keep
+    if red is None:
+        return "RED control did not fire: the old law passed"
+    print("      one_droop_law RED control fired: " + red)
+    return None
+
+
 PAGE_CHECKS = [("page_tools_open", page_tools_open),
                ("page_round_trip", page_round_trip),
-               ("page_speed_edit", page_speed_edit)]
+               ("page_speed_edit", page_speed_edit),
+               ("page_crossings_rise", page_crossings_rise),
+               ("page_save_is_a_read", page_save_is_a_read),
+               ("sim_fits_round", sim_fits_round),
+               ("one_droop_law", one_droop_law)]
 
 
 
@@ -762,7 +1111,9 @@ def main():
                 else:
                     print("FAIL  %s  -- %s" % (case, verdict))
                     fails.append(case)
-        for mode in MODES:
+        # plate last: the page checks below then find the flat collector
+        # that `page_crossings_rise` draws on, with no extra switch
+        for mode in reversed(MODES):
             n += 1
             allowed = {f for fields in DEAD_FIELDS[mode].values() for f in fields}
             new = sorted(set(sh.fields_that_move_nothing(mode)) - allowed)

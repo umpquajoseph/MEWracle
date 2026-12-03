@@ -5,7 +5,7 @@ engine is ~5x more accurate and ~5x slower.
 
 THE PHYSICS IS THE EXACT SOLVER'S, not a new model. Per layer, bottom-up in
 DEPOSITION order, per fibre: supports where the fibre crosses the layer below, plus
-droop-reachable floor peaks and same-layer self-crossings; a span^2/d parabola
+droop-reachable floor peaks and same-layer self-crossings; a c * span^2 parabola
 between supports, relaxed onto a floor with no peak to pin (as many contacts as
 it takes, each stretch a span of the law), peaks pinned only where the relaxed
 droop rests on them, and a lower segment lying on the fibre's own path never
@@ -625,11 +625,42 @@ class _Structure:
     """Everything already laid: commanded-centreline segments for contact
     FINDING (coarse grid), each fibre's solved (arc, z) profile for contact
     HEIGHT. The layer-at-a-time twin of `_SagState`'s all_lower/prev_layer
-    pair: `prev_lo:prev_hi` is the previous layer's segment slice."""
+    pair: `prev_lo:prev_hi` is the previous layer's segment slice.
 
-    def __init__(self, cell, period=None):
+    NEAR AND DEEP LAYERS (flat or developable chart, `near_layers` given).
+    Contact FINDING used to search every committed layer, so a fibre in a
+    stacked 0/90 scaffold paired with the fibre laid 2, 4, 6 ... layers
+    straight beneath it, each over its whole length, and Generate's time grew
+    with the square of the layer count (394-467 s at 100 layers on a 20 mm,
+    0.25 mm, 10 um scaffold). Measured on its 30-layer stack, only 17 of 23
+    million rest heights came from a contact more than 2 layers down.
+
+    So `grid` holds only the last `near_layers` committed layers, and the
+    older ones move to `deep_grid`. Two rasters hold an UPPER BOUND on the
+    height a group of layers can give (`deep_ub`): "deep", every layer past
+    the near ones, and "rest", every layer past the nearest `rest_layers`.
+    Each committed profile piece writes `max(z at its two ends) + s` into
+    every cell within 1.5 s of it: the profile is linear between its samples,
+    a contact adds at most `s` and fusion only lowers it, and a pair is kept
+    out to 1.5 s. `_DeepPairs` uses the bounds to read a layer only where it
+    can change an answer, so the solve gives the same numbers, bit for bit,
+    as searching every layer: on that 30-layer stack 13.2 s against 29.7 s,
+    and at 100 layers 53 s against 308 s.
+
+    A periodic frame (the four-axis mandrel) keeps the single all-layers
+    index: its seam machinery lives in `g2f._SegIndex`."""
+
+    def __init__(self, cell, period=None, near_layers=None, extent=None,
+                 reach=None, rest_layers=None):
         self.cell = float(cell)
         self.period = None if period is None else float(period)
+        self.layered = (self.period is None and near_layers is not None
+                        and extent is not None and reach is not None)
+        self.near_layers = int(near_layers) if self.layered else None
+        self.rest_layers = (min(int(rest_layers or near_layers),
+                                self.near_layers) if self.layered else None)
+        self.extent = extent
+        self.reach = None if reach is None else float(reach)
         self.clear()
 
     def clear(self):
@@ -649,23 +680,39 @@ class _Structure:
         self.prev_lo = 0
         self.prev_hi = 0
         self._flat = None
+        # near/deep split (see the class docstring); inert unless `layered`
+        self._layers = []             # the near layers: [grid, seg_hi, fids,
+        #                               written to the "rest" raster yet]
+        self.deep_grid = _Grid(self.cell)
+        self.deep_hi = 0              # segment ids below this are deep
+        self.rest_hi = 0              # ... and below this, past the rest tier
+        # the upper-bound rasters: "deep" holds every layer past the near
+        # ones, "rest" every layer past the rest tier (`rest_layers`)
+        self._envs = {}
+        self._env_origin = None
+        self._env_cell = None
 
     def commit(self, fibres):
         """fibres: list of (base_xy_pts, cum, out_arcs, out_z) -- one entry
         per solved fibre of ONE layer, committed together so same-layer
         fibres never support each other (exact solver rule)."""
         start = self.n
+        layer_grid = _Grid(self.cell) if self.layered else None
+        fids = []
         for base, cum, arcs, zo in fibres:
             if len(base) < 2:
                 continue
             fid = len(self.f_arc)
+            fids.append(fid)
             self.f_arc.append(np.ascontiguousarray(arcs))
             self.f_z.append(np.ascontiguousarray(zo))
             x0 = base[:-1, 0]
             y0 = base[:-1, 1]
             x1 = base[1:, 0]
             y1 = base[1:, 1]
-            if self.period is None:
+            if self.layered:
+                layer_grid.add(x0, y0, x1, y1, self.n)
+            elif self.period is None:
                 self.grid.add(x0, y0, x1, y1, self.n)
             else:
                 before = self.grid.n
@@ -682,6 +729,159 @@ class _Structure:
             self.n += x0.size
         self.prev_lo, self.prev_hi = start, self.n
         self._flat = None
+        if self.layered:
+            self._layers.append([layer_grid, self.n, fids, False])
+            # layers now past the rest tier go into its raster, oldest first
+            for entry in self._layers[:max(0, len(self._layers)
+                                           - self.rest_layers)]:
+                if not entry[3]:
+                    entry[3] = True
+                    self.rest_hi = entry[1]
+                    self._raster(entry[2], "rest")
+            while len(self._layers) > self.near_layers:
+                old, seg_hi, old_fids, _r = self._layers.pop(0)
+                # merged into the deep index's sorted keys, rather than the
+                # whole index re-sorted every layer (same arrays: an equal key
+                # goes after the older ones, as a stable sort would put it)
+                old._build()
+                dg = self.deep_grid
+                dg._build()
+                pos = np.searchsorted(dg._k, old._k, side="right")
+                dg._k = np.insert(dg._k, pos, old._k)
+                dg._s = np.insert(dg._s, pos, old._s)
+                self.deep_hi = seg_hi
+                self._raster(old_fids, "deep")
+            near = _Grid(self.cell)
+            for g, _hi, _f, _r in self._layers:
+                near._key_chunks += g._key_chunks
+                near._sid_chunks += g._sid_chunks
+            self.grid = near
+            # pair ids encode as q * n + s, so n is the whole structure's
+            near.n = self.deep_grid.n = self.n
+
+    # -- the deep layers' upper bound ------------------------------------- #
+    #: cap on the raster's cells (float64: 48 MB); a wider extent gets coarser
+    #: cells, which loosens the bound and never breaks it
+    _ENV_MAX_CELLS = 6_000_000
+    #: the raster's cell, in contact reaches (`1.5 x reach`, the box a piece
+    #: writes around itself): finer cells bound tighter but cost a piece more
+    #: writes, and at 0.5 x reach the writes were half a 10-layer solve
+    _ENV_CELL_REACHES = 1.0
+    #: a fibre's profile is written in runs of this many cells of arc, each
+    #: as one box: at a few cells a run costs fewer writes than its pieces
+    _ENV_PIECE_CELLS = 2.0
+
+    def _raster(self, fids, which):
+        """Write fibres `fids` into upper-bound raster `which`.
+
+        A run of profile pieces writes `max(z over its points) + reach` into
+        every cell within 1.5 x reach of its XY bounding box: a rest contact
+        reaches `reach`, and a pair is kept out to 1.5 x reach (`_near_pairs`'
+        prune), where its closest-approach height is at most `z`. So the
+        raster bounds both. The run's points are its profile samples, the
+        stored vertices its path turns at, and the next run's first sample:
+        the path is straight and `z` linear between consecutive ones."""
+        s = self.reach
+        r = 1.5 * s
+        if self._env_cell is None:
+            x0, y0, x1, y1 = self.extent
+            pad = 2.0 * r
+            x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+            c = max(self._ENV_CELL_REACHES * r,
+                    math.sqrt(max(x1 - x0, 1e-9) * max(y1 - y0, 1e-9)
+                              / self._ENV_MAX_CELLS))
+            nx = int(math.floor((x1 - x0) / c)) + 1
+            ny = int(math.floor((y1 - y0) / c)) + 1
+            self._env_origin = (x0, y0, nx, ny)
+            self._env_cell = c
+        env = self._envs.get(which)
+        if env is None:
+            env = self._envs[which] = np.full(
+                self._env_origin[2] * self._env_origin[3], -np.inf,
+                dtype=np.float64)
+        X0, Y0, nx, ny = self._env_origin
+        c = self._env_cell
+        step = self._ENV_PIECE_CELLS * c
+        for fid in fids:
+            ch = self._chunks[fid]
+            arcs = self.f_arc[fid]
+            z = self.f_z[fid]
+            if arcs.size < 2:
+                continue
+            # the path's points: the profile samples, and the stored vertices
+            # between them (z there is the profile's, linear in arc)
+            a0 = ch["arc0"]
+            nseg = a0.size
+            inner = a0[(a0 > arcs[0]) & (a0 < arcs[-1])]
+            pa = np.concatenate([arcs, inner])
+            pz = np.concatenate([z, np.interp(inner, arcs, z)])
+            if inner.size:
+                order = np.argsort(pa, kind="stable")
+                pa = pa[order]
+                pz = pz[order]
+            k = np.clip(np.searchsorted(a0, pa, side="right") - 1,
+                        0, nseg - 1)
+            t = np.clip((pa - a0[k]) / np.maximum(ch["slen"][k], 1e-18),
+                        0.0, 1.0)
+            px = ch["x0"][k] + ch["dx"][k] * t
+            py = ch["y0"][k] + ch["dy"][k] * t
+            # runs of `step` arc; each takes in the next run's first point
+            g = np.floor((pa - pa[0]) / step).astype(np.int64)
+            st = np.flatnonzero(np.r_[True, g[1:] != g[:-1]])
+            en = np.r_[st[1:], pa.size - 1]
+            lox = np.minimum(np.minimum.reduceat(px, st), px[en])
+            hix = np.maximum(np.maximum.reduceat(px, st), px[en])
+            loy = np.minimum(np.minimum.reduceat(py, st), py[en])
+            hiy = np.maximum(np.maximum.reduceat(py, st), py[en])
+            v = np.maximum(np.maximum.reduceat(pz, st), pz[en]) + s
+            i0 = np.clip(np.floor((lox - r - X0) / c).astype(np.int64), 0, nx - 1)
+            i1 = np.clip(np.floor((hix + r - X0) / c).astype(np.int64), 0, nx - 1)
+            j0 = np.clip(np.floor((loy - r - Y0) / c).astype(np.int64), 0, ny - 1)
+            j1 = np.clip(np.floor((hiy + r - Y0) / c).astype(np.int64), 0, ny - 1)
+            wx = i1 - i0 + 1
+            wy = j1 - j0 + 1
+            cnt = wx * wy
+            # in blocks: a run writes a few dozen cells
+            ends = np.cumsum(cnt)
+            a = 0
+            while a < cnt.size:
+                base_ = int(ends[a - 1]) if a else 0
+                b = max(a + 1, int(np.searchsorted(ends, base_ + 4_000_000,
+                                                   side="right")))
+                cc = cnt[a:b]
+                tot = int(cc.sum())
+                q = np.repeat(np.arange(a, b, dtype=np.int64), cc)
+                rr = (np.arange(tot, dtype=np.int64)
+                      - np.repeat(np.cumsum(cc) - cc, cc))
+                ix = i0[q] + rr % wx[q]
+                iy = j0[q] + rr // wx[q]
+                np.maximum.at(env, iy * nx + ix, v[q])
+                a = b
+
+    def deep_ub(self, px, py, box=False, which="deep"):
+        """Upper bound on the rest height, and on the closest-approach height,
+        any DEEP layer (`which="rest"`: any layer past the rest tier) can give
+        at (px, py): -inf where none reaches. `box` takes the largest over the
+        3 x 3 cells around, which bounds every point within one cell of
+        (px, py) as well."""
+        out = np.full(np.shape(px), -np.inf, dtype=np.float64)
+        env = self._envs.get(which)
+        if env is None or out.size == 0:
+            return out
+        X0, Y0, nx, ny = self._env_origin
+        c = self._env_cell
+        ix = np.floor((np.asarray(px) - X0) / c).astype(np.int64)
+        iy = np.floor((np.asarray(py) - Y0) / c).astype(np.int64)
+        for dx, dy in (((-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0),
+                        (-1, 1), (0, 1), (1, 1)) if box else ((0, 0),)):
+            jx = ix + dx
+            jy = iy + dy
+            ok = (jx >= 0) & (jx < nx) & (jy >= 0) & (jy < ny)
+            if ok.any():
+                np.maximum(out, np.where(
+                    ok, env[np.where(ok, jy * nx + jx, 0)], -np.inf),
+                    out=out)
+        return out
 
     def global_segments(self, stored_ids):
         """Original structure segment id for periodic-index piece ids."""
@@ -770,23 +970,37 @@ class _Pairs:
         return self.qi.size
 
 
+#: counters for the diagnostics (`_diagnostics/crossing_preview_20261201`)
+_STATS = __import__("collections").Counter()
+
+#: committed layers searched for every fibre; older ones are searched only where
+#: a rest height needs them (`_Structure`, `_DeepPairs`). Any value gives the
+#: same rest heights; this one sets how often the deep bound is reached.
+_NEAR_LAYERS = 6
+
+#: of those, the layers every rest height reads; the rest of the near layers are
+#: read only where their own upper bound says they can raise a rest height
+_REST_LAYERS = 2
+
 #: query segments per block in `_find_pairs`. Candidates run to ~700 a
 #: segment over a 15-layer stack, so a block's unpruned set stays near 0.7M
 #: pairs (~0.3 GB of temporaries) however long the fibre is.
 _PAIR_BLOCK = 1024
 
 
-def _near_pairs(struct, fl, base, s, periodic):
+def _near_pairs(struct, fl, base, s, periodic, grid=None):
     """One block of `_find_pairs`: the candidate pairs of the query segments
     of `base` (block-local ids), their closest approach, pruned to contact
     reach. A list of the 17 per-pair arrays (the six periodic-only ones None
-    on a flat design), or None when none is in reach."""
+    on a flat design), or None when none is in reach. `grid` is the index to
+    search (`struct.grid` by default; `struct.deep_grid` for the deep
+    layers)."""
     x0 = base[:-1, 0]
     y0 = base[:-1, 1]
     x1 = base[1:, 0]
     y1 = base[1:, 1]
     if not periodic:
-        qi, sj = struct.grid.query(x0, y0, x1, y1)
+        qi, sj = (struct.grid if grid is None else grid).query(x0, y0, x1, y1)
         qx0, qy0, qx1, qy1 = x0[qi], y0[qi], x1[qi], y1[qi]
         qt0 = np.zeros(qi.size, dtype=np.float64)
         qt1 = np.ones(qi.size, dtype=np.float64)
@@ -828,13 +1042,28 @@ def _near_pairs(struct, fl, base, s, periodic):
                       sx0, sy0, sdx, sdy, st0, st1)]
 
 
-def _find_pairs(struct, base, cum, s, sink_of):
+def _find_pairs(struct, base, cum, s, sink_of, grid=None, segs=None):
     """All (query segment, committed segment) pairs within contact reach,
     with closed-form closest approach, the contact-arc window each pair can
-    influence, and its fusion sink. `sink_of(sin_t)` -> per-pair sink."""
+    influence, and its fusion sink. `sink_of(sin_t)` -> per-pair sink.
+
+    `grid` is the index searched (`struct.grid`, the near layers, by default)
+    and `segs`, a mask over the query segments, limits the search to those
+    segments -- the deep layers are asked only where they can reach a rest
+    height (`_DeepPairs`)."""
     periodic = struct.period is not None
     fl = struct.flat()
     n_seg = len(base) - 1
+    if segs is not None:
+        # the masked segments, as contiguous runs, each searched on its own
+        idx = np.flatnonzero(segs[:n_seg])
+        if idx.size == 0:
+            return None
+        cut = np.flatnonzero(np.diff(idx) > 1)
+        runs = zip(np.r_[idx[0], idx[cut + 1]].tolist(),
+                   (np.r_[idx[cut], idx[-1]] + 1).tolist())
+    else:
+        runs = [(0, n_seg)]
     # The candidates are found, measured and pruned one block of query
     # segments at a time, then joined. Unblocked, a fibre laid over a 15-layer
     # stack drew 3.7M candidates on a four-scaffold 8 mm plate, and
@@ -844,12 +1073,13 @@ def _find_pairs(struct, base, cum, s, sink_of):
     # each block's pairs come out sorted by query segment, the blocks run in
     # segment order, and everything up to the prune is per pair.
     parts = []
-    for a in range(0, n_seg, _PAIR_BLOCK):
-        b = min(n_seg, a + _PAIR_BLOCK)
-        got = _near_pairs(struct, fl, base[a:b + 1], s, periodic)
-        if got is not None:
-            got[0] += a
-            parts.append(got)
+    for r0, r1 in runs:
+        for a in range(r0, r1, _PAIR_BLOCK):
+            b = min(r1, a + _PAIR_BLOCK)
+            got = _near_pairs(struct, fl, base[a:b + 1], s, periodic, grid)
+            if got is not None:
+                got[0] += a
+                parts.append(got)
     if not parts:
         return None
     (qi, sj, t, u, h2, qx0, qy0, qx1, qy1, qt0, qt1,
@@ -889,6 +1119,186 @@ def _find_pairs(struct, base, cum, s, sink_of):
                   sink=sink_of(sin_t), hw=hw, periodic=periodic,
                   qx0=qx0, qy0=qy0, qx1=qx1, qy1=qy1, qt0=qt0, qt1=qt1,
                   sx0=sx0, sy0=sy0, sdx=sdx, sdy=sdy, st0=st0, st1=st1)
+
+
+def _subset_pairs(p, keep):
+    """The pairs of `p` where mask `keep` holds (None if none)."""
+    if not keep.any():
+        return None
+    kw = {k: (None if getattr(p, k) is None else getattr(p, k)[keep])
+          for k in _Pairs.PAIR_ARRAYS}
+    kw["periodic"] = p.periodic
+    return _Pairs(**kw)
+
+
+def _concat_pairs(a, b):
+    """Two `_Pairs` sets as one (either may be None)."""
+    if a is None or a.size == 0:
+        return b if b is not None else a
+    if b is None or b.size == 0:
+        return a
+    kw = {k: (None if getattr(a, k) is None
+              else np.concatenate([getattr(a, k), getattr(b, k)]))
+          for k in _Pairs.PAIR_ARRAYS}
+    kw["periodic"] = a.periodic
+    return _Pairs(**kw)
+
+
+class _DeepPairs:
+    """One fibre's pairs: the near layers' found up front, the deep layers'
+    fetched per query segment where they can matter. Every use of the pairs
+    then gives what a search of every layer gives, bit for bit.
+
+    REST HEIGHTS (`rest`) are a maximum over contacts, so a group of layers
+    whose upper bound (`_Structure.deep_ub`) lies at or below an answer cannot
+    change it. Each rest height reads the nearest `rest_layers` everywhere;
+    below the "rest" bound it also reads the other near layers and the deep
+    pairs fetched so far; and below the "deep" bound it fetches the deep pairs
+    of every query segment whose contact window can cover that point.
+
+    THE FLOOR-PEAK AND CLAMP-COVERAGE TESTS in `_solve_fibre` read every pair
+    and keep one whose closest-approach height clears the droop less a slack.
+    `fetch_above` fetches, before each test, the deep pairs of every segment
+    where the "deep" bound could clear it. Any other deep pair fails both
+    tests and is never read by a rest height, so leaving it out changes
+    nothing."""
+
+    def __init__(self, struct, base_s, cum_s, s, sink_of):
+        self.struct = struct
+        self.base_s = base_s
+        self.cum_s = cum_s
+        self.s = s
+        self.sink_of = sink_of
+        self.near = _find_pairs(struct, base_s, cum_s, s, sink_of)
+        self.deep_pairs = None
+        self._all = self.near
+        # the near pairs split at the rest tier: rest heights read the nearest
+        # layers' pairs everywhere and the others only where they can matter
+        self.mid = struct.layered and struct.rest_hi > 0
+        self.rest_near, self.rest_mid = self.near, None
+        if self.mid and self.near is not None and self.near.size:
+            older = self.near.sj < struct.rest_hi
+            self.rest_near = _subset_pairs(self.near, ~older)
+            self.rest_mid = _subset_pairs(self.near, older)
+        self.deep = struct.layered and struct.deep_hi > 0
+        n_seg = len(base_s) - 1
+        self.fetched = np.zeros(max(n_seg, 0), dtype=bool)
+        if self.deep:
+            # a pair's contact window is its closest approach +/- at most its
+            # own segment's length, so a segment can cover arcs out to one
+            # segment length either side of itself
+            qlen = cum_s[1:] - cum_s[:-1]
+            self.cover_lo = cum_s[:-1] - qlen
+            self.cover_hi = cum_s[1:] + qlen
+
+    @property
+    def pairs(self):
+        """Every pair held: the near layers' and the deep ones fetched."""
+        return self._all
+
+    def rest(self, arcs, px, py, floor, protect=None):
+        """`_rest_at` over every committed layer, reading each tier only where
+        its upper bound says it can raise the answer."""
+        out = _rest_at(arcs, px, py, self.rest_near, self.struct, self.s,
+                       floor, protect)
+        if not self.mid or arcs.size == 0:
+            return out
+        # the near layers past the rest tier, and the deep ones fetched so far
+        needy = np.flatnonzero(out < self.struct.deep_ub(px, py,
+                                                         which="rest"))
+        if needy.size == 0:
+            return out
+        _STATS["mid_points"] += int(needy.size)
+        a, x, y = arcs[needy], px[needy], py[needy]
+        pr = None if protect is None else protect[needy]
+        o = _rest_at(a, x, y, _concat_pairs(self.rest_mid, self.deep_pairs),
+                     self.struct, self.s, out[needy], pr)
+        if self.deep:
+            # the deep layers not fetched yet, where they can still matter
+            low = o < self.struct.deep_ub(x, y)
+            if low.any():
+                _STATS["needy_points"] += int(low.sum())
+                na = np.sort(a[low])
+                want = (np.searchsorted(na, self.cover_hi, side="right")
+                        - np.searchsorted(na, self.cover_lo, side="left")) > 0
+                new = self._fetch(want, "rest")
+                if new is not None:
+                    o[low] = _rest_at(a[low], x[low], y[low], new,
+                                      self.struct, self.s, o[low],
+                                      None if pr is None else pr[low])
+        out[needy] = o
+        return out
+
+    def _fetch(self, want, why):
+        """Add the deep pairs of the query segments in mask `want` not yet
+        fetched."""
+        want = want & ~self.fetched
+        if not want.any():
+            return None
+        self.fetched |= want
+        _STATS["segs_" + why] += int(want.sum())
+        new = _find_pairs(self.struct, self.base_s, self.cum_s, self.s,
+                          self.sink_of, grid=self.struct.deep_grid, segs=want)
+        if new is None or new.size == 0:
+            return None
+        self.deep_pairs = _concat_pairs(self.deep_pairs, new)
+        self._all = _concat_pairs(self._all, new)
+        return new
+
+    def fetch_above(self, parab, sups, sup_h, span_parab, slack, floor):
+        """Fetch the deep pairs of every query segment where one could have a
+        closest-approach height above both `parab - slack` and `floor` -- the
+        floor-peak test (`slack` one diameter) and the clamp-coverage test
+        (`slack` eps_z) that `_solve_fibre` runs over its pairs.
+
+        Exact, not sampled: the fibre is cut at every stored vertex, every
+        support and every span's lowest point, and between those at most one
+        raster cell apart. The droop is a convex parabola on each span, so its
+        least on a piece is at one end, and the 3 x 3 box bound covers every
+        point of the piece. A piece that could pass both tests marks the
+        segments it touches."""
+        if not self.deep or self.fetched.all():
+            return
+        _STATS["segs_total"] += self.fetched.size
+        cum_s = self.cum_s
+        total = float(cum_s[-1])
+        c = self.struct._env_cell
+        if c is None or total <= 0.0:
+            return
+        sa = np.asarray(sups, dtype=np.float64)
+        sh = np.asarray(sup_h, dtype=np.float64)
+        parts = [np.linspace(0.0, total, int(math.ceil(total / c)) + 1),
+                 cum_s, sa]
+        if sa.size >= 2:
+            a, b = sa[:-1], sa[1:]
+            depth = np.asarray(span_parab(None, a, b, sh[:-1], sh[1:]),
+                               dtype=np.float64) * np.ones_like(a)
+            ok = depth > 0.0
+            tv = np.where(ok, 0.5 - (sh[1:] - sh[:-1])
+                          / (8.0 * np.where(ok, depth, 1.0)), -1.0)
+            inside = ok & (tv > 0.0) & (tv < 1.0)
+            parts.append(a[inside] + tv[inside] * (b - a)[inside])
+        arcs = np.unique(np.clip(np.concatenate(parts), 0.0, total))
+        px = np.interp(arcs, cum_s, self.base_s[:, 0])
+        py = np.interp(arcs, cum_s, self.base_s[:, 1])
+        ub = self.struct.deep_ub(px, py, box=True)
+        pv = parab(arcs)
+        ubm = np.maximum(ub[:-1], ub[1:])
+        pm = np.minimum(pv[:-1], pv[1:])
+        hit = (ubm >= pm - slack) & (ubm > floor)
+        if not hit.any():
+            return
+        n_seg = cum_s.size - 1
+        # every segment a marked piece touches, and the one beyond each end
+        # in case that end sits exactly on a vertex
+        k0 = np.clip(np.searchsorted(cum_s, arcs[:-1][hit], side="right") - 1,
+                     0, n_seg - 1)
+        k1 = np.clip(np.searchsorted(cum_s, arcs[1:][hit], side="left") - 1,
+                     0, n_seg - 1)
+        want = np.zeros(n_seg, dtype=bool)
+        for k in (k0, k1, k0 - 1, k1 + 1):
+            want[np.clip(k, 0, n_seg - 1)] = True
+        self._fetch(want, "above")
 
 
 def _rest_at(arcs, px, py, pairs, struct, s, floor, protect=None):
@@ -1064,13 +1474,16 @@ def _solve_fibre(base, btimes, struct, diameter, mult, bed, is_loop,
         def sink_of(sin_t):
             return np.zeros(np.shape(sin_t), dtype=np.float64)
 
-    pairs = _find_pairs(struct, base_s, cum_s, s, sink_of)
+    # the near layers' pairs now, the deep layers' only where a rest height
+    # needs them (`_DeepPairs`); `pairs` is re-read from it after each stage
+    dp = _DeepPairs(struct, base_s, cum_s, s, sink_of)
+    pairs = dp.pairs
     curved = chart is not None and chart.curved
 
     def rest(arcs_q, protect=None):
         qx = np.interp(arcs_q, cum, base[:, 0])
         qy = np.interp(arcs_q, cum, base[:, 1])
-        return _rest_at(arcs_q, qx, qy, pairs, struct, s, bed, protect)
+        return dp.rest(arcs_q, qx, qy, bed, protect)
 
     # --- supports: exact crossings over the previous layer ----------------- #
     contacts = []
@@ -1212,6 +1625,9 @@ def _solve_fibre(base, btimes, struct, diameter, mult, bed, is_loop,
 
     # --- droop-reachable floor peaks (exact :2292-2323) -------------------- #
     contact_cache = None
+    # every deep pair that could pass the floor-peak test below (`pre`)
+    dp.fetch_above(parab, sups, sup_h, span_parab, diameter, bed + eps_z)
+    pairs = dp.pairs
     if pairs is not None and pairs.size:
         fl = struct.flat()
         j = pairs.sj
@@ -1335,8 +1751,7 @@ def _solve_fibre(base, btimes, struct, diameter, mult, bed, is_loop,
         ly = np.interp(lo_arcs, cum, base[:, 1])
         near = (np.hypot(lx - base[0, 0], ly - base[0, 1]) < diameter
                 if is_loop else None)
-        rh_lo = _rest_at(lo_arcs, lx, ly, pairs, struct, s, bed, near) \
-            if pairs is not None else np.full(lo_arcs.size, bed)
+        rh_lo = dp.rest(lo_arcs, lx, ly, bed, near)
         z_lo = np.maximum(parab(lo_arcs), rh_lo)
         if is_loop and near is not None and near.any():
             # the lower strand at the entry corner is merged a diameter down;
@@ -1414,6 +1829,17 @@ def _solve_fibre(base, btimes, struct, diameter, mult, bed, is_loop,
         win = np.arange(-steps, steps + 1, dtype=np.float64) * merge_tol
         parts.append(lo + win)
         parts.append(hi + win)
+    # every deep pair that could pass the clamp-coverage test below, and the
+    # cache re-read over every pair fetched since it was taken
+    dp.fetch_above(parab, sups, sup_h, span_parab, eps_z, bed + eps_z)
+    if dp.pairs is not None and dp.pairs.size and dp.pairs is not pairs:
+        pairs = dp.pairs
+        fl = struct.flat()
+        j = pairs.sj
+        zp = struct.z_at(fl["fid"][j], fl["arc0"][j] + pairs.u * fl["slen"][j])
+        contact_cache = (pairs.arcq,
+                         zp + np.sqrt(np.maximum(s * s - pairs.h2, 0.0))
+                         - pairs.sink, pairs.sin_t)
     if contact_cache is not None:
         # Clamp coverage: a steep contact's interval (~s/sin along the arc)
         # can be narrower than the span sampling, and a contact REJECTED as
@@ -1448,7 +1874,7 @@ def _solve_fibre(base, btimes, struct, diameter, mult, bed, is_loop,
     near_entry = None
     if is_loop and len(arcs):
         near_entry = np.hypot(xo - base[0, 0], yo - base[0, 1]) < diameter
-    floor_arc = _rest_at(arcs, xo, yo, pairs, struct, s, bed, near_entry)
+    floor_arc = dp.rest(arcs, xo, yo, bed, near_entry)
     if near_entry is not None:
         floor_arc[near_entry] = np.maximum(bed,
                                            floor_arc[near_entry] - diameter)
@@ -1532,7 +1958,7 @@ def _solve_fibre(base, btimes, struct, diameter, mult, bed, is_loop,
     if _DEBUG is not None:
         _DEBUG.update(sups=np.asarray(sups), sup_h=np.asarray(sup_h),
                       crossings=crossings, arcs=arcs, zo=zo, z_par=z_par,
-                      floor_arc=floor_arc, pairs=pairs)
+                      floor_arc=floor_arc, pairs=dp.pairs)
     return arcs, xo, yo, zo, times, base_s, cum_s
 
 
@@ -1638,7 +2064,18 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0,
 
     cell = max(0.35, 6.0 * diameter)
     curved = chart.curved
-    struct = _Structure(cell, period=chart.period)
+    # the near/deep split (`_Structure`): the extent of everything that can be
+    # committed, in the chart the contacts are measured in
+    _multi = [p for p in arrs if len(p) >= 2]
+    extent = None
+    if _multi and chart.period is None:
+        _xy = np.concatenate([p[:, :2] for p in _multi])
+        extent = (float(_xy[:, 0].min()), float(_xy[:, 1].min()),
+                  float(_xy[:, 0].max()), float(_xy[:, 1].max()))
+        del _xy
+    struct = _Structure(cell, period=chart.period, near_layers=_NEAR_LAYERS,
+                        extent=extent, reach=diameter,
+                        rest_layers=_REST_LAYERS)
     committed = 0
     last_top = None
     # The previous layer's tails, for the layer-change seam (see

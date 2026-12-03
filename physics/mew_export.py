@@ -130,11 +130,11 @@ def main(argv=None):
                          "travel is merged into the fibre it leads into, so the fibre "
                          "count (and the per-scaffold grouping) is unchanged.")
     ap.add_argument("--physical-sag", action="store_true",
-                    help="use the physical viscous-catenary sag law "
-                         "(MEWModel.make_sag_law; span^2 exponent grounded, magnitude "
-                         "calibrated) instead of the geometric droop -- "
-                         "calibrated for flatter floor descents. Off -> geometric, "
-                         "byte-identical. Stamps the .depo cache as physical-sag.")
+                    help="droop by the rig calibration's sag law "
+                         "(MEWModel.make_sag_law: paper Eq 7, c * span^2, with the "
+                         "profile's c). Off -> the solver's built-in law, the same "
+                         "law at the default c. Stamps the .depo cache as "
+                         "physical-sag.")
     ap.add_argument("--physical-sag-viscous", action="store_true",
                     help="DORMANT future-work (not exposed in the GUI): sub-option of "
                          "--physical-sag that swaps the reduced-order droop for the "

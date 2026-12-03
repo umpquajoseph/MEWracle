@@ -455,6 +455,11 @@ class _SettingsMixin:
                 "and every scaffold. A large design can take minutes to "
                 "preview; with this ticked the app runs at the speed of "
                 "Generate alone. The same switch as the designer's.")
+        F.check("Reduce detail away from the camera", self.pv_lod,
+                "Draws full detail where the camera looks and fewer points "
+                "elsewhere, so a large design stays live. Untick it to draw "
+                "every point everywhere; a large design is then shown at "
+                "reduced quality sooner. The STL never changes.")
         F.entry("Tube facets", self.pv_tube_sides,
                 "How many flat sides the picture's tubes get. Fewer is "
                 "quicker to draw. The STL has its own (below).")
@@ -510,7 +515,8 @@ class _SettingsMixin:
         "quality": ("s.faces", "s.sag_mode", "s.sag_reset",
                     "s.sag_reset_layers", "s.sag_resolution", "s.mesh_tol",
                     "s.fill_per_tau", "s.curve_quality", "s.auto_corner_grid",
-                    "pv.disabled", "pv.tube_sides", "pv.curve_quality",
+                    "pv.disabled", "pv.lod", "pv.tube_sides",
+                    "pv.curve_quality",
                     "pv.fill_per_tau", "pv.auto_corner_grid",
                     "app.gen_render"),
     }

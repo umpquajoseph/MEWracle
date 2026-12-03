@@ -964,7 +964,7 @@ def laid_fibers(paths, ptimes, model, *, pressure, voltage, temperature,
                 transient_taus=8.0, max_points_per_fiber=20000, loop_entry=None,
                 entry_vs=None, exit_vs=None,
                 travels=None, simulate_travel=False, placement=None, frame=None,
-                corner_chord=None, reuse_repeats=False):
+                corner_chord=None, reuse_repeats=False, checkpoint=None):
     """Reshape commanded fibre centrelines into the touchdown paths the jet lays.
 
     Contracts: the module docstring. Defense: PHYSICS_DEPENDENCY_GRAPH.md, "Laid
@@ -985,7 +985,9 @@ def laid_fibers(paths, ptimes, model, *, pressure, voltage, temperature,
     The grid knobs are `_MIN_FILL_PER_CORNER`'s and `_REFINE_SPAN_RATIO`'s;
     `travels`/`simulate_travel` and `placement`/`frame` are seams `_lay_one` owns.
     `reuse_repeats` lays each repeated segment once (`_RepeatLays`; the live
-    preview's switch, off everywhere else).
+    preview's switch, off everywhere else). `checkpoint` (None: none) is called
+    before each segment is laid and may raise to end the lay: the live
+    preview's way to stop a build a newer edit replaced. It changes no result.
 
     Returns (out_paths, out_ptimes, info): one (Mi,3) path per input, in order, with
     parallel non-decreasing times. `info`: n_fibers, n_coiling, coiling_fibers,
@@ -1096,6 +1098,8 @@ def laid_fibers(paths, ptimes, model, *, pressure, voltage, temperature,
                and frame is None and not world else None)
 
     for si, (is_tv, idx, p, t) in enumerate(segs):
+        if checkpoint is not None:
+            checkpoint()
         dev = _development_of(p, frame) if world and len(p) >= 2 else None
         def _emit(xyz, times, sag_times=None):
             # `sag_times` is the SEED grid this fibre was marched on before the
@@ -2337,7 +2341,7 @@ def make_transform(model, *, pressure, voltage, temperature, zeta=1.0,
 
     reuse_repeats is `laid_fibers`' own switch, passed straight through: the live
     preview's, which lays each repeated layer once (`_RepeatLays`)."""
-    def transform(paths, ptimes, travels=None, *, frame=None):
+    def transform(paths, ptimes, travels=None, *, frame=None, checkpoint=None):
         # The converter owns the rotary-frame decision, then hands it through the
         # opt-in transform seam.  Re-attach this run's working distance to the
         # frame: ``gcode_to_fibers`` needs the geometry only, whereas the
@@ -2379,7 +2383,7 @@ def make_transform(model, *, pressure, voltage, temperature, zeta=1.0,
             fill_per_tau=fill_per_tau, corner_chord=corner_chord,
             travels=(travels if simulate_travel else None),
             simulate_travel=simulate_travel, placement=placement, frame=frame,
-            reuse_repeats=reuse_repeats)
+            reuse_repeats=reuse_repeats, checkpoint=checkpoint)
         n_travel = 0
         if simulate_travel:
             # Splice each LAID travel onto the front of the fibre it fed. The

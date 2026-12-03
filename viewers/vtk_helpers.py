@@ -47,10 +47,49 @@ def memory_headroom_bytes():
     a budget built on it then draws in full, as it would on a machine with
     room. Read on the thread that sizes a budget, at the moment it is sized.
 
-    Every memory budget reads this one function, so a machine with room draws
-    full detail and only one that would really fail steps down."""
-    if sys.platform != "win32":
+    What the pictures of a design may take is no longer read from this
+    (`draw_budget`, 2026-12-02): it sizes them on the memory the computer
+    HAS, and only `memory_status`'s hard limits lower that."""
+    st = memory_status()
+    if st is None or sys.platform != "win32":
         return None
+    room = st["avail_phys"]
+    if st["cap_room"] is not None:
+        room = min(room, st["cap_room"])
+    return max(0, room)
+
+
+def memory_status():
+    """This computer's memory, as `draw_budget` and `memory_headroom_bytes`
+    read it, or None where it cannot be read: a dict of
+
+    - `total_phys`: the physical memory the computer has (bytes);
+    - `avail_phys`: the physical memory free to use now;
+    - `cap_room`: what a Windows job or process memory cap still lets this
+      process take, or None when none caps it: the smaller of a job's
+      memory limit less what the job has committed (the jobs read are this
+      process's own and the one named by MEW_JOB_NAME: the venv's
+      python.exe launcher nests the interpreter in a job of its own, so a
+      cap set on the launcher's job by blind_rig/hidden.py is invisible to
+      the NULL query) and a per-process limit less this process's commit;
+    - `hard_room`: what this process can still take before an allocation
+      FAILS: `cap_room`, or the commit it may still make
+      (`ullAvailPageFile`) when that is less;
+    - `cap_limit`: the smallest FIXED memory limit on this process (a job's
+      memory limit, or a per-process one), or None when none caps it;
+    - `commit_room`: the commit the system can still make
+      (`ullAvailPageFile`).
+
+    Off Windows: the physical memory (sysconf), and no cap or hard room."""
+    if sys.platform != "win32":
+        try:
+            page = os.sysconf("SC_PAGE_SIZE")
+            return dict(total_phys=os.sysconf("SC_PHYS_PAGES") * page,
+                        avail_phys=os.sysconf("SC_AVPHYS_PAGES") * page,
+                        cap_room=None, hard_room=None, cap_limit=None,
+                        commit_room=None)
+        except (AttributeError, ValueError, OSError):
+            return None
     try:
         import ctypes
         from ctypes import wintypes as wt
@@ -98,7 +137,7 @@ def memory_headroom_bytes():
         st.dwLength = ctypes.sizeof(st)
         if not k32.GlobalMemoryStatusEx(ctypes.byref(st)):
             return None
-        room = int(st.ullAvailPhys)
+        cap = None
 
         query = k32.QueryInformationJobObject
         query.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p,
@@ -112,7 +151,7 @@ def memory_headroom_bytes():
             h = k32.OpenJobObjectW(0x0004, False, named)  # JOB_OBJECT_QUERY
             if h:
                 jobs.append(h)
-        flags, plimit = 0, 0
+        flags, plimit, limit = 0, 0, None
         for job in jobs:
             ext = _Extended()
             if not query(job, 9, ctypes.byref(ext), ctypes.sizeof(ext),
@@ -121,11 +160,13 @@ def memory_headroom_bytes():
             jf = ext.Basic.LimitFlags
             flags |= jf
             if jf & 0x200 and ext.JobMemoryLimit:        # LIMIT_JOB_MEMORY
+                limit = (int(ext.JobMemoryLimit) if limit is None
+                         else min(limit, int(ext.JobMemoryLimit)))
                 use = _JobUse()
                 if query(job, 28, ctypes.byref(use), ctypes.sizeof(use),
                          None):
-                    room = min(room, int(ext.JobMemoryLimit)
-                               - int(use.JobMemory))
+                    left = int(ext.JobMemoryLimit) - int(use.JobMemory)
+                    cap = left if cap is None else min(cap, left)
             if jf & 0x100 and ext.ProcessMemoryLimit:
                 plimit = int(ext.ProcessMemoryLimit)
         for job in jobs[1:]:
@@ -137,9 +178,17 @@ def memory_headroom_bytes():
             k32.GetCurrentProcess.restype = wt.HANDLE
             pmc = _Counters()
             pmc.cb = ctypes.sizeof(pmc)
+            limit = plimit if limit is None else min(limit, plimit)
             if get(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
-                room = min(room, plimit - int(pmc.PagefileUsage))
-        return max(0, room)
+                left = plimit - int(pmc.PagefileUsage)
+                cap = left if cap is None else min(cap, left)
+        commit = int(st.ullAvailPageFile)
+        return dict(total_phys=int(st.ullTotalPhys),
+                    avail_phys=int(st.ullAvailPhys),
+                    cap_room=None if cap is None else max(0, cap),
+                    hard_room=max(0, commit if cap is None
+                                  else min(cap, commit)),
+                    cap_limit=limit, commit_room=max(0, commit))
     except (OSError, AttributeError, ValueError):
         return None
 

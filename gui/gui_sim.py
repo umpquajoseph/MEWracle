@@ -107,7 +107,7 @@ class _SimMixin:
         # Draw the molten Taylor cone at the nozzle in the player. Player-render only --
         # never touches the deposited scaffold or the export.
         self.sim_taylor_cone = tk.BooleanVar(value=True)
-        # The reduced-order, rig-calibrated sag law instead of the geometric droop,
+        # The rig calibration's sag law (paper Eq 7 with the Physics card's c),
         # whenever the Fiber sagging switch (sim_sag_law) is on. It is a droop
         # RENDERER, not a validated mechanism (the PHYSICS_DEPENDENCY_GRAPH.md sag
         # dossier). Always on, so it is not persisted and has no checkbox; kept as a
@@ -1020,7 +1020,7 @@ class _SimMixin:
         written STL and the player's deposition sidecar are physics-shaped. Jet lag
         off passes --no-jet-lag, so the commanded centreline is kept while the sag
         and fusion laws still apply. All three off, it is the plain worker --
-        byte-identical geometric output (the diameter law needs no wrapper: it
+        byte-identical plain output (the diameter law needs no wrapper: it
         writes the scaffold's own diameter field).
 
         With Jet lag on and the diameter physics-driven it also passes

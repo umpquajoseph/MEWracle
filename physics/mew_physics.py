@@ -47,6 +47,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from mew_field import AnalyticField, PointCharge
+# The droop law's c and span exponent: defined ONCE, in `engine/droop_law.py`, which
+# the solver's built-in law (`gcode_to_fibers.sag_depth`) reads too -- so the
+# Calibration default and the law every uninstalled path droops by cannot drift.
+from droop_law import SAG_COEFF as _SAG_COEFF, SAG_SPAN_EXP as _SAG_SPAN_EXP
 
 # Physical constants
 GAS_CONSTANT = 8.314462618          # J/(mol*K)
@@ -263,8 +267,10 @@ class Calibration:
     coil_radius_ref: float = 0.07      # R, mm = half the 139 um peak-to-peak (139 +/- 17 um, wavelength 366 +/- 39 um) Hochleitner et al. 2018 (Acta Biomater. 72:110-120, [S31]) measured at 68% CTS -- on the PCLAC ELASTOMER, not neat PCL. FIT ME
     coil_freq_eps_exp: float = 0.0     # FIT ME: f_coil ~ (v/CTS)^exp (0 = constant clock)
     # -- bridge sag: a REDUCED-ORDER, RIG-CALIBRATED droop for suspended spans (OPT-IN) ---
-    # Replaces gcode_to_fibers' geometric heuristic (depth = SAG_COEFF*span^2/d, whose
-    # 1/d made THIN fibers sag more). The framing is settled -- do NOT re-muddle it:
+    # Replaced gcode_to_fibers' geometric heuristic (depth = 0.01*span^2/d, whose 1/d
+    # made THIN fibers sag more), which is retired: since 2026-12-02 the solver's
+    # built-in law IS this law at its defaults (`engine/droop_law.py` holds c and the
+    # exponent for both). The framing is settled -- do NOT re-muddle it:
     #   (A) CONTACT GEOMETRY (rest-on-top stacking, crossover heights) is exact,
     #       resolution-independent and PREDICTIVE, and this droop law does not touch it.
     #   (B) the SUSPENDED-SPAN DROOP depth (this law) is a reduced-order, rig-calibrated
@@ -277,12 +283,14 @@ class Calibration:
     #             * (d / sag_diam_ref)^sag_diam_exp          # = 1 at the default exp 0
     #             * (eta(T)/eta(T_ref))^sag_thermal_visc_exp
     # At the default sag_diam_exp = 0 this is paper Eq (7) depth = c*span^2 with
-    # c = sag_coeff (mm^-1) and sag_diam_ref inert. Installed opt-in (--physical-sag);
-    # off -> the geometric law, byte-identical. Per-exponent grounding is on the fields
+    # c = sag_coeff (mm^-1) and sag_diam_ref inert. Installed by --physical-sag (the GUI
+    # sends it whenever sagging is on), which is how an edited c reaches the solver; with
+    # nothing installed the solver droops by the same law at the default c
+    # (`gcode_to_fibers.sag_depth`). Per-exponent grounding is on the fields
     # below and in bridge_sag_depth; the deliberation is the PHYSICS_DEPENDENCY_GRAPH.md
     # sag dossier.
-    sag_coeff: float = 0.341588        # mm^-1, magnitude c in paper Eq (7) depth=c*span^2: ONE rig calibration (a single-condition visual anchor set ~0.4x the geometric SAG_COEFF for flatter floor descents), NOT fitted to sag data; FIT ME. = old 0.004 / sag_diam_ref 0.01171 = 0.3415884, folded when d_ref left the default form; 6 sig-figs so it round-trips the profile store. `mult` (GUI Sag multiplier) scales it
-    sag_span_exp: float = 2.0          # viscous-catenary EXPONENT: developed sag (>> d) is stretching-dominated -> span^2 ([S44]/[S45]; shape [S32]/[S33]; visco-elastic regime [S41]). span^4 is only the sub-d bending transient. Grounds the exponent, not the magnitude
+    sag_coeff: float = _SAG_COEFF      # mm^-1 (0.341588, engine/droop_law.py), magnitude c in paper Eq (7) depth=c*span^2: ONE rig calibration (a single-condition visual anchor), NOT fitted to sag data; FIT ME. = old 0.004 / sag_diam_ref 0.01171 = 0.3415884, folded when d_ref left the default form; 6 sig-figs so it round-trips the profile store. `mult` (GUI Sag multiplier) scales it
+    sag_span_exp: float = _SAG_SPAN_EXP  # 2.0 (engine/droop_law.py). viscous-catenary EXPONENT: developed sag (>> d) is stretching-dominated -> span^2 ([S44]/[S45]; shape [S32]/[S33]; visco-elastic regime [S41]). span^4 is only the sub-d bending transient. Grounds the exponent, not the magnitude
     sag_diam_exp: float = 0.0          # DEFAULT 0: assert no diameter dependence (unknown -> 0). Unidentifiable on uniform prints, observable only on mixed-d; the sign is regime-dependent and UNMEASURED, with the physics estimate near -1..0. FIT ME (SAG_EXPONENT_EXPERIMENT.md); +2/-2 stay selectable
     sag_diam_ref: float = 0.01171      # mm, anchor diameter = the calibration preset's fiber. Pivot for the diameter hook (d/d_ref)^q ONLY; genuinely INERT at the default sag_diam_exp=0 (folded into sag_coeff). Also used by the dormant creep law below
     sag_thermal_visc_exp: float = 0.0  # fittable HOOK, default OFF (assert no T-dependence). Nguyen: T dominates, sign <0 (hotter sags more); magnitude unvalidated -> FIT ME
@@ -1211,7 +1219,8 @@ class MEWModel:
                          viscosity_ratio: float = 1.0):
         """Free midspan droop (mm) of a fiber BRIDGING an unsupported `span` (mm) at
         fiber diameter `diameter` (mm) -- the reduced-order, rig-calibrated
-        replacement for the geometric `gcode_to_fibers.sag_depth` heuristic.
+        droop law. At the default calibration it equals the solver's built-in
+        `gcode_to_fibers.sag_depth` (both read `engine/droop_law.py`).
 
             depth = sag_coeff * mult
                     * span^sag_span_exp
@@ -1297,7 +1306,7 @@ class MEWModel:
     def make_sag_law(self, *, temperature: float | None = None):
         """Build the droop-law closure to install into `gcode_to_fibers`'s sag-law
         seam (`set_sag_law`). It has the SAME (span, diameter, sag_multiplier)
-        signature as the geometric `sag_depth`, so the batch solver AND the live
+        signature as the built-in `sag_depth`, so the batch solver AND the live
         `_SagState` march call it unchanged -- a single install reshapes the
         exported scaffold and the real-time re-lay alike.
 

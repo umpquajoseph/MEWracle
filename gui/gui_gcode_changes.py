@@ -52,7 +52,6 @@ confirmations are inline, and messages use the page's notice strip."""
 from gui_common import *
 
 import copy
-import difflib
 import json
 import re
 
@@ -60,6 +59,7 @@ import gui_form
 import gui_revert
 import gui_units
 import gui_widgets
+import line_diff
 from gui_tips import Tooltip, add_tip
 
 _DETACHED = "detached"
@@ -5589,9 +5589,8 @@ class _GcodeChangesMixin:
             texts[0].insert("1.0", "This text is too large to compare here.")
             return
         why = self._gce_line_reasons()
-        sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
         n_changed = 0
-        for op, i1, i2, j1, j2 in sm.get_opcodes():
+        for op, i1, i2, j1, j2 in line_diff.opcodes(a, b):
             if op == "equal":
                 texts[0].insert("end", "\n".join(a[i1:i2]) + "\n")
                 texts[1].insert("end", "\n".join(b[j1:j2]) + "\n")

@@ -30,8 +30,9 @@ reproduces the solver's MECHANISM with a rasterized contact query instead, at
   5. the sagged fibre is stamped into H, so the whole-stack collapse emerges layer
      by layer as in the solver.
 
-Every droop goes through `gcode_to_fibers.sag_depth`, so a recalibration reshapes
-this preview automatically. This engine must NEVER feed anything but the preview.
+Every droop goes through one law: the caller's `sag_law` (the live preview passes
+the physical law the export and the Simulation install), else
+`gcode_to_fibers.sag_depth`, so a recalibration reshapes this preview automatically. This engine must NEVER feed anything but the preview.
 Pure numpy -- no Tk, no VTK; it imports gcode_to_fibers and nothing imports it back.
 
 Validated against `apply_sag`: mean RMS 4-8 um on a 20 um fibre across grid /
@@ -65,6 +66,9 @@ import gcode_to_fibers as g2f
 # while still thinning the resting flats.
 _SIMPLIFY_TOL_DIAM = 0.02
 _SIMPLIFY_STRIDE = 3
+#: a FLAT drape's output is thinned within this many diameters in 3-D
+#: (`_thin3_fast_mask`), not by `_simplify`'s z-step rule
+_OUT_BOUND_DIAM = 0.05
 
 _MAX_GRID = 1400          # heightmap cells per axis on a SQUARE print; the
                           # memory budget is its square (`_raster_cell`)
@@ -103,6 +107,21 @@ _SELF_SIN_FLOOR = 0.05
 _MAX_DRAPE_SAMPLES = 16_000_000
 _MAX_SELF_CANDIDATES = 20_000_000
 _MAX_CELL_DIAMETERS = 10.0
+
+# A FLAT bed's raster is TILED (`_Tiles`): cells are stored only in the
+# `_TILE x _TILE` tiles a fibre passes within reach of, so the cell is held to
+# one diameter by the area the fibre COVERS, not by the box around the whole
+# print. Until 2026-12-01 the box set it, and the box includes the laid lead-in
+# from the machine origin and the exit move: a 20 mm scaffold at 10 um counted
+# as 60 x 35 mm, the cell became 33 um (3.3 diameters) and the drape stepped
+# over the 2-diameter crossing peaks (`_diagnostics/crossing_preview_20261201/`).
+# `_MAX_RASTER_CELLS` is the stored-cell budget, about 46 bytes a cell (H,
+# the segment twin, occupancy, the wall angle and the self-lift mask): 280 MB
+# at most, where a dense raster at one diameter over that box was 860 MB.
+_TILE_SHIFT = 5
+_TILE = 1 << _TILE_SHIFT
+_MAX_RASTER_CELLS = 6_000_000
+_MAX_TILE_DIR = 8_000_000           # the tile directory's own entries (int64)
 
 
 class BuildSuperseded(Exception):
@@ -262,7 +281,8 @@ def _periodic_anchor_floors(xy, s, anchors, prior, diameter, known=None):
     return out
 
 
-def _causal_supports(pairs, si, s, diameter, sag_multiplier, fuse_sink):
+def _causal_supports(pairs, si, s, diameter, sag_multiplier, fuse_sink,
+                     law=g2f.sag_depth):
     """Drop every self support that would rest on its OWN shoulder.
 
     A support at sample `q` rests on an earlier strand point at arc `s_k` and
@@ -292,7 +312,7 @@ def _causal_supports(pairs, si, s, diameter, sag_multiplier, fuse_sink):
         rise = ll - fuse_sink
     s = np.asarray(s, dtype=np.float64)
     s_k = s[kk] + (s[kk + 1] - s[kk]) * tt
-    reach = g2f.sag_depth(2.0 * np.abs(s[qq] - s_k), diameter, sag_multiplier)
+    reach = law(2.0 * np.abs(s[qq] - s_k), diameter, sag_multiplier)
     feeds = (rise > 0.0) & (reach < rise)
     if not feeds.any():
         return si
@@ -351,12 +371,114 @@ def _support_closure_pairs(pairs, si, n, max_rounds=64):
 _NEIGH = tuple((ox, oy) for ox in (-1, 0, 1) for oy in (-1, 0, 1))
 
 
-def _stamp_segments(G, occ, H, xy, z, ix, iy, idx, org, period=None):
+class _Tiles:
+    """Where a FLAT bed's raster cells are stored: only in the tiles of
+    `_TILE x _TILE` cells that some fibre passes within reach of.
+
+    `lin(ix, iy)` is a cell's index into the stored arrays (`H`, `G`, `occ`,
+    `A`, the self-lift mask), or garbage for a cell in a tile never stored --
+    which the drape never asks for: the census below stores every tile within
+    `_CENSUS_REACH` cells of the input polylines, and a drape sample lies on
+    those polylines and reads at most one cell beyond its own. The census walks
+    each polyline at `_TILE / 4` cells a step, so no point of it is more than
+    `_TILE / 8` cells from a census point; the reach covers that, the rounding
+    of a coordinate to its cell, and the read's one cell. With `_TILE` at 32
+    the reach stays inside two tiles each way, so the four corner offsets
+    find every tile the square around a census point touches.
+
+    The numbers a drape computes on it are those of the dense raster at the
+    same cell, byte for byte: a cell no fibre reaches is never occupied, so it
+    is never read, and every stored cell starts where the dense one did."""
+
+    __slots__ = ("nty", "dir", "n")
+    _CENSUS_REACH = 7
+
+    def __init__(self, paths, cell, x0, y0, nx, ny):
+        S = _TILE_SHIFT
+        ntx = (nx >> S) + 1
+        self.nty = nty = (ny >> S) + 1
+        used = np.zeros(ntx * nty, dtype=bool)
+        step = cell * _TILE / 4.0
+        r = self._CENSUS_REACH
+        for p in paths:
+            q = np.asarray(p, dtype=np.float64)[:, :2]
+            if len(q) > 1:
+                seg = np.diff(q, axis=0)
+                k = np.maximum(np.ceil(np.hypot(seg[:, 0], seg[:, 1]) / step),
+                               1).astype(np.int64)
+                at = np.repeat(np.arange(len(seg)), k)
+                f = ((np.arange(int(k.sum())) - np.repeat(np.cumsum(k) - k, k))
+                     / np.repeat(k, k).astype(np.float64))
+                q = np.vstack([q[at] + seg[at] * f[:, None], q[-1:]])
+            ix = ((q[:, 0] - x0) / cell).astype(np.int64)
+            iy = ((q[:, 1] - y0) / cell).astype(np.int64)
+            for ox in (-r, r):
+                tx = np.clip(ix + ox, 0, nx - 1) >> S
+                for oy in (-r, r):
+                    used[tx * nty + (np.clip(iy + oy, 0, ny - 1) >> S)] = True
+        k = np.flatnonzero(used)
+        self.dir = np.full(ntx * nty, -1, dtype=np.int64)
+        self.dir[k] = np.arange(len(k), dtype=np.int64)
+        self.n = len(k) * _TILE * _TILE
+
+    def lin(self, ix, iy):
+        S, m = _TILE_SHIFT, _TILE - 1
+        return ((self.dir[(ix >> S) * self.nty + (iy >> S)] << (2 * S))
+                + ((ix & m) << S) + (iy & m))
+
+    def neighbours(self, ix, iy):
+        """`lin(ix + ox, iy + oy)` for each `(ox, oy)` of `_NEIGH`, in that
+        order. Inside a tile a neighbour is a fixed stride away, so only the
+        queries on a tile's rim (about one in eight) look the directory up."""
+        S, m = _TILE_SHIFT, _TILE - 1
+        lin0 = self.lin(ix, iy)
+        lx, ly = ix & m, iy & m
+        rim = np.flatnonzero((lx == 0) | (lx == m) | (ly == 0) | (ly == m))
+        rx, ry = ix[rim], iy[rim]
+        out = []
+        for ox, oy in _NEIGH:
+            lin = lin0 + ((ox << S) + oy)
+            lin[rim] = self.lin(rx + ox, ry + oy)
+            out.append(lin)
+        return out
+
+
+def _tiled_cell(paths, diameter, x0_of, extent_xy, start=None):
+    """A flat bed's raster cell (mm) and its `_Tiles`: `start` (one fibre
+    diameter by default), unless the cells the fibre covers outgrow
+    `_MAX_RASTER_CELLS` -- then the smallest cell that fits, found by growing
+    it. `x0_of(cell)` gives the raster's (x0, y0, nx, ny) at a cell, the
+    drape's own padding included. The cell never grows past
+    `_MAX_CELL_DIAMETERS` diameters here: past that the drape refuses, so the
+    tiles of such a cell are never built."""
+    cell = float(diameter if start is None else max(start, diameter))
+    a, b = extent_xy
+    for _ in range(64):
+        # the directory is the box's tiles, so a far coordinate still costs
+        # it: hold it to its own budget before counting anything
+        dir_n = (a / (cell * _TILE) + 2.0) * (b / (cell * _TILE) + 2.0)
+        if dir_n > _MAX_TILE_DIR:
+            cell *= max(1.05, math.sqrt(dir_n / _MAX_TILE_DIR))
+            continue
+        if cell > _MAX_CELL_DIAMETERS * diameter:
+            return cell, None
+        tiles = _Tiles(paths, cell, *x0_of(cell))
+        if tiles.n <= _MAX_RASTER_CELLS:
+            return cell, tiles
+        cell *= max(1.05, math.sqrt(tiles.n / float(_MAX_RASTER_CELLS)))
+    return cell, None
+
+
+def _stamp_segments(G, occ, H, xy, z, ix, iy, cid, idx, org, period=None,
+                    ny=None):
     """Record, in the flat drape's segment raster `G`, the strand on top of each
     cell: for every sample in `idx` that now holds its cell's `H` maximum, its
     previous / own / next sample -- the two segments of the solved centreline
     either side of it; `occ` (flat, per cell) marks the cell laid. A fibre's
     end sample repeats itself, so its missing segment is a point.
+
+    `G`, `occ` and `H` are indexed by STORED cell, `cid` (one per sample):
+    `_Tiles.lin` on a flat bed, `ix * ny + iy` on a mandrel's dense raster.
 
     float32, and only DIFFERENCES are stored in it: XY relative to the cell's
     own corner (`org` = raster origin x, y and cell) -- an absolute coordinate
@@ -373,7 +495,7 @@ def _stamp_segments(G, occ, H, xy, z, ix, iy, idx, org, period=None):
     idx = np.asarray(idx, dtype=np.int64)
     if not len(idx):
         return
-    won = idx[z[idx] >= H[ix[idx], iy[idx]] - 1e-12]
+    won = idx[z[idx] >= H[cid[idx]] - 1e-12]
     if not len(won):
         return
     n = len(z)
@@ -384,16 +506,17 @@ def _stamp_segments(G, occ, H, xy, z, ix, iy, idx, org, period=None):
         cy = org[1] + iy[won] * org[2]
         rel = lambda v: v - cy                             # noqa: E731
     else:
-        cy = iy[won] * (period / G.shape[1])
+        cy = iy[won] * (period / ny)
         rel = lambda v: _fold(v - cy, period)              # noqa: E731
-    occ[ix[won] * G.shape[1] + iy[won]] = True
-    G[ix[won], iy[won]] = np.column_stack(
+    occ[cid[won]] = True
+    G[cid[won]] = np.column_stack(
         [xy[pm, 0] - cx, rel(xy[pm, 1]), z[pm] - z[won],
          xy[won, 0] - cx, rel(xy[won, 1]),
          xy[pp, 0] - cx, rel(xy[pp, 1]), z[pp] - z[won]]).astype(np.float32)
 
 
-def _segment_floor(G, occ, H, qx, qy, ix, iy, diameter, org, period=None):
+def _segment_floor(G, occ, H, qx, qy, ix, iy, diameter, org, period=None,
+                   ny=None, tiles=None):
     """The flat drape's floor: the highest centre height a fibre can rest at
     over the strands in `G` in the 3x3 cells around each query -- the exact
     solver's contact (`_SegIndex.rest_heights`' flat branch, ported: closest
@@ -402,22 +525,49 @@ def _segment_floor(G, occ, H, qx, qy, ix, iy, diameter, org, period=None):
     `_stamp_segments`), the height in float64 off `H`. Returns (height, or
     -inf with no contact; the winning neighbour's index into `_NEIGH`).
 
-    `period` as `_stamp_segments` takes it: the v neighbour wraps round the
-    mandrel and the query's v offset is folded the same way."""
-    nx, ny = G.shape[:2]
-    Gf = G.reshape(nx * ny, G.shape[2])   # views: both are contiguous
-    Hf = H.reshape(nx * ny)
+    `G` (cells x 8), `occ` and `H` are indexed by stored cell: a flat bed's
+    `tiles` say where a neighbour is stored (`_Tiles.lin`); a mandrel's dense
+    raster is `ix * ny + iy`, and `period` as `_stamp_segments` takes it: the
+    v neighbour wraps round the mandrel and the query's v offset is folded the
+    same way.
+
+    Answered `_FLOOR_CHUNK` queries at a time: each query's answer is its
+    own, so the chunks give the same numbers, and a chunk's two dozen
+    temporaries stay in the processor's cache, where a whole 340 000-sample
+    fibre's spilled to memory: 0.22 -> 0.12 s on one 10 um layer."""
+    n = len(qx)
+    if n <= _FLOOR_CHUNK:
+        return _segment_floor_block(G, occ, H, qx, qy, ix, iy, diameter,
+                                    org, period, ny, tiles)
+    best = np.empty(n)
+    arg = np.empty(n, dtype=np.int8)
+    for a in range(0, n, _FLOOR_CHUNK):
+        b = min(n, a + _FLOOR_CHUNK)
+        best[a:b], arg[a:b] = _segment_floor_block(
+            G, occ, H, qx[a:b], qy[a:b], ix[a:b], iy[a:b], diameter, org,
+            period, ny, tiles)
+    return best, arg
+
+
+#: `_segment_floor`'s chunk, in queries (measured best of 4k-64k)
+_FLOOR_CHUNK = 16384
+
+
+def _segment_floor_block(G, occ, H, qx, qy, ix, iy, diameter, org, period,
+                         ny, tiles):
+    """`_segment_floor` for one chunk of queries."""
+    Gf, Hf = G, H
     d2 = diameter * diameter
     best = np.full(len(qx), -np.inf)
     arg = np.zeros(len(qx), dtype=np.int8)
     # Flat cell indices and `np.take` rather than 2-D fancy indexing: the
     # same numbers at 0.64x the time. A sample is always >= 2 cells in from
     # the raster's edge (`pad`), so a neighbour never needs clipping.
-    lin0 = ix * ny + iy
     cyp = None if period is None else period / ny
+    nbr = tiles.neighbours(ix, iy) if period is None else None
     for k, (ox, oy) in enumerate(_NEIGH):
         if period is None:
-            lin = lin0 + (ox * ny + oy)
+            lin = nbr[k]
         else:
             jy = (iy + oy) % ny         # u is padded like a flat bed; v wraps
             lin = (ix + ox) * ny + jy
@@ -515,9 +665,11 @@ class _MetricDilator:
     and every temporary below is sized to one block, not to the fibre.
     """
 
-    __slots__ = ("n", "_s", "_reach", "_diameter", "_mult")
+    __slots__ = ("n", "_s", "_reach", "_diameter", "_mult", "_law")
 
-    def __init__(self, s, reach, diameter, sag_multiplier):
+    def __init__(self, s, reach, diameter, sag_multiplier,
+                 law=g2f.sag_depth):
+        self._law = law
         self._s = np.asarray(s, dtype=np.float64)
         self.n = len(self._s)
         self._reach = float(reach)
@@ -548,7 +700,7 @@ class _MetricDilator:
             np.abs(dist, out=dist)
             keep &= dist <= reach + 1e-12
             dist *= 2.0
-            row = g2f.sag_depth(dist, self._diameter, self._mult)
+            row = self._law(dist, self._diameter, self._mult)
             np.negative(row, out=row)
             row += np.take(f, idx)
             # out of reach: the same effectively-minus-infinity `f - 1e30`
@@ -599,7 +751,7 @@ class _MetricDilator:
             valid = idx < hi[b0:b1, None]
             idx = np.minimum(idx, n - 1)
             dist = np.abs(s[idx] - sw[b0:b1, None])
-            K = g2f.sag_depth(2.0 * dist, self._diameter, self._mult)
+            K = self._law(2.0 * dist, self._diameter, self._mult)
             K[~(valid & (dist <= reach + 1e-12))] = 1e30
             blocks.append((b0, b1, idx.astype(np.int32).ravel(), K))
         return blocks
@@ -615,24 +767,68 @@ class _MetricDilator:
         return out
 
 
+#: `_dilate`'s block, in samples: the unit its window is sized over
+_DILATE_LOCAL_BLOCK = 8192
+
+
 def _dilate(f, kern, W):
     """Blockwise max-plus dilation: z_i = max_{|j-i|<=W} (f_j - kern[j-i+W]).
-    The blocks bound the sliding-window scratch to _DILATE_BLOCK x (2W+1).
-    Uniform sampling only -- a nonuniform `s` goes through `_MetricDilator`."""
+    Uniform sampling only -- a nonuniform `s` goes through `_MetricDilator`.
+
+    The window is sized PER BLOCK, not once for the fibre. `W` is the half-width
+    the fibre's whole relief needs (the caller's `law(2 W h) >= relief`), and a
+    fibre that starts on the bare bed and climbs a 30-layer stack has a relief
+    of the stack's height, though a sample up on the stack only ever looks a
+    few diameters down. A block's samples need only the half-width `Wb` at
+    which the droop passes `max(f) - min(f over the block)`: past it, every
+    `f_j - kern` is below the block's own floor, and a sample's own entry
+    (`f_i`, kernel 0) already beats it. So the result is the full window's,
+    byte for byte; a non-monotone kernel keeps the full window. On a 30-layer
+    10 um stack the physical droop law's window was 128 samples and is about
+    a quarter of that up on the stack.
+
+    The block is swept ONE OFFSET AT A TIME (`max(f[i-k], f[i+k]) - kern`
+    into a running maximum), not as a block x window matrix: the same
+    floats, since subtracting one number preserves their order and a max
+    selects one of them, at a tenth of the time, without the matrix. A
+    kernel that is not symmetric takes each side on its own."""
     n = len(f)
     z = np.empty(n)
     fp = np.full(n + 2 * W, -1e30)
     fp[W:W + n] = f
-    for b0 in range(0, n, _DILATE_BLOCK):
-        b1 = min(n, b0 + _DILATE_BLOCK)
-        win = np.lib.stride_tricks.sliding_window_view(
-            fp[b0:b1 + 2 * W], 2 * W + 1)
-        z[b0:b1] = (win - kern).max(axis=1)
+    half = kern[W:]
+    monotone = bool(np.all(np.diff(half) >= 0.0))
+    symmetric = bool(np.array_equal(kern[W + 1:], kern[W - 1::-1]))
+    fmax = float(f.max()) if n else 0.0
+    tmp = np.empty(min(n, _DILATE_LOCAL_BLOCK))
+    for b0 in range(0, n, _DILATE_LOCAL_BLOCK):
+        b1 = min(n, b0 + _DILATE_LOCAL_BLOCK)
+        Wb = W
+        if monotone:
+            # 1e-9 mm of margin: an excluded entry then sits strictly below
+            # the block's floor whatever the rounding of the subtraction
+            rel = fmax - float(f[b0:b1].min()) + 1e-9
+            Wb = min(W, int(np.searchsorted(half, rel, side="left")))
+        zb = z[b0:b1]
+        t = tmp[:b1 - b0]
+        np.subtract(fp[b0 + W:b1 + W], kern[W], out=zb)
+        for k in range(1, Wb + 1):
+            left = fp[b0 + W - k:b1 + W - k]
+            right = fp[b0 + W + k:b1 + W + k]
+            if symmetric:
+                np.maximum(left, right, out=t)
+                t -= kern[W + k]
+                np.maximum(zb, t, out=zb)
+            else:
+                np.subtract(left, kern[W - k], out=t)
+                np.maximum(zb, t, out=zb)
+                np.subtract(right, kern[W + k], out=t)
+                np.maximum(zb, t, out=zb)
     return z
 
 
 def _span_rebuild(f, z0, s, diameter, sag_multiplier, eps=1e-6,
-                  chart=None, xy=None, supports=()):
+                  chart=None, xy=None, supports=(), law=g2f.sag_depth):
     """Pass 2 (see module docstring): contacts = samples where the dilation
     touches the floor; between consecutive contacts hang the real span parabola
     from the contact heights, clamped onto the floor. Before the first / after
@@ -657,11 +853,15 @@ def _span_rebuild(f, z0, s, diameter, sag_multiplier, eps=1e-6,
     j = np.flatnonzero(~contact)
     j = j[(j > c[0]) & (j < c[-1])]
     if len(j):
-        k = np.searchsorted(c, j) - 1
+        # the span each sample hangs in: the contacts before it, less one (a
+        # count, where `searchsorted(c, j) - 1` was a search per sample)
+        k = np.cumsum(contact)[j] - 1
         a, b = c[k], c[k + 1]
         sa, sb = s[a], s[b]
         u = (s[j] - sa) / np.maximum(sb - sa, 1e-12)
-        depth = g2f.sag_depth(sb - sa, diameter, sag_multiplier)
+        # the droop once per span, not once per sample in it (the law is
+        # elementwise, so each sample gets the same number)
+        depth = law(s[c[1:]] - s[c[:-1]], diameter, sag_multiplier)[k]
         if chart is not None and xy is not None:
             # `s` is already the chart-metric span (term C).  The chord of
             # that span still falls below a curved collector (term B), which
@@ -689,6 +889,80 @@ def _span_rebuild(f, z0, s, diameter, sag_multiplier, eps=1e-6,
                 - 4.0 * depth * u * (1.0 - u))
         z[j] = np.maximum(f[j], hang)
     return z
+
+
+def _thin3_fast_mask(p, tol):
+    """`gui_preview._thin3_mask`'s cheap first stage: the same parity passes, but a pass
+    touches only the KEPT vertices. Each kept segment carries a bound `e` on how
+    far the originals it replaced lie from it; dropping vertex v between a and
+    b is safe when max(e_left, e_right) + |v, seg(a, b)| <= tol, since every
+    point of the old segments is within |v, seg(a, b)| of the new one (distance
+    to a segment is convex). The bound over-counts, so it keeps more vertices
+    than `_thin3_mask` for the same `tol`, at a fraction of the cost: 0.8 s
+    against 4.7 s on 2.7M draped points. `p` is (n, 3) or (n, 2).
+
+    The kept coordinates are held as three compacted arrays, so a pass's
+    candidates and their neighbours are strided VIEWS of them rather than
+    gathers of `p`: the same arithmetic in the same order, so the same
+    mask, at 0.6x the time.
+
+    Moved here from `gui_preview` (which still calls it for the display
+    thin) on 2026-12-01, for `_simplify`'s flat-bed output."""
+    n = len(p)
+    if n <= 2:
+        return np.ones(n, dtype=bool)
+    p = np.asarray(p)
+    k = np.arange(n)
+    X = np.ascontiguousarray(p[:, 0])
+    Y = np.ascontiguousarray(p[:, 1])
+    Z = (np.ascontiguousarray(p[:, 2]) if p.shape[1] > 2
+         else np.zeros(n, dtype=p.dtype))
+    e = np.zeros(n - 1)                 # bound of kept segment j: k[j]->k[j+1]
+    parity, stall = 1, 0
+    while len(k) > 2 and stall < 2:
+        m = len(k)
+        st = max(parity, 1)
+        parity ^= 1
+        if st >= m - 1:
+            stall += 1
+            continue
+        # candidates st, st+2, ... < m-1, each between its two neighbours
+        sa = slice(st - 1, m - 2, 2)
+        sv = slice(st, m - 1, 2)
+        sb = slice(st + 1, m, 2)
+        ax, ay, az = X[sa], Y[sa], Z[sa]
+        abx = X[sb] - ax
+        aby = Y[sb] - ay
+        abz = Z[sb] - az
+        L = np.sqrt(abx * abx + aby * aby + abz * abz)
+        inv = np.where(L > 1e-15, L, np.inf)
+        ux = abx / inv
+        uy = aby / inv
+        uz = abz / inv
+        qx = X[sv] - ax
+        qy = Y[sv] - ay
+        qz = Z[sv] - az
+        qu = qx * ux + qy * uy + qz * uz
+        s = np.clip(qu, 0.0, L)
+        d = np.sqrt(np.maximum(
+            qx * qx + qy * qy + qz * qz - 2.0 * s * qu + s * s, 0.0))
+        bound = np.maximum(e[sa], e[sv]) + d
+        ok = bound <= tol
+        nd = int(np.count_nonzero(ok))
+        stall = stall + 1 if nd < max(1, len(ok) // 100) else 0
+        if nd:
+            drop = np.arange(st, m - 1, 2)[ok]
+            e[drop - 1] = bound[ok]     # the merged segment, at its left slot
+            keep = np.ones(m, dtype=bool)
+            keep[drop] = False
+            k = k[keep]
+            X = X[keep]
+            Y = Y[keep]
+            Z = Z[keep]
+            e = e[keep[:-1]]
+    out = np.zeros(n, dtype=bool)
+    out[k] = True
+    return out
 
 
 def _simplify(xy, z, t, diameter, s=None, protected=()):
@@ -752,13 +1026,15 @@ def _raster_cell(diameter, x_span, y_span):
 
 def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
               sag_reset_layers=0, fuse_sink=0.0, fuse_wall=None, band=None,
-              frame=None, max_samples=None, should_stop=None):
+              frame=None, max_samples=None, should_stop=None, sag_law=None):
     """Approximate-sag every fibre (see module docstring for the algorithm).
 
-    `max_samples`: a caller's own, tighter sample budget (None is
-    `_MAX_DRAPE_SAMPLES`, the runaway guard). An in-app preview passes the
-    number its process can afford; over it, `DrapeBudgetExceeded` carries the
-    estimate and nothing is allocated.
+    `max_samples`: a caller's own sample budget, in place of
+    `_MAX_DRAPE_SAMPLES` (None), the runaway guard; `math.inf` for none. The
+    app's previews decide first (`draw_budget.drape_fits`) and pass
+    `math.inf`, so their drape is never coarsened or refused for its size
+    here; over a finite budget, `DrapeBudgetExceeded` carries the estimate
+    and nothing is allocated.
 
     paths: deposition-ordered 3D polylines (parse order IS deposition order);
     ptimes: parallel per-point print-time arrays or None; diameter: the scalar fibre
@@ -795,11 +1071,21 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
     alone, and they are different questions.
 
     should_stop: None, or a no-argument callable asked before each fibre; True
-    raises `BuildSuperseded`. The live preview passes "a newer edit is waiting"."""
+    raises `BuildSuperseded`. The live preview passes "a newer edit is waiting".
+
+    sag_law: None (the geometric `gcode_to_fibers.sag_depth`), or a callable
+    `(span, diameter, sag_multiplier) -> depth` (mm), the same contract. The
+    live preview passes the physical law the export installs whenever sagging
+    is on (`MEWModel.make_sag_law`): at a 10 um fiber the geometric law droops
+    2.9x deeper and the draped stack read as pyramids."""
     if sag_multiplier <= 0.0 or not paths:
         return paths, ptimes
     if not math.isfinite(diameter) or diameter <= 0:
         return paths, ptimes
+    # The droop law: the caller's (the physics law the export and the
+    # Simulation install, `gcode_to_fibers.set_sag_law`), else the geometric
+    # `sag_depth`. Same (span, diameter, sag_multiplier) contract.
+    law = g2f.sag_depth if sag_law is None else sag_law
     # The chart has to be a RULER where the pattern goes: this engine bins the
     # floor into a raster in (u, v), so a chart that overstates a distance
     # loses a support silently. `mew_frame.require_chart` refuses the disc
@@ -850,33 +1136,74 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
     # centreline level, and it is what every floor below is measured against.
     bed = min(float(np.median(np.asarray(p)[:, 2])) for p in paths)
     bed_c = bed + 0.5 * diameter
+    # A FLAT bed stores its raster by tile (`_Tiles`) and sizes the cell by
+    # the area the fibre covers (`_tiled_cell`); a curved collector keeps the
+    # dense raster `_raster_cell` sizes.
+    def box(c):
+        p2 = 2.0 * c
+        return (float(lo[0]) - p2, float(lo[1]) - p2,
+                int((hi[0] - lo[0] + 2.0 * p2) / c) + 2,
+                int((hi[1] - lo[1] + 2.0 * p2) / c) + 2)
+    laid = sum(float(np.linalg.norm(np.diff(np.asarray(q)[:, :2], axis=0),
+                                    axis=1).sum()) for q in paths)
+    # a caller's own cap REPLACES the runaway guard: the app's previews pass
+    # what their one rule (`draw_budget`) decided, `math.inf` when the drape
+    # is to run at its finest whatever it takes ("Draw full quality anyway")
+    sample_cap = (_MAX_DRAPE_SAMPLES if max_samples is None
+                  else float(max_samples))
+    tiles = None
     if cell is None:
-        cell = _raster_cell(diameter, x_extent,
-                            float(period) if period is not None else y_extent)
+        if curved:
+            cell = _raster_cell(diameter, x_extent,
+                                float(period) if period is not None
+                                else y_extent)
+        else:
+            # The samples are one per half cell, so a print with more fiber
+            # than the sample budget holds at one diameter is draped at the
+            # cell whose samples fit (`fit`), not refused: crossings are then
+            # read less sharply, as every print was before the raster was
+            # tiled. It draws exactly what the old box-sized rule drew
+            # (`_raster_cell` over the whole box, whose samples had to fit
+            # the same budget) and refuses what it refused: a 20 mm, 100-layer
+            # scaffold at 0.05 mm and 10 um would otherwise drape at a cell
+            # of 9 diameters, every crossing lost.
+            fit = laid / (0.5 * sample_cap) if sample_cap > 0 else math.inf
+            box_cell = max(diameter, _raster_cell(diameter, x_extent,
+                                                  y_extent))
+            if fit <= box_cell:
+                cell, tiles = _tiled_cell(paths, diameter, box,
+                                          (x_extent, y_extent),
+                                          start=1.000001 * fit)
+            else:
+                raise DrapeBudgetExceeded(
+                    f"{laid / 1000.0:,.1f} m of fiber is too much to drape "
+                    f"live", samples=int(laid / (0.5 * box_cell)))
+    est = laid / (0.5 * cell)
+    if est > sample_cap:
+        raise DrapeBudgetExceeded(
+            f"{laid / 1000.0:,.1f} m of fiber is too much to drape live",
+            samples=int(est))
     if cell > _MAX_CELL_DIAMETERS * diameter:
         raise DrapeBudgetExceeded(
             f"the print spans {extent:,.0f} mm, too wide to drape at this "
             f"fiber's scale")
-    laid = sum(float(np.linalg.norm(np.diff(np.asarray(q)[:, :2], axis=0),
-                                    axis=1).sum()) for q in paths)
-    est = laid / (0.5 * cell)
-    if est > (_MAX_DRAPE_SAMPLES if max_samples is None
-              else min(int(max_samples), _MAX_DRAPE_SAMPLES)):
-        raise DrapeBudgetExceeded(
-            f"{laid / 1000.0:,.1f} m of fiber is too much to drape live",
-            samples=int(est))
     pad = 2.0 * cell
     nx = int((hi[0] - lo[0] + 2.0 * pad) / cell) + 2
     ny = (max(1, int(math.ceil(period / cell))) if period is not None
           else int((hi[1] - lo[1] + 2.0 * pad) / cell) + 2)
-    H = np.full((nx, ny), bed_c - diameter)
+    if not curved and tiles is None:
+        tiles = _Tiles(paths, cell, *box(cell))
+    # Every raster below is ONE-dimensional, indexed by stored cell (`cid`,
+    # per sample): `tiles.lin` on a flat bed, `ix * ny + iy` on a curved one.
+    ncell = nx * ny if curved else tiles.n
+    H = np.full(ncell, bed_c - diameter)
     # A FLAT bed's floor is read off `G`, `H`'s twin holding the solved
     # centreline of whatever strand is on top of each cell (`_stamp_segments`),
     # as the exact solver's contact cap (`_segment_floor`) -- not as `H + d`.
     # See the floor block below. float32 x 8 per cell, read where `occ`.
     G = (None if curved
-         else np.zeros((nx, ny, 8), dtype=np.float32))
-    occ = None if curved else np.zeros(nx * ny, dtype=bool)
+         else np.zeros((ncell, 8), dtype=np.float32))
+    occ = None if curved else np.zeros(ncell, dtype=bool)
     g_org = (float(lo[0]) - pad, float(lo[1]) - pad, cell)
     # A MANDREL reads the same top-strand cap, off its own periodic twin of
     # `G` (`period=` through `_stamp_segments` / `_segment_floor`). Asking
@@ -887,7 +1214,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
     # RMS is unchanged to 0.001 d, for -20-25% of the drape. Separate from `G`
     # because `G is None` is how the rest of this function tells a flat bed
     # from a curved one; a dome/bowl/cone/torus keeps the exact index.
-    pG = (np.zeros((nx, ny, 8), dtype=np.float32) if period is not None
+    pG = (np.zeros((nx * ny, 8), dtype=np.float32) if period is not None
           else None)
     pocc = None if pG is None else np.zeros(nx * ny, dtype=bool)
     # Wall/junction split: `A` is `H`'s twin -- the DIRECTION (as an angle, radians)
@@ -898,7 +1225,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
     # actually armed, so the ordinary drape pays nothing (no raster, no tangent pass).
     angular = (fuse_wall is not None and band is not None
                and fuse_wall != fuse_sink)
-    A = np.zeros((nx, ny), dtype=np.float32) if angular else None
+    A = np.zeros(ncell, dtype=np.float32) if angular else None
     fuse_any = fuse_sink > 0.0 or (fuse_wall or 0.0) > 0.0
     h = 0.5 * cell                        # arclength sample spacing
     # Periodic sag reset: which layer each fibre belongs to, so the drape can
@@ -981,7 +1308,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
                 # flattened raster is exactly `f = H.max() + diameter`
                 # everywhere, which is a scalar lower bound on the floor from
                 # here on. Fibres laid AFTER the reset are seen as usual.
-                reset_floor = float(H[0, 0]) + diameter
+                reset_floor = float(H[0]) + diameter
                 if occ is not None:
                     occ[:] = False        # the strands are under the plate now
                 if pocc is not None:
@@ -1096,6 +1423,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         else:
             iy = np.clip(((xy[:, 1] - lo[1] + pad) / cell).astype(np.int64),
                          0, ny - 1)
+        cid = ix * ny + iy if tiles is None else tiles.lin(ix, iy)
         phi_q = None
         if angular:
             # This fibre's own direction at each sample, over a ~1-DIAMETER arc
@@ -1125,16 +1453,16 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # exact contact off those alone. `A` is read at the cell that won.
         def floor_read(sel):
             if G is None:
-                return (H[ix[sel], iy[sel]] + diameter,
-                        A[ix[sel], iy[sel]] if angular else None)
+                return (H[cid[sel]] + diameter,
+                        A[cid[sel]] if angular else None)
             ft, k = _segment_floor(G, occ, H, xy[sel, 0], xy[sel, 1],
-                                   ix[sel], iy[sel], diameter, g_org)
+                                   ix[sel], iy[sel], diameter, g_org,
+                                   tiles=tiles)
             ft = np.maximum(ft, bed_c)
             if not angular:
                 return ft, None
             off = np.asarray(_NEIGH, dtype=np.int64)[k]
-            return ft, A[np.clip(ix[sel] + off[:, 0], 0, nx - 1),
-                         np.clip(iy[sel] + off[:, 1], 0, ny - 1)]
+            return ft, A[tiles.lin(ix[sel] + off[:, 0], iy[sel] + off[:, 1])]
         f, Aq = floor_read(slice(None))   # the floor, BEFORE this fibre stamps
         head = None
         if seam is not None and math.hypot(p[0, 0] - seam["xy"][0],
@@ -1142,11 +1470,11 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
                 < 0.25 * diameter:
             head = s_raw < seam_arc
             if head.any():
-                tcell = (seam["ix"], seam["iy"])
+                tcell = seam["cid"]
                 keep = [H[tcell].copy()]
                 H[tcell] = seam["pre"]
                 if G is not None:
-                    tlin = tcell[0] * ny + tcell[1]
+                    tlin = tcell
                     keep.append(G[tcell].copy())
                     keep.append(occ[tlin].copy())
                     G[tcell] = seam["gpre"]
@@ -1201,7 +1529,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
             if pG is not None:
                 f = np.maximum(_segment_floor(
                     pG, pocc, H, xy[:, 0], xy[:, 1], ix, iy, diameter, g_org,
-                    period=period)[0], bed_c)
+                    period=period, ny=ny)[0], bed_c)
             else:
                 solved_raw = np.asarray(prior_solved.rest_heights(
                     xy[:, 0], xy[:, 1], 0.5 * diameter, -np.inf),
@@ -1255,7 +1583,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
             # Only samples in a cell
             # next to a run are asked, so a print without one pays nothing. The
             # seam head keeps reading past its predecessor's tail (`seam`).
-            m = self_near[ix, iy]
+            m = self_near[cid]
             if head is not None:
                 m &= ~head
             if m.any():
@@ -1371,7 +1699,8 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
                                & (self_floor[1:-1] > self_floor[2:]))
             if peak.any():
                 si = _causal_supports(self_pairs, np.flatnonzero(peak), s,
-                                      diameter, sag_multiplier, fuse_sink)
+                                      diameter, sag_multiplier, fuse_sink,
+                                      law=law)
             if peak.any() and len(si):
                 self_support = (si, self_floor[si])
                 # Let the ordinary dilation create the free shoulder between
@@ -1387,11 +1716,11 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # supports give the same bound the dense array did.
         relief = float(max(f.max(), support_top) - f.min()) + 1e-9
         W = 4
-        while (g2f.sag_depth(2.0 * W * h, diameter, sag_multiplier) < relief
+        while (law(2.0 * W * h, diameter, sag_multiplier) < relief
                and W < _W_CAP):
             W *= 2
         offs = np.arange(-W, W + 1, dtype=np.float64) * h
-        kern = g2f.sag_depth(2.0 * np.abs(offs), diameter, sag_multiplier)
+        kern = law(2.0 * np.abs(offs), diameter, sag_multiplier)
         # Gate on CURVATURE, not periodicity: `curved` (frame.is_curved()) is
         # exactly what decides whether `s` above came from `frame.metric` and
         # can therefore be non-uniform -- a periodic frame is always curved
@@ -1405,7 +1734,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # modulo/wraparound anywhere in `__call__`/`sparse_plan`/`sparse`): it
         # just dilates over whatever monotonic `s` it is handed, so widening
         # this gate needs no change to that class.
-        dilate = (_MetricDilator(s, W * h, diameter, sag_multiplier)
+        dilate = (_MetricDilator(s, W * h, diameter, sag_multiplier, law)
                   if curved
                   else (lambda field: _dilate(field, kern, W)))
         # The support term's sparse dilation. A flat fibre keeps the uniform
@@ -1416,7 +1745,8 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # `W * h` reach is that kernel's own law. Its constructor stores `s`
         # and nothing else, so an unused one is free.
         sparse_dil = (dilate if curved
-                      else _MetricDilator(s, W * h, diameter, sag_multiplier))
+                      else _MetricDilator(s, W * h, diameter, sag_multiplier,
+                                          law))
         # The dense floor's dilation, split into the part that never changes
         # and the part the support loop rewrites every pass.  `dilate(f)` is
         # computed at most once per fibre and reused; the support term is a
@@ -1439,7 +1769,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         z0 = dilate_floor(self_support)
         z = _span_rebuild(f, z0, s, diameter, sag_multiplier,
                           chart=(chart if curved else None), xy=xy,
-                          supports=self_support)
+                          supports=self_support, law=law)
         for k, floor in exact_floors:
             z[k] = max(z[k], floor)
         if self_contact:
@@ -1478,7 +1808,8 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
                     z0 = dilate_floor(self_support)
                     pre = _span_rebuild(f, z0, s, diameter, sag_multiplier,
                                         chart=(chart if curved else None),
-                                        xy=xy, supports=self_support)
+                                        xy=xy, supports=self_support,
+                                        law=law)
                     z = g2f._self_contact_apply(loop_pairs, pre,
                                                 fuse_sink=fuse_sink)
                 if pre is not None and loop_pairs is not self_pairs:
@@ -1492,10 +1823,11 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # (`seam`); the max is order-free, so `H` itself is unchanged by this.
         zs = z                       # what the raster holds of this fibre
         if curved:
-            np.maximum.at(H, (ix, iy), z)
+            np.maximum.at(H, cid, z)
             if pG is not None:
-                _stamp_segments(pG, pocc, H, xy, z, ix, iy,
-                                np.arange(len(z)), g_org, period=period)
+                _stamp_segments(pG, pocc, H, xy, z, ix, iy, cid,
+                                np.arange(len(z)), g_org, period=period,
+                                ny=ny)
         else:
             if self_raised is not None and self_raised.any():
                 # A flat fibre's own crossing is a PEAK about one sample wide on
@@ -1522,7 +1854,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
                                              cache["base"][self_raised])
                 if self_idx is None:
                     self_idx = g2f._SegIndex(cell)
-                    self_near = np.zeros((nx, ny), dtype=bool)
+                    self_near = np.zeros(ncell, dtype=bool)
                 run_m = self_raised.copy()
                 run_m[1:] |= self_raised[:-1]
                 run_m[:-1] |= self_raised[1:]
@@ -1533,28 +1865,27 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
                     np.full(len(j), 0.5 * diameter))
                 for ox in (-1, 0, 1):
                     for oy in (-1, 0, 1):
-                        self_near[np.clip(ix[r] + ox, 0, nx - 1),
-                                  np.clip(iy[r] + oy, 0, ny - 1)] = True
+                        self_near[tiles.lin(ix[r] + ox, iy[r] + oy)] = True
                 self_top = max(self_top, float(z[self_raised].max()))
             tail = s_raw >= s_raw[-1] - seam_arc
-            np.maximum.at(H, (ix[~tail], iy[~tail]), zs[~tail])
-            _stamp_segments(G, occ, H, xy, zs, ix, iy, np.flatnonzero(~tail),
-                            g_org)
-            tcell = (ix[tail], iy[tail])
-            seam = {"xy": p[-1, :2].copy(), "ix": tcell[0], "iy": tcell[1],
+            np.maximum.at(H, cid[~tail], zs[~tail])
+            _stamp_segments(G, occ, H, xy, zs, ix, iy, cid,
+                            np.flatnonzero(~tail), g_org)
+            tcell = cid[tail]
+            seam = {"xy": p[-1, :2].copy(), "cid": tcell,
                     "pre": H[tcell].copy(), "gpre": G[tcell].copy(),
-                    "opre": occ[tcell[0] * ny + tcell[1]].copy(),
+                    "opre": occ[tcell].copy(),
                     "apre": A[tcell].copy() if angular else None}
             np.maximum.at(H, tcell, zs[tail])
-            _stamp_segments(G, occ, H, xy, zs, ix, iy, np.flatnonzero(tail),
-                            g_org)
+            _stamp_segments(G, occ, H, xy, zs, ix, iy, cid,
+                            np.flatnonzero(tail), g_org)
         if angular:
             # Stamp this fibre's direction into `A` wherever it is now the TOP of
             # the cell -- read back off H after the max, so `won` cannot disagree
             # with the height a later fibre will actually rest on. Ties (equal
             # heights) hand the cell to this fibre, which is right: it IS on top.
-            won = zs >= H[ix, iy] - 1e-12
-            A[ix[won], iy[won]] = phi_q[won].astype(np.float32)
+            won = zs >= H[cid] - 1e-12
+            A[cid[won]] = phi_q[won].astype(np.float32)
         # `anchors` is populated above for ANY curved frame now, not only a
         # periodic one -- the display thinning below must protect those exact
         # crossing samples on a dome/bowl/cone/torus too, or `_simplify` can
@@ -1562,8 +1893,20 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # just found.
         protected = (np.concatenate([raw_cum, np.asarray(anchors)])
                      if curved else ())
-        xy, z, t = _simplify(xy, z, t, diameter, s=s_raw,
-                             protected=protected)
+        if curved:
+            xy, z, t = _simplify(xy, z, t, diameter, s=s_raw,
+                                 protected=protected)
+        else:
+            # A flat drape samples at half its cell, a cell one diameter
+            # since 2026-12-01: 8.9M samples on a 30-layer, 20 mm, 10 um
+            # scaffold, which `_simplify`'s z-step rule kept nearly all of
+            # (a sagging span steps every sample), and every stage after the
+            # drape paid for. Thinned within `_OUT_BOUND_DIAM` diameters in
+            # 3-D instead: a twentieth of the fiber, no peak lost.
+            keep = _thin3_fast_mask(np.column_stack([xy, z]),
+                                    _OUT_BOUND_DIAM * diameter)
+            xy, z = xy[keep], z[keep]
+            t = t[keep] if t is not None else None
         out_paths.append(np.column_stack([xy, z]))
         if prior_cross is not None:
             prior_cross.add_fiber(p)

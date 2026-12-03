@@ -2075,6 +2075,8 @@ class _MandrelMixin:
         No longer gated on the preview panel existing: the classic developer UI
         has no panel but does have the resolved readout, and the readout is the
         only place either UI shows what the generator resolved the request to."""
+        if getattr(self, "_pv_mirroring", False):
+            return          # the one rule ticked a box to match its picture
         if not self._mandrel_is_active():
             return
         if getattr(self, "_m_solver_writing", False):
@@ -2187,6 +2189,16 @@ class _MandrelMixin:
             # so the three collectors cannot band a crossing three ways. It is
             # independent of `physics` on purpose -- see `_pv_fusion_law`.
             **dict(zip(("fuse_law", "fuse_band"), self._pv_fusion_law())),
+            # the droop law, from the same builder the other two previews read
+            # (`_pv_sag_law`): the paper's law the export and the Simulation
+            # install, not the geometric stand-in
+            sag_law=self._pv_sag_law(),
+            # "Draw full quality anyway", pressed on any preview page this
+            # session: the one memory rule's override (`draw_budget`)
+            full_quality=bool(getattr(self, "_pv_full_quality", False)),
+            # or that box's limit alone, ticked after the rule unticked it
+            full_sag=self._pv_full_for("sag"),
+            full_tubes=self._pv_full_for("tubes"),
             place=self._mandrel_place(),
             place_offset=self._mandrel_place_offset(),
             # the tube tables: resolved HERE, on the Tk thread, like `solved`
@@ -2376,16 +2388,20 @@ class _MandrelMixin:
             state["status_error"] = False
             self._refresh_mandrel_readout(error=err)
         else:
+            import gui_preview
             state["status_error"] = False
             state.update(gen_done=gen, paths=paths, meta=meta, lines_pd=None,
                          tubes_pd=None, gcode_pd=None, display_mode=None,
                          diag=math.dist(*meta["bbox"]),
                          color=self._pv_parse_color(self.scaf_vars[0]["color"]),
-                         status=(f"mandrel Ø{2 * meta['radius']:.3f} mm · "
+                         # the one memory rule's line when it reduced the
+                         # picture (`draw_budget`), else what is drawn
+                         status=(gui_preview.display_thin_note(meta) or (
+                                 f"mandrel Ø{2 * meta['radius']:.3f} mm · "
                                  f"{meta['layers']} layers · {meta['n_pts']:,} points · "
                                  + ("physics on · " if meta.get("physics") else "")
                                  + ("approximate sag"
-                                    if meta["preview_sagged"] else "sag off")))
+                                    if meta["preview_sagged"] else "sag off"))))
             self._refresh_mandrel_readout(design=meta.get("design"),
                                           a_max=meta.get("a_max_deg"))
         self._pv_summary_changed()
@@ -2395,6 +2411,8 @@ class _MandrelMixin:
         if err is not None:
             panel.set_status(state["status"])
             return
+        # the bottom bar's boxes say what the picture shows
+        self._pv_mirror_reduction(meta)
         panel.apply_state(state, _MANDREL_SUBTITLE)
         # The tube is now on screen, so the rod the collector switch withheld
         # can join it (gui_preview._pv_rod_wanted). Deliberately NOT done on the

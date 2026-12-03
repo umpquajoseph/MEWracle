@@ -131,7 +131,7 @@ from gcode_to_fibers import (DEFAULT_FEED, DEPO_CACHE_EXT, apply_sag,
                              _sag_applicable, _tube_fibers, _dedupe_idx,
                              _resample_by_time)
 from vtk_helpers import (apply_preferred_projection,
-                         fit_clipping_range, free_memory_bytes,
+                         fit_clipping_range,
                          install_cad_camera, origin_marker,
                          projection_toggle, set_fibre_material,
                          studio_light_kit)
@@ -426,6 +426,134 @@ def _cadence_fill(idx, q, max_gap):
     return np.array(sorted(set(out)), dtype=np.int64)
 
 
+#: The Simulation's thinned fibres, kept beside the `.depo` they came from.
+#: Bump the rule number when `_decimate_paths` or `_thin_harder` changes
+#: what it returns.
+_SIMDEC_EXT = ".simdec.npz"
+_SIMDEC_RULE = 1.0
+
+#: Path tolerances, in fibre diameters, the Simulation may thin a design to
+#: before it gives up facets (`Player._fit_tube`). Each one is measured from
+#: the sagged source, crests kept (`_thin_harder`).
+_THIN_HARDER_D = (0.25, 0.5)
+
+
+#: Threads the per-fibre thinning runs on. The fibres are independent and the
+#: work is numpy, which lets go of the interpreter for most of it: 30 fibres of
+#: the 30-layer, 10 um design thinned in 4.4 s on 8 threads against 9.2 s on
+#: one, and more threads bought nothing.
+_FIBRE_THREADS = 8
+
+
+def _per_fibre(fn, n):
+    """[fn(0), ..., fn(n-1)] in that order, run on `_FIBRE_THREADS` threads.
+    The same results as a plain loop, since each call sees one fibre only."""
+    if n < 2:
+        return [fn(i) for i in range(n)]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(min(_FIBRE_THREADS, n, os.cpu_count() or 1)) as ex:
+        return list(ex.map(fn, range(n)))
+
+
+def _simdec_key(depo_path, tol_d, diameter, pdia):
+    """What a stored thinning must match to be reused: the `.depo` file it
+    thinned (its size and modification time, so a new Generate invalidates
+    it), the tolerance, the reveal cadence, the diameter and the per-fibre
+    diameters."""
+    st = os.stat(depo_path)
+    pd = (np.zeros(0) if pdia is None
+          else np.asarray(pdia, dtype=np.float64).ravel())
+    return np.array([_SIMDEC_RULE, float(st.st_size), float(st.st_mtime_ns),
+                     float(tol_d), _REVEAL_DT, float(diameter),
+                     float(pd.size), float(pd.sum()),
+                     float((pd * np.arange(1, pd.size + 1)).sum())],
+                    dtype=np.float64)
+
+
+def _simdec_cached(depo_path, tol_d, diameter, pdia, n_fibres, compute):
+    """`compute()` -> (paths, times), stored beside the `.depo` and read back
+    on the next open. Thinning is half of the Simulation's open time on a
+    fine-fiber scaffold (9.4 s of 18 s at 30 layers, 0.25 mm, 10 um; 36 s at
+    100 layers), and every Display quality change re-opens the viewer, so it
+    was paid again for the same result each time. Best effort both ways: a
+    missing, unreadable or stale file is recomputed, and a failed write
+    leaves nothing behind."""
+    if not depo_path or not depo_path.endswith(DEPO_CACHE_EXT)             or not os.path.isfile(depo_path):
+        return compute()
+    side = depo_path[:-len(DEPO_CACHE_EXT)] + (
+        _SIMDEC_EXT if tol_d == _DEPO_DECIMATE_D
+        else ".simdec%g.npz" % tol_d)
+    try:
+        key = _simdec_key(depo_path, tol_d, diameter, pdia)
+    except OSError:
+        return compute()
+    try:
+        with np.load(side, allow_pickle=False) as d:
+            meta = d["meta"]
+            if meta.shape == key.shape and np.array_equal(meta, key)                     and int(d["splits"].size) == n_fibres:
+                cut = d["splits"][:-1]
+                return (list(np.split(d["xyz"], cut)),
+                        list(np.split(d["t"], cut)))
+    except Exception:  # noqa: BLE001 -- absent or unreadable: recompute
+        pass
+    dp, dt = compute()
+    tmp = side + ".part.npz"
+    try:
+        np.savez(tmp, meta=key,
+                 xyz=np.concatenate(dp) if dp else np.zeros((0, 3)),
+                 t=np.concatenate(dt) if dt else np.zeros(0),
+                 splits=np.cumsum([len(p) for p in dp]).astype(np.int64))
+        os.replace(tmp, side)
+    except Exception:  # noqa: BLE001 -- a cache: never fail the open over it
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return dp, dt
+
+
+def _decimate_paths_cached(depo_path, paths, ptimes, diameter, pdia=None):
+    """`_decimate_paths`, through `_simdec_cached`."""
+    return _simdec_cached(
+        depo_path, _DEPO_DECIMATE_D, diameter, pdia, len(paths),
+        lambda: _decimate_paths(paths, ptimes, diameter, pdia))
+
+
+def _thin_harder(dpaths, dptimes, tol_d, diameter, pdia=None):
+    """`_decimate_paths`'s output thinned further, for a design whose tube
+    would not fit at the standard tolerance: every fibre to within `tol_d`
+    of its diameter of the SAGGED SOURCE (the standard pass used
+    `_DEPO_DECIMATE_D` of it, so this pass is allowed the difference), its
+    reveal cadence kept.
+
+    Every local height maximum and minimum survives, whatever the
+    tolerance: those are the crossing crests and the valleys between them,
+    the features a sag picture exists to show. On the 10-layer, 0.25 mm,
+    10 um design a plain 0.2 d thinning lowered the worst crest by 1.3 um,
+    a fifth of the 0.65-diameter rise it should show."""
+    extra = max(0.0, float(tol_d) - _DEPO_DECIMATE_D)
+
+    def one(i):
+        p = np.asarray(dpaths[i], dtype=np.float64)
+        t = np.asarray(dptimes[i], dtype=np.float64)
+        if len(p) < 3 or extra <= 0.0:
+            return p, t
+        d = float(pdia[i]) if (pdia is not None and i < len(pdia)) else diameter
+        d = max(d, 1e-6)
+        idx = decimate_keep(p, extra * d, radius=0.5 * d)
+        z = p[:, 2]
+        mid_up = z[1:-1] - z[:-2]
+        mid_dn = z[1:-1] - z[2:]
+        ext = np.flatnonzero(((mid_up > 0) & (mid_dn >= 0))
+                             | ((mid_up < 0) & (mid_dn <= 0))) + 1
+        idx = np.union1d(idx, ext)
+        idx = _cadence_fill(idx, t, _REVEAL_DT)
+        return p[idx], t[idx]
+
+    out = _per_fibre(one, len(dpaths))
+    return [o[0] for o in out], [o[1] for o in out]
+
+
 def _decimate_paths(paths, ptimes, diameter, pdia=None):
     """Thin each fibre's centreline (carrying its per-point reveal times) for the
     locked preview, the tolerance scaled per fibre by that fibre's diameter so a thick
@@ -448,16 +576,13 @@ def _decimate_paths(paths, ptimes, diameter, pdia=None):
     15.7 um of wall movement on a 20 um fibre is most of the fibre, and it was
     the reported gap between "Full mesh" and "Fibres (smooth)" on identical
     geometry -- the same sagged centreline, thinned two ways."""
-    out_p, out_t = [], []
-    for i, p in enumerate(paths):
-        p = np.asarray(p, dtype=np.float64)
+    def one(i):
+        p = np.asarray(paths[i], dtype=np.float64)
         t = np.asarray(ptimes[i], dtype=np.float64)
         if len(p) < 3:
             kp, kt = _resample_by_time(p, t, _REVEAL_DT)
             keep = _dedupe_idx(kp)
-            out_p.append(kp[keep])
-            out_t.append(kt[keep])
-            continue
+            return kp[keep], kt[keep]
         d = float(pdia[i]) if (pdia is not None and i < len(pdia)) else diameter
         idx = decimate_keep(p, _DEPO_DECIMATE_D * max(d, 1e-6),
                             radius=0.5 * max(d, 1e-6))
@@ -475,9 +600,10 @@ def _decimate_paths(paths, ptimes, diameter, pdia=None):
         # caller uses.
         kp, kt = _resample_by_time(p[idx], t[idx], _REVEAL_DT)
         keep = _dedupe_idx(kp)
-        out_p.append(kp[keep])
-        out_t.append(kt[keep])
-    return out_p, out_t
+        return kp[keep], kt[keep]
+
+    out = _per_fibre(one, len(paths))
+    return [o[0] for o in out], [o[1] for o in out]
 
 
 def _conn_dtype(n_verts):
@@ -487,6 +613,105 @@ def _conn_dtype(n_verts):
     is given, so an int32 view of the sorted connectivity is drawn with no
     copy (see `_reveal_deposition`)."""
     return np.int32 if n_verts < 2**31 - 1 else np.int64
+
+
+#: Triangles built per pass in `_strips_to_tris`: its int64 temporaries are
+#: ~60 B a triangle, so a pass costs ~240 MB at most, whatever the print.
+_STRIP_PASS_TRIS = 4_000_000
+
+
+def _cell_times(cells, vtimes):
+    """Each cell's reveal time: the time its LAST vertex lands (float64)."""
+    t = vtimes[cells[:, 0]]
+    for j in range(1, cells.shape[1]):
+        np.maximum(t, vtimes[cells[:, j]], out=t)
+    return t
+
+
+def _time_sorted(cells, vtimes):
+    """`cells` stably sorted by `_cell_times` -- the order the reveal needs."""
+    return np.ascontiguousarray(
+        cells[np.argsort(_cell_times(cells, vtimes), kind="stable")])
+
+
+def _strips_to_tris(offs, conn, vtimes, dtype):
+    """Triangle strips (VTK offsets + connectivity) as (T, 3) triangles of
+    `dtype`, sorted by reveal time, in bounded passes.
+
+    The triangles and their winding are vtkTriangleFilter's: triangle i of a
+    strip is (p[i], p[i+1], p[i+2]) when i is even and (p[i+1], p[i], p[i+2])
+    when it is odd. The sort is the install's own stable sort by
+    `_cell_times`, done one group of strips at a time, and a group may start
+    only where a strip's earliest vertex lands no earlier than every vertex
+    of every strip before it. Each later cell then lands no earlier than any
+    earlier one, so the groups concatenate to exactly the whole array's
+    stable sort -- ties included, since they keep their strip order. The
+    fibres arrive in print order, so that is a group per tube (a tube's caps
+    go with it), and the install finds nothing left to do; a print that is
+    not in order is one group, sorted whole, as before."""
+    lens = np.diff(offs)
+    ntri = np.maximum(lens - 2, 0)
+    total = int(ntri.sum())
+    out = np.empty((total, 3), dtype=dtype)
+    if total == 0:
+        return out
+    starts = offs[:-1]
+    # each strip's earliest and latest vertex time, a bounded slice at a time
+    tmin = np.full(len(lens), np.inf)
+    tmax = np.full(len(lens), -np.inf)
+    nz = np.flatnonzero(lens > 0)
+    step = max(1, len(nz) // max(1, len(conn) // _STRIP_PASS_TRIS + 1))
+    for i in range(0, len(nz), step):
+        sel = nz[i:i + step]
+        lo, hi = int(starts[sel[0]]), int(offs[sel[-1] + 1])
+        tv = vtimes[conn[lo:hi]]
+        tmin[sel] = np.minimum.reduceat(tv, starts[sel] - lo)
+        tmax[sel] = np.maximum.reduceat(tv, starts[sel] - lo)
+        del tv
+    seen = np.maximum.accumulate(tmax)
+    new_group = np.ones(len(lens), dtype=bool)
+    new_group[1:] = tmin[1:] >= seen[:-1]
+    heads = np.flatnonzero(new_group)
+    tri_at = np.concatenate([[0], np.cumsum(ntri)])
+    pos, h = 0, 0
+    while h < len(heads):                  # bounded: h rises every pass
+        a = int(heads[h])
+        h += 1
+        # whole tubes up to the pass size; one larger tube is a pass alone
+        while h < len(heads) and \
+                tri_at[heads[h]] - tri_at[a] < _STRIP_PASS_TRIS:
+            h += 1
+        b = int(heads[h]) if h < len(heads) else len(lens)
+        nt = ntri[a:b]
+        n = int(nt.sum())
+        if n == 0:
+            continue
+        st = starts[a:b]
+        # strip k's i-th triangle starts at conn position st[k] + i; it is odd
+        # when i is, i.e. when the position's parity differs from st[k]'s
+        base = np.repeat(st - (np.cumsum(nt) - nt), nt)
+        base += np.arange(n, dtype=np.int64)
+        odd = (base & 1).astype(bool)
+        odd ^= np.repeat((st & 1).astype(bool), nt)
+        c0 = conn[base]
+        c1 = conn[base + 1]
+        base += 2
+        c2 = conn[base]
+        del base
+        ct = vtimes[c0]                      # `_cell_times`, order-free
+        np.maximum(ct, vtimes[c1], out=ct)
+        np.maximum(ct, vtimes[c2], out=ct)
+        order = np.argsort(ct, kind="stable")
+        del ct
+        # the swap of an odd triangle's first two vertices, as a select, and
+        # every column gathered straight into place: no (n, 3) temporary
+        o = out[pos:pos + n]
+        o[:, 0] = np.where(odd, c1, c0)[order]
+        o[:, 1] = np.where(odd, c0, c1)[order]
+        o[:, 2] = c2[order]
+        pos += n
+        del c0, c1, c2, odd, order, o
+    return out
 
 
 def _tube_via_filter(paths, ptimes, diameter, sides, pdia=None, path_color=None):
@@ -552,23 +777,42 @@ def _tube_via_filter(paths, ptimes, diameter, sides, pdia=None, path_color=None)
     else:
         poly.GetPointData().SetActiveScalars("t")   # harmless; radius stays constant
         tube.SetRadius(max(diameter, 1e-6) / 2.0 * mult)
-    trifilter = vtk.vtkTriangleFilter()      # tubes -> pure triangles for the reveal
-    trifilter.SetInputConnection(tube.GetOutputPort())
-    trifilter.Update()
-    out = trifilter.GetOutput()
+    tube.Update()
+    out = tube.GetOutput()
+    # the input's copies go before the peak, not after it
+    tube.RemoveAllInputs()
+    del tube, poly, pts, cells, conn, allpts
     # No widening copies. The filter's points and normals are already float32
     # (the input points are), and `_install_depo_mesh` uploads float32, so a
     # float64 copy here was a third of the transient peak and bought nothing.
-    # The connectivity goes out as int32 (6 M vertices against 2.1 G), which
-    # is what `_install_depo_mesh` keeps; the filter's int64 array dies with
-    # `out`. The times stay float64 because the accel-limited clock map and
-    # the deviation bake run on them before the install narrows them.
+    # The times stay float64 because the accel-limited clock map and the
+    # deviation bake run on them before the install narrows them.
     verts = numpy_support.vtk_to_numpy(out.GetPoints().GetData())
     vtimes = np.asarray(numpy_support.vtk_to_numpy(
         out.GetPointData().GetArray("t")), dtype=np.float64)
-    tris = numpy_support.vtk_to_numpy(
-        out.GetPolys().GetConnectivityArray()).astype(
-            _conn_dtype(len(verts))).reshape(-1, 3)
+    # The strips go to triangles here rather than through vtkTriangleFilter,
+    # which built them as 64-bit ids (24 B a triangle, plus 8 of offsets) for
+    # the line below to narrow to 32-bit again: two copies of the largest
+    # array in the viewer alive at once, its memory peak. Same triangles, same
+    # winding (`_strips_to_tris`), and already in reveal order, so the install
+    # skips its sort and the copy it makes.
+    strips = out.GetStrips()
+    tris = _strips_to_tris(
+        numpy_support.vtk_to_numpy(strips.GetOffsetsArray()),
+        numpy_support.vtk_to_numpy(strips.GetConnectivityArray()),
+        vtimes, _conn_dtype(len(verts)))
+    if out.GetNumberOfPolys():          # not made by vtkTubeFilter; kept general
+        pf = vtk.vtkTriangleFilter()
+        only = vtk.vtkPolyData()
+        only.SetPoints(out.GetPoints())
+        only.SetPolys(out.GetPolys())
+        pf.SetInputData(only)
+        pf.Update()
+        extra = numpy_support.vtk_to_numpy(
+            pf.GetOutput().GetPolys().GetConnectivityArray()).astype(
+                tris.dtype).reshape(-1, 3)
+        tris = _time_sorted(np.concatenate([tris, extra]), vtimes)
+    out.SetStrips(vtk.vtkCellArray())   # its 64-bit strips die now, not at return
     nrm = out.GetPointData().GetNormals()
     normals = (numpy_support.vtk_to_numpy(nrm)
                if nrm is not None else np.zeros((len(verts), 3), np.float32))
@@ -2012,7 +2256,7 @@ class Player:
                 viscous=self.physical_sag_viscous)
             # Install the grounded sag law into the shared seam so the live re-lay
             # re-solves exactly like the physical export. Dedicated player process,
-            # so no uninstall needed; off (default) -> the geometric sag, untouched.
+            # so no uninstall needed; off (default) -> the built-in law at the default c.
             if self.physical_sag:
                 set_sag_law(self.model.make_sag_law(temperature=self.temperature))
             if self.physical_fusion:
@@ -4546,45 +4790,106 @@ class Player:
     #: process's RAM (~50 B on an NVIDIA laptop; on an integrated GPU it IS
     #: RAM). Measured 85 B on the 40-layer standard scaffold at 12 sides
     #: (6.0 M triangles) through the real methods, 137 B before the int32 /
-    #: float32 / shared-view change. 100 = that measurement plus ~15 % for a
-    #: driver that keeps more than this one does; the half-of-free rule in
-    #: _tube_sides_that_fit is the headroom for the rest of the app.
-    TUBE_TRI_BYTES = 100
+    #: float32 / shared-view change.
+    #:
+    #: Re-measured 2026-12-01 on a 30-layer, 0.25 mm, 10 um scaffold at 6
+    #: sides (20.0 M triangles; _diagnostics/crossing_preview_20261201,
+    #: sora_sim_open.py): 73 B at the peak, which was the tube build itself
+    #: (vtkTriangleFilter's int64 copy beside the int32 one, then the
+    #: install's sort index and sorted copy). With the strips decomposed to
+    #: int32 in reveal order and the points wrapped, not copied, the peak is
+    #: the end state again: 62 B. 72 = that plus ~15 % for a driver that
+    #: keeps more than this one does.
+    TUBE_TRI_BYTES = 72
 
-    def _tube_sides_that_fit(self, dpaths, sides):
-        """The finest tube that fits in half the free memory: the sides asked
-        for, then 6 ("Fibers (fast)"), then 0 (centrelines, "Lines"). A tube
-        of n points and s sides is ~2*n*s triangles. A 150-layer 10 mm print
-        at Fibers (smooth) is 23 M triangles, more than 4 GB, and VTK aborts
-        the viewer rather than raise when an allocation fails. A step down
-        says so in the status line; the design is never thinned."""
-        free = free_memory_bytes()
-        if free is None:
-            return sides
-        n = sum(len(p) for p in dpaths)
+    #: The fewest points a harder thinning can leave, as a share of the
+    #: standard thinning's, for `_tube_sides_that_fit`'s skip test.
+    THIN_FLOOR = 0.3
 
-        def name(s):
+    def _tube_sides_that_fit(self, dpaths, sides, thin=None):
+        """The finest tube that fits, as (sides, paths, times): `dpaths` (a
+        (paths, times) pair from `_decimate_paths`) at the sides asked for,
+        then thinned harder along the fibre (`_THIN_HARDER_D`, via
+        `thin(tol_d)`, crests kept), then 6 sides ("Fibers (fast)"), then 3,
+        then 0 (centrelines, "Lines"). A tube of n points and s sides is
+        ~2*n*s triangles, and VTK aborts the viewer rather than raise when an
+        allocation fails. A step down says so in the status line; the design
+        is never changed, only how finely the viewer draws it.
+
+        Path before facets: a 3-sided tube is a triangular prism, while a
+        12-sided one thinned to half a diameter along its length is still a
+        round fiber with every crest. A 100-layer, 0.25 mm, 10 um scaffold is
+        5.84 M points at the standard thinning and 2.73 M at half a diameter,
+        so it is drawn 6-sided where it was drawn as Lines.
+
+        "Fits" is the one memory rule every picture of a design follows
+        (`draw_budget.budget_bytes`): a share of the memory the computer
+        HAS, the same every time the same design opens on it. Until
+        2026-12-02 it was three quarters of the memory free when the viewer
+        opened (half until 2026-12-01), so the same design opened at a
+        different quality from one time to the next. `--keep-quality` (the
+        Simulation page's "Lower the quality to fit memory", unticked,
+        or its "Draw full quality anyway") is the user's override: the
+        quality asked for, always. Running out of memory then closes the
+        viewer (its own process), never the app."""
+        dp, dt = dpaths
+        if bool(self.fiber_opts.get("keep_quality", False)):
+            return sides, dp, dt
+        import draw_budget
+        budget = draw_budget.budget_bytes()
+        if budget is None:
+            return sides, dp, dt
+
+        def name(s, tol=_DEPO_DECIMATE_D):
             # The Display quality box's own words. Smooth is the design's facet
             # count (often 12, any count above Fast's 6), so it is named by
             # range rather than by one number.
             if s == 0:
                 return "Lines (instant)"
             if s > 6:
-                return "Fibers (smooth)"
-            if s == 6:
-                return "Fibers (fast)"
-            return "simplified fibers (%d-sided)" % s
-        # 3 sides before Lines: still a lit, solid fiber at a quarter of
-        # Smooth's memory. Lines are unlit one-pixel wires, and on a many-layer
-        # mandrel they merge into one flat blue tube with no fiber to see.
-        for s in [sides] + [x for x in (6, 3) if x < sides] + [0]:
-            if s == 0 or 2 * n * s * self.TUBE_TRI_BYTES <= free // 2:
+                q = "Fibers (smooth)"
+            elif s == 6:
+                q = "Fibers (fast)"
+            else:
+                q = "simplified fibers (%d-sided)" % s
+            if tol > _DEPO_DECIMATE_D:
+                q += " with fewer points along each fiber"
+            return q
+
+        # (sides, path tolerance) from finest to coarsest. 3 sides before
+        # Lines: still a lit, solid fiber at a quarter of Smooth's memory.
+        # Lines are unlit one-pixel wires, and on a many-layer mandrel they
+        # merge into one flat blue tube with no fiber to see.
+        coarse = _THIN_HARDER_D if thin is not None else ()
+        ladder = [(sides, _DEPO_DECIMATE_D)] + [(sides, t) for t in coarse]
+        for x in (6, 3):
+            if x < sides:
+                ladder += [(x, t) for t in (coarse[-1:] or (_DEPO_DECIMATE_D,))]
+        counts = {_DEPO_DECIMATE_D: (dp, dt)}
+        n_base = sum(len(p) for p in dp)
+        s, tol = 0, _DEPO_DECIMATE_D
+        for cand_s, cand_t in ladder:
+            if cand_t not in counts:
+                # A harder thinning costs 18-25 s on a 100-layer design, so
+                # it is not run for a rung it cannot rescue: even keeping
+                # only THIN_FLOOR of the points would not fit. (Measured
+                # 0.69 at 0.25 d and 0.47 at 0.5 d, at 30 and 100 layers.)
+                if 2 * n_base * self.THIN_FLOOR * cand_s                         * self.TUBE_TRI_BYTES > budget:
+                    continue
+                counts[cand_t] = thin(cand_t)
+                _perf("thin_harder %g" % cand_t)
+            n = sum(len(p) for p in counts[cand_t][0])
+            if 2 * n * cand_s * self.TUBE_TRI_BYTES <= budget:
+                s, tol = cand_s, cand_t
                 break
-        if s != sides:
-            asked = name(sides)
-            self._note_host(
-                "Large design: showing %s. %s needs more free memory than "
-                "this computer has now." % (name(s), asked))
+        dp, dt = counts[tol]
+        _perf("tube_fit pts=%d asked=%d drawn=%d tol=%g budget_mb=%d"
+              % (sum(len(p) for p in dp), sides, s, tol, budget // 2**20))
+        if (s, tol) != (sides, _DEPO_DECIMATE_D):
+            asked, shown = name(sides), name(s, tol)
+            # the one rule's one line (`draw_budget`), with the override
+            # beside it on the Simulation page (`render_used`)
+            self._note_host(draw_budget.reduced_note("simulation"))
             # ...and what is drawn, for the sidebar: its Display quality box
             # still reads the quality asked for, and the status line above is
             # overwritten by the next thing any page says
@@ -4592,10 +4897,10 @@ class Player:
             if embed is not None:
                 try:
                     embed.send({"t": "render_used", "asked": asked,
-                                "shown": name(s)})
+                                "shown": shown, "kept": False})
                 except Exception:  # noqa: BLE001
                     pass
-        return s
+        return s, dp, dt
 
     def _note_host(self, text):
         """One line for the app's status line (embedded), or stderr."""
@@ -6395,9 +6700,20 @@ class Player:
                     # the quality chosen is a wish, not a promise: a mesh that
                     # does not fit aborts the viewer (VTK has no failed-alloc
                     # exception), so step down to the finest one that does
-                    dec = _decimate_paths(paths, ptimes, diameter, pdia)
+                    _dp = self._find_depo_cache()
+                    dec = _decimate_paths_cached(_dp, paths, ptimes,
+                                                 diameter, pdia)
                     _perf("decimate")
-                    sides = self._tube_sides_that_fit(dec[0], sides)
+                    n_fib = len(paths)
+                    # the full-resolution fibres are not drawn from here on:
+                    # let them go before the tube, the memory peak
+                    cached = paths = ptimes = None
+                    sides, *dec = self._tube_sides_that_fit(
+                        dec, sides, thin=lambda tol, _d=dec: _simdec_cached(
+                            _dp, tol, diameter, pdia, n_fib,
+                            lambda: _thin_harder(_d[0], _d[1], tol,
+                                                 diameter, pdia)))
+                    dec = tuple(dec)
                     if sides == 0:
                         render, is_lines = "wireframe", True
                         is_lines_used = True
@@ -6583,15 +6899,21 @@ class Player:
         # its span boundaries are exact. The max over the K columns is taken
         # column by column so no (C, K) float64 temporary is built.
         cells = np.asarray(cells)
-        cell_t = vtimes[cells[:, 0]]
-        for j in range(1, cells.shape[1]):
-            np.maximum(cell_t, vtimes[cells[:, j]], out=cell_t)
-        order = np.argsort(cell_t, kind="stable")
-        scells = np.ascontiguousarray(cells[order],
-                                      dtype=_conn_dtype(len(verts)))
-        del cells                                # this frame's reference
-        self._depo_sorted_tt = np.ascontiguousarray(cell_t[order], dtype=np.float64)
-        del cell_t, order
+        cell_t = _cell_times(cells, vtimes)
+        if bool(np.all(cell_t[1:] >= cell_t[:-1])):
+            # already in reveal order (`_strips_to_tris` hands the tubes over
+            # sorted): no index array and no second copy of the connectivity,
+            # which were most of this method's memory peak
+            scells = np.ascontiguousarray(cells, dtype=_conn_dtype(len(verts)))
+            self._depo_sorted_tt = cell_t
+        else:
+            order = np.argsort(cell_t, kind="stable")
+            scells = np.ascontiguousarray(cells[order],
+                                          dtype=_conn_dtype(len(verts)))
+            self._depo_sorted_tt = np.ascontiguousarray(cell_t[order],
+                                                        dtype=np.float64)
+            del order
+        del cells, cell_t                        # this frame's references
         # Which of those cells are TRAVEL fibre, in the same sorted order, so
         # "Hide travels" is a mask over the revealed prefix rather than a
         # second mesh. `(t0, t1]` and not `[t0, t1)`: a cell is timed by its LAST
@@ -6630,13 +6952,17 @@ class Player:
 
         # shared points (float32 -> half the GPU upload/footprint vs float64); tube
         # / exact carry analytic normals, wireframe needs none (lighting off).
+        #
+        # Handed over without a copy (deep=0: numpy_to_vtk keeps a reference to
+        # the array it wraps). The tube's points and normals are float32
+        # already, and a deep copy kept both alive at the peak for nothing.
         pts = vtk.vtkPoints()
         pts.SetData(numpy_support.numpy_to_vtk(
-            np.ascontiguousarray(verts, dtype=np.float32), deep=1))
+            np.ascontiguousarray(verts, dtype=np.float32), deep=0))
         vnorm = None
         if normals is not None and len(normals):
             vnorm = numpy_support.numpy_to_vtk(
-                np.ascontiguousarray(normals, dtype=np.float32), deep=1)
+                np.ascontiguousarray(normals, dtype=np.float32), deep=0)
         # per-scaffold colours (exact mode, multi-scaffold): one shared per-vertex
         # colour array. None for wireframe/tube (single colour) -> a solid fallback.
         #
@@ -7994,6 +8320,14 @@ def build_parser():
     # The live-adjust real-time march keeps its own incremental tubes regardless.
     ap.add_argument("--render", default="exact",
                     help="locked-sim deposition view: exact | tube:N | wireframe")
+    ap.add_argument("--keep-quality", action="store_true",
+                    help="draw the --render tube quality whatever the "
+                         "design, where it would normally step down to fit "
+                         "the one memory rule (draw_budget). If the tube "
+                         "does not fit, VTK aborts the viewer. The "
+                         "Simulation page's 'Lower the quality to fit "
+                         "memory' box, unticked, or its 'Draw full quality "
+                         "anyway'.")
     # Explicit .depo sidecar path (the GUI's last_depo). Without it the cache is
     # only searched next to the STL / the g-code -- which both miss for a g-code
     # IMPORT at a preview quality (no STL; cache next to -o in the session folder,
@@ -8101,8 +8435,9 @@ def build_parser():
     ap.add_argument("--physical-sag", action="store_true",
                     help="the scaffold was built with the grounded physical sag law "
                          "(mew_export --physical-sag): accept that .depo cache (reject "
-                         "a geometric one) and re-solve the live re-lay with the same "
-                         "law. Off -> the geometric droop.")
+                         "one built without it) and re-solve the live re-lay with the same "
+                         "law. Off -> the solver's built-in law (the same law at the "
+                         "default c).")
     ap.add_argument("--physical-sag-viscous", action="store_true",
                     help="DORMANT future-work (not exposed in the GUI): sub-option of "
                          "--physical-sag that uses the VISCOUS-CREEP sag law (temperature "
@@ -8216,7 +8551,8 @@ def main(argv):
                       travel_gcode_line=args.travel_gcode_line,
                       arc_segments=args.arc_segments, scaffold_groups=groups,
                       fiber_color=args.fiber_color,
-                      render=args.render, mesh_tolerance=args.mesh_tolerance)
+                      render=args.render, mesh_tolerance=args.mesh_tolerance,
+                      keep_quality=args.keep_quality)
     origin = None
     if args.origin:
         try:

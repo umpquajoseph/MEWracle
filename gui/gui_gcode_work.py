@@ -419,7 +419,7 @@ class _GcodeWorkMixin:
         scope = getattr(self, "_gce_preset_scope", None)
         if scope is None:
             return self._preset_data_for_kind("scaffold")
-        with scope():
+        with scope(load=False):     # a read: the page and its picture stay
             return self._preset_data_for_kind("scaffold")
 
     def _gw_say(self, text, buttons=(), kind="work", ms=0, hide_key=None):

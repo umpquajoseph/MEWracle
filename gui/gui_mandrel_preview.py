@@ -21,8 +21,8 @@ import numpy as np
 #: drawn count, so 1.4 KB a sample is the dear end. The default mandrel is
 #: ~450k samples; a 20-layer graft of that tube is ~7.2M.
 _DRAPE_BYTES_PER_SAMPLE = 1400
-#: (the budget itself is `gui_preview.drape_budget_samples`, shared with the
-#: flat scaffold preview, whose drape costs ~100 B a sample.)
+#: (the budget itself is the one memory rule's, `draw_budget`, shared with
+#: every picture of a design; the flat scaffold's drape costs ~100 B a sample.)
 
 
 def cell_design(*, family, diameter, target_length, cell_w, cell_h,
@@ -185,10 +185,12 @@ def build_mandrel_preview(*, gcode_path, diameter, target_length, angle,
                           cell_n_around=None, cell_n_axial=None,
                           physics=None, place="left", place_offset=0.0,
                           rod_length=None, rod_start=0.0,
-                          fuse_law=None, fuse_band=None, gcode_text=None,
+                          fuse_law=None, fuse_band=None, sag_law=None,
+                          gcode_text=None,
                           text_origin_u=0.0, blocks=None, layer_step=None, copies=1,
                           copy_gap=None, turn_out=0.0, on_toolpath=None,
-                          should_stop=None):
+                          should_stop=None, full_quality=False,
+                          full_sag=False, full_tubes=False):
     """Build the real wrapped paths for one closing tube preview.
 
     ``on_toolpath(paths, meta)``, when given, is called once the program is
@@ -335,7 +337,8 @@ def build_mandrel_preview(*, gcode_path, diameter, target_length, angle,
     a_max_deg = a_span_deg(gcode)
 
     def _meta(paths, point_times, provisional, n_raw=None, thin_bound=None,
-              sag_refused=None):
+              sag_refused=None, reduced_by=None, draw_as=None,
+              sag_skipped=False):
         n_pts = sum(len(p) for p in paths)
         pts = np.concatenate(paths, axis=0)
         # Include the rod as well as the fiber in the camera envelope.  The
@@ -373,8 +376,13 @@ def build_mandrel_preview(*, gcode_path, diameter, target_length, angle,
             "design": d,
             "physics": physics is not None and not provisional,
             "preview_sagged": (bool(sag_multiplier > 0.0) and not provisional
-                               and sag_refused is None),
+                               and sag_refused is None and not sag_skipped),
             "sag_refused": sag_refused,
+            # the one memory rule (`draw_budget`, `gui_preview`'s meta keys)
+            "reduced_by": reduced_by,
+            "sag_skipped": bool(sag_skipped),
+            "draw_as": draw_as,
+            "full_quality": bool(full_quality),
             "gcode_paths": gcode_paths,
             "gcode_ptimes": gcode_ptimes,
             "print_time_s": print_time_s,
@@ -426,7 +434,13 @@ def build_mandrel_preview(*, gcode_path, diameter, target_length, angle,
         # unrolled path as if it were a flat plate.
         # the jet never stops, so the travels (the lead-in included) are laid
         # fibre: the plate preview's `rtravel`, and the export's --render-travel
-        unrolled, ptimes = transform(unrolled, ptimes, travels, frame=frame)
+        def check():
+            # once a fibre, inside the relay (`laid_fibers`' `checkpoint`)
+            if should_stop is not None and should_stop():
+                raise preview_sag.BuildSuperseded(
+                    "a newer edit replaced this build")
+        unrolled, ptimes = transform(unrolled, ptimes, travels, frame=frame,
+                                     checkpoint=check)
         sag_grid = transform.sag_grid
     else:
         unrolled, ptimes = gcode_to_fibers.merge_travels(
@@ -453,51 +467,95 @@ def build_mandrel_preview(*, gcode_path, diameter, target_length, angle,
     # of a Tk mixin on the worker thread.
     _fuse = float(fuse_law(fiber_diameter)) if callable(fuse_law) else 0.0
     _fuse_w = float(fuse_law(fiber_diameter, True)) if callable(fuse_law) else None
-    # The drape runs in the APP's process, so it gets the app's budget
-    # (`gui_preview.drape_budget_samples`). Over it the tube is drawn as
-    # commanded, with the reason on the status line, and the export solver --
-    # its own process -- is the way to see it sagged.
+    # The drape runs in the APP's process, under the one memory rule
+    # (`draw_budget`): past it the tube is drawn as commanded and the page
+    # says it is reduced, with "Draw full quality anyway" (`full_quality`),
+    # which lifts the rule.
+    import draw_budget
+    # each limit lifted on its own: by the button (`full_quality`), or by
+    # ticking the box the rule unticked (`gui_preview._pv_full_for`)
+    full_sag = bool(full_quality or full_sag)
+    full_tubes = bool(full_quality or full_tubes)
     sag_refused = None
-    budget = gui_preview.drape_budget_samples(_DRAPE_BYTES_PER_SAMPLE)
-    try:
-        unrolled, sagged_times = preview_sag.drape_sag(
-            unrolled, ptimes, fiber_diameter, sag_multiplier=sag_multiplier,
-            fuse_sink=_fuse, fuse_wall=_fuse_w, band=fuse_band,
-            frame=frame, max_samples=budget, should_stop=should_stop)
-    except preview_sag.DrapeBudgetExceeded as exc:
+    reduced_by = None
+    sag_skipped = False
+    sagged = False
+    if sag_multiplier > 0.0 and not draw_budget.drape_fits(
+            draw_budget.drape_samples(unrolled, fiber_diameter),
+            _DRAPE_BYTES_PER_SAMPLE, full=full_sag):
         unrolled, sagged_times = drawn, drawn_t
         sag_grid = None
-        sag_refused = (gui_preview.drape_refusal(exc, budget)
-                       + ". Press Preview at export quality, or Generate, to "
-                       "see it sagged")
+        reduced_by, sag_skipped = "sag", True
+    else:
+        try:
+            unrolled, sagged_times = preview_sag.drape_sag(
+                unrolled, ptimes, fiber_diameter,
+                sag_multiplier=sag_multiplier, fuse_sink=_fuse,
+                fuse_wall=_fuse_w, band=fuse_band, frame=frame,
+                max_samples=math.inf, should_stop=should_stop,
+                sag_law=sag_law)
+            sagged = sag_multiplier > 0.0
+        except preview_sag.DrapeBudgetExceeded as exc:
+            # the drape's own guards against a text it cannot make sense of
+            unrolled, sagged_times = drawn, drawn_t
+            sag_grid = None
+            sag_refused = (str(exc) + ". Press Preview at export quality, or "
+                           "Generate, to see it sagged")
     if sag_grid:
         unrolled, sagged_times = gcode_to_fibers.carry_sag_onto_drawn(
             unrolled, sagged_times, drawn, drawn_t)
-    # `wrap_path` is `wrap_polyline` carrying each point's print time across
-    # the densification: the G-code page's click-to-line reads it
-    if sagged_times is None or len(sagged_times) != len(unrolled):
-        sagged_times = [None] * len(unrolled)
-    wrapped = [mew_frame.wrap_path(frame, p, times=t)
-               for p, t in zip(unrolled, sagged_times)]
-    paths = [w for w, _t in wrapped]
-    point_times = [t for _w, t in wrapped]
+
+    def wrap(unrolled, times):
+        # `wrap_path` is `wrap_polyline` carrying each point's print time
+        # across the densification: the G-code page's click-to-line reads it
+        if times is None or len(times) != len(unrolled):
+            times = [None] * len(unrolled)
+        wrapped = [mew_frame.wrap_path(frame, p, times=t)
+                   for p, t in zip(unrolled, times)]
+        return [w for w, _t in wrapped], [t for _w, t in wrapped]
+
+    paths, point_times = wrap(unrolled, sagged_times)
     if not paths:
         raise ValueError("the mandrel generator produced no deposited paths")
-    # Only the DRAWING is thinned past the display budget, within a stated
-    # sub-fiber bound, its times with it -- the plate builder's rule
-    # (`gui_preview.thin_for_display`). Drawing costs ~2 KB per point.
+    # The drawing, under the one rule: every point as tubes when they fit;
+    # else the tube without its sag; else lines (`gui_preview._fit_drawing`).
+    bound = max(gui_preview._DISPLAY_STEP_MM, 2.0 * float(fiber_diameter))
+
+    def fit(paths, point_times):
+        times_in = (point_times if all(t is not None for t in point_times)
+                    else None)
+        got = gui_preview._fit_drawing(paths, times_in, None, lod=False,
+                                       full=full_tubes, max_bound=bound)
+        if got is None:
+            return None
+        out, times_out, thin, _lod = got
+        return out, (times_out if times_in is not None else point_times
+                     if thin is None else [None] * len(out)), thin
+
     n_raw = sum(len(p) for p in paths)
-    times_in = (point_times if all(t is not None for t in point_times)
-                else None)
-    paths, times_out, thin_bound = gui_preview.thin_for_display(
-        paths, times_in, max_bound=max(gui_preview._DISPLAY_STEP_MM,
-                                       2.0 * float(fiber_diameter)))
-    if times_in is not None:
-        point_times = times_out
-    elif thin_bound is not None:
-        point_times = [None] * len(paths)
+    got = fit(paths, point_times)
+    if got is None and sagged and not full_sag:
+        paths, point_times = wrap(drawn, drawn_t)
+        n_raw = sum(len(p) for p in paths)
+        reduced_by, sag_skipped = "sag", True
+        got = fit(paths, point_times)
+    draw_as = "tubes"
+    if got is not None:
+        paths, point_times, thin_bound = got
+    else:
+        times_in = (point_times if all(t is not None for t in point_times)
+                    else None)
+        paths, times_out, thin_bound = gui_preview._fit_lines(
+            paths, times_in, full=full_tubes, max_bound=bound)
+        point_times = (times_out if times_in is not None else
+                       point_times if thin_bound is None
+                       else [None] * len(paths))
+        draw_as = "lines"
+        reduced_by = "lines" if thin_bound is None else "thin"
     meta = _meta(paths, point_times, False, n_raw=n_raw,
-                 thin_bound=thin_bound, sag_refused=sag_refused)
+                 thin_bound=thin_bound, sag_refused=sag_refused,
+                 reduced_by=reduced_by, draw_as=draw_as,
+                 sag_skipped=sag_skipped)
     return paths, meta
 
 

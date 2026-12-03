@@ -347,7 +347,10 @@ class _GcodePanelsMixin:
                 st.update(mine)
                 try:
                     scope = getattr(app, "_gce_preset_scope", None)
-                    ctx = scope() if (scope is not None and name in scoped) \
+                    # a Save or Update only reads the page's design: the
+                    # page and its picture stay as they are
+                    ctx = scope(load=name == "_preset_load") \
+                        if (scope is not None and name in scoped) \
                         else contextlib.nullcontext()
                     with ctx:
                         return getattr(app, name)(*a, **k)

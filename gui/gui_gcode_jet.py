@@ -255,7 +255,9 @@ class JetScene:
         if src is None:
             return False
         import gui_preview
-        sides = gui_preview.PREVIEW_TUBE_SIDES
+        # the sides the picture was tubed at (12 by default on the G-code
+        # page): `lean_tubes` lays one ring of that many per point
+        sides = meta.get("tube_sides") or gui_preview.PREVIEW_TUBE_SIDES
         pd = vtk.vtkPolyData()
         if mode == "tubes" and src.GetNumberOfPoints() != len(rel) * sides:
             # the tube filter dropped a coincident point somewhere, so the
