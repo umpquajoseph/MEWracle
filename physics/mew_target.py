@@ -23,6 +23,11 @@ What the forward model says, and so what can be solved for:
   levels off at A*H, so a target at or past that is out of reach by physics.
 * The diameter law holds only for a straight fiber, v >= CTS. Below CTS the
   jet coils and the law is an extrapolation, so no answer there is offered.
+* `line` is the target at one held value of one knob, a second swept and
+  the third solved, with the stretches that lie inside a window of settings
+  (`Ranges`) and print straight; `AXES` names the three ways to draw it.
+  `reach` says why a target has no point in a window: the thinnest and
+  thickest fibers the window makes, and how far each bound must move.
 
 Temperature enters only through eta(T), so each temperature is one line of
 the (speed, pressure) set; pressure and speed rest on the same viscosity, so
@@ -247,3 +252,160 @@ class TargetModel:
                            if v > 0 and p > 0 else None)
             rows.append(row)
         return rows, ctss
+
+
+# ---------------------------------------------------------------------- #
+# lines of the target, inside a window of settings
+# ---------------------------------------------------------------------- #
+#: the knobs
+KNOBS = ("pressure", "speed", "temperature")
+
+#: per lines choice, the chart's (x knob, y knob): the line knob is held on
+#: each line, x is swept and y is solved
+AXES = {"temperature": ("speed", "pressure"),
+        "pressure": ("speed", "temperature"),
+        "speed": ("temperature", "pressure")}
+
+
+def knob_for(tm, d, knob, s):
+    """`s` with `knob` moved to give diameter `d`, the other two held, or
+    None (`pressure_for` / `speed_for` / `temperature_for`)."""
+    if knob == "pressure":
+        return tm.pressure_for(d, s.speed, s.temperature, s.bore)
+    if knob == "speed":
+        return tm.speed_for(d, s.pressure, s.temperature, s.bore)
+    return tm.temperature_for(d, s.pressure, s.speed, s.bore)
+
+
+def ok_in(tm, s, box):
+    """True when `s` is inside `box` (a `Ranges`) and prints a straight
+    fiber (speed at or above CTS)."""
+    if box.why_outside(s) is not None:
+        return False
+    st = tm.jet(s)
+    return st is not None and st.straight_fibre
+
+
+def line(tm, d, lines, value, xs, bore, box, refine=14):
+    """One line of the target: the line knob (`lines`, an `AXES` key) held
+    at `value`, the x knob swept over `xs` (ascending), the y knob solved.
+
+    Returns (points, spans): points [(x, Settings or None, ok)] one per x,
+    and spans [(x_lo, x_hi)] -- the stretches where the solved point is
+    inside `box` and straight, their ends bisected on that test (`refine`
+    halvings) so a span's numbers are the window's, not the sampling's."""
+    xk, yk = AXES[lines]
+    base = Settings(1.0, 1.0, 20.0, bore)
+
+    def at(x):
+        s = dataclasses.replace(base, **{lines: value, xk: x})
+        got = knob_for(tm, d, yk, s)
+        return got, (got is not None and ok_in(tm, got, box))
+
+    pts = []
+    for x in xs:
+        s, ok = at(x)
+        pts.append((x, s, ok))
+    spans = []
+    start = None
+    for i, (x, _s, ok) in enumerate(pts):
+        if ok and start is None:
+            a = x
+            if i > 0:
+                lo, hi = pts[i - 1][0], x
+                for _ in range(refine):
+                    mid = 0.5 * (lo + hi)
+                    if at(mid)[1]:
+                        hi = mid
+                    else:
+                        lo = mid
+                a = hi
+            start = a
+        if start is not None and (not ok or i == len(pts) - 1):
+            if ok:
+                b = x
+            else:
+                lo, hi = pts[i - 1][0], x
+                for _ in range(refine):
+                    mid = 0.5 * (lo + hi)
+                    if at(mid)[1]:
+                        lo = mid
+                    else:
+                        hi = mid
+                b = lo
+            spans.append((start, b))
+            start = None
+    return pts, spans
+
+
+def point(tm, d, lines, value, x, bore):
+    """The target's point on a line at x: Settings or None."""
+    xk, yk = AXES[lines]
+    s = dataclasses.replace(Settings(1.0, 1.0, 20.0, bore),
+                            **{lines: value, xk: x})
+    return knob_for(tm, d, yk, s)
+
+
+
+def reach(tm, d, now, box, locks=None):
+    """Why `d` has no point in `box`, as a namespace: `thin` / `thick` the
+    (Settings, diameter) of the thinnest and thickest straight fibers the
+    free knobs make inside the ranges (None where the model has no answer),
+    `side` "thin" when the target is finer than every one of them, "thick"
+    when coarser, else "" (inside the span but no straight fiber gives it),
+    and `needs` [(knob, value, limit)]: each free knob moved ALONE past its
+    limit, the others at the extreme that helps, to reach `d`.
+
+    The extremes assume the shipped monotone laws (thinner with lower
+    pressure and temperature and higher speed); the diameters themselves
+    come from the forward model."""
+    import types
+    locks = {k: v for k, v in (locks or {}).items() if v is not None}
+    bore = now.bore
+
+    def pick(k, end):
+        return locks[k] if k in locks else getattr(box, k)[end]
+
+    def straight(p, v, t):
+        """(Settings, diameter) at p, t and speed v, raised to CTS when
+        below it (the slowest straight fiber), or None."""
+        cts = tm.cts(p, t, bore)
+        if cts is not None and v < cts:
+            if "speed" in locks or cts > box.speed[1]:
+                return None
+            v = cts * (1 + 1e-9)
+        s = Settings(p, v, t, bore)
+        dd = tm.diameter(s)
+        return None if dd is None else (s, dd)
+
+    thin = straight(pick("pressure", 0), pick("speed", 1),
+                    pick("temperature", 0))
+    thick = straight(pick("pressure", 1), pick("speed", 0),
+                     pick("temperature", 1))
+    side = ""
+    if thin is not None and d < thin[1]:
+        side = "thin"
+    elif thick is not None and d > thick[1]:
+        side = "thick"
+    needs = []
+    if side:
+        base = (thin if side == "thin" else thick)[0]
+        for k in KNOBS:
+            if k in locks:
+                continue
+            if k == "pressure":
+                s = tm.pressure_for(d, base.speed, base.temperature, bore)
+            elif k == "speed":
+                s = tm.speed_for(d, base.pressure, base.temperature, bore)
+            else:
+                s = tm.temperature_for(d, base.pressure, base.speed, bore)
+            if s is None:
+                continue
+            st = tm.jet(s)
+            if st is None or not st.straight_fibre:
+                continue
+            lo, hi = getattr(box, k)
+            val = getattr(s, k)
+            needs.append((k, val, lo if val < lo else hi))
+    return types.SimpleNamespace(thin=thin, thick=thick, side=side,
+                                 needs=needs)

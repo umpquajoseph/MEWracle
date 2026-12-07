@@ -200,6 +200,7 @@ DEAD_FIELDS = {
         "polygon footprint": ("shape_sides", "shape_grid", "shape_sides_entry"),
         "perimeter travel is off": ("perimeter_travel_offset",
                                     "perimeter_travel_entry"),
+        "Radius in mm is off": ("arc_radius_mm", "arc_radius_mm_entry"),
         # greyed on the page until there is a far edge to grade towards;
         # the top layer's spacing is the layer by layer grade's
         "Grade the spacing is off": ("grade_angle", "stepover_top"),

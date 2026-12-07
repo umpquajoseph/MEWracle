@@ -140,6 +140,13 @@ class _ScaffoldMixin:
             "start_angle": self.s_start_angle,
             "footprint_angle": self.s_footprint_angle,
             "arc_radius_mult": self.s_arc_radius_mult,
+            # the turnaround radius in mm instead (`arc_radius_abs` on):
+            # blank until first switched on, then seeded from the multiplier
+            "arc_radius_abs": tk.BooleanVar(value=False),
+            "arc_radius_mm": tk.StringVar(value=""),
+            # lead-in / lead-out: mm each pass runs on past its end before
+            # its turnaround loop (0 = off)
+            "pass_lead": tk.StringVar(value="0"),
             "arc_segments": self.s_arc_segments, "color": self.s_color,
             # per-layer angle pattern: a checkbox plus three parallel canonical
             # comma lists the multi-column table is a view over. Slots align
@@ -1286,6 +1293,9 @@ class _ScaffoldMixin:
             "start_angle": tk.StringVar(value="0"),
             "footprint_angle": tk.StringVar(value="0"),
             "arc_radius_mult": tk.StringVar(value="1.5"),
+            "arc_radius_abs": tk.BooleanVar(value=False),
+            "arc_radius_mm": tk.StringVar(value=""),
+            "pass_lead": tk.StringVar(value="0"),
             "arc_segments": tk.StringVar(value="8"),
             "color": tk.StringVar(value=(SINGLE_SCAFFOLD_COLOR if idx == 0
                      else SCAFFOLD_COLORS[idx % len(SCAFFOLD_COLORS)])),
@@ -1436,10 +1446,26 @@ class _ScaffoldMixin:
                                            "deg")
 
         # -- corner-loop / render knobs ----------------------------------- #
-        field("Turnaround radius", v["arc_radius_mult"], gui_tips.pic(
-              "arc_radius",
-              "Corner-loop radius as a multiple of the fiber spacing. 1.5 "
-              "= default; 0 = sharp, straight turns."), "× spacing")
+        v["arc_radius_mult_entry"] = field(
+            "Turnaround radius", v["arc_radius_mult"], gui_tips.pic(
+                "arc_radius",
+                "Corner-loop radius as a multiple of the fiber spacing. 1.5 "
+                "= default; 0 = sharp, straight turns."), "× spacing")
+        F.check("Set the radius in mm", v["arc_radius_abs"],
+                "Give the turnaround radius in mm instead of as a multiple "
+                "of the fiber spacing. It is then the same at any spacing. "
+                "Switched on, it starts at the radius the multiple gave.")
+        v["arc_radius_mm_entry"] = field(
+            "Turnaround radius", v["arc_radius_mm"],
+            "Corner-loop radius in mm. 0 = sharp, straight turns.", "mm")
+        field("Lead-in / lead-out", v["pass_lead"],
+              "How far each pass runs straight on past the edge before its "
+              "turnaround loop starts. The next pass starts the same "
+              "distance out, so the jet turns off the part. 0 = off.", "mm")
+        # a trace, not a command: a preset load sets the box too
+        v["arc_radius_abs"].trace_add("write", lambda *_a: self._toggle_abs_radius(
+            v, seed=not getattr(self, "_loading_preset", False)))
+        self._toggle_abs_radius(v, seed=False)
         v["arc_segments_entry"] = field(
             "Arc segments", v["arc_segments"],
             "How many straight segments approximate each corner loop in the "
@@ -2384,6 +2410,35 @@ class _ScaffoldMixin:
             ent.configure(
                 state="normal" if v["perimeter_travel"].get() else "disabled")
 
+    @staticmethod
+    def _seed_abs_radius(v):
+        """Switched to a radius in mm with none typed yet: start it at the
+        radius the multiple gave (multiple x fiber spacing), so switching
+        does not change the print."""
+        try:
+            if not v["arc_radius_abs"].get()                     or str(v["arc_radius_mm"].get()).strip():
+                return
+            mult = float(str(v["arc_radius_mult"].get()).strip() or 1.5)
+            mm = mult * float(v["stepover"].get())
+        except (KeyError, ValueError, tk.TclError):
+            return
+        v["arc_radius_mm"].set("%g" % round(mm, 4))
+
+    def _toggle_abs_radius(self, v, seed=True):
+        """Grey whichever turnaround radius is not in use: the multiple, or
+        the radius in mm."""
+        if seed:
+            self._seed_abs_radius(v)
+        on = bool(v["arc_radius_abs"].get())
+        for key, use in (("arc_radius_mult_entry", not on),
+                         ("arc_radius_mm_entry", on)):
+            w = v.get(key)
+            if w is not None:
+                try:
+                    w.configure(state="normal" if use else "disabled")
+                except tk.TclError:
+                    pass
+
     def _toggle_link_loops(self, v):
         """Enable the mode radio whenever the master box is ticked; enable the
         angle threshold only in Auto mode (Manual ignores the angle). The
@@ -2440,7 +2495,8 @@ class _ScaffoldMixin:
         for key in ("width", "height", "stepover", "diameter", "layers", "speed",
                     "speed_unit", "speed_ratio", "layer_speed_ratios", "m_layer_speed_ratios",
                     "loop_speed", "start_x", "start_y", "start_angle",
-                    "arc_radius_mult", "arc_segments", "rotation",
+                    "arc_radius_mult", "arc_radius_abs", "arc_radius_mm",
+                    "pass_lead", "arc_segments", "rotation",
                     "link_loops_on", "link_loops_mode", "link_loop_angle",
                     "link_loop_dist", "link_loop_travel",
                     "perimeter_travel", "perimeter_travel_offset",

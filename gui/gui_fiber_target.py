@@ -4,46 +4,42 @@ that make the fiber a researcher asks for.
 
 A researcher starts from the scaffold they want ("15 um fibers"), not from
 machine settings. The panel runs the app's own physics backwards
-(`mew_target`, which bisects `MEWModel.solve` itself) and shows the answer as
-ONE chart with all three knobs on it:
+(`mew_target`, which bisects `MEWModel.solve` itself) and draws it as ONE
+chart:
 
-  * **Speed (x) by pressure (y), one line per melt temperature.** At a held
-    temperature and needle the settings that give the target diameter are a
-    curve through the origin (a straight line with the shipped laws, P ~ v).
-    Temperature only changes its slope, through the melt viscosity eta(T), so
-    each temperature is one line, labelled at its end ("90 °C"). The
-    temperatures are round steps across the printer's melt-temperature limits
-    plus the current one. Any point on any line prints the fiber.
-  * **Grey only where you cannot print**: below CTS the jet coils and the
-    diameter law does not hold, and past the printer's process limits. A line
-    is dashed there.
-  * **Two dots**: the current settings (a ring, "now") and the answer (the
-    accent dot). A jet-lag target fixes the speed, so it is a vertical line
-    and its crossing with a temperature line is the answer.
-  * **Solve for** Pressure / Speed / Temperature moves that one knob; the
-    other two are HELD, at the value typed in their Hold field (pressure,
-    temperature, speed, beside the targets: "solve it at 170 °C") or where
-    they are now when the field is blank. Blank fields show the current
-    value greyed, and the solved knob's field is off and shows the answer.
-    A click on a line types that point's speed and temperature into their
-    fields and solves the pressure, so a pick is the same rule and the
-    fields always say what the answer holds (`_ft_solve`).
-
-Text is two rows: the inputs above the chart (fiber diameter, optional jet
-lag, the holds, needle, Solve for) and the result below it, with Apply and
-Put back.
-Temperature is never greyed: pressure and speed rest on the same viscosity
-as temperature does, so the row says where the viscosity and Ea came from in
-the Physics page's words ("(default)" while they are the lab's), with a jump
-to Calibrate.
+  * **The window.** A min and a max for pressure, melt temperature and
+    speed: the settings the researcher is willing to print at. Blank is the
+    printer's process limit (shown grey in the field), so the window starts
+    as the whole printer; min equal to max pins a setting. A bound past the
+    printer's limit is cut back to it, with a note.
+  * **Lines** (Temperature / Pressure / Speed, temperature by default): which
+    setting is held on each line. Holding one, the other two that give the
+    target form a line (`mew_target.AXES`): temperature lines are speed (x)
+    by pressure (y), straight through the origin with the shipped laws;
+    pressure lines are speed by temperature; speed lines are temperature by
+    pressure. The lines are round steps across the window plus the current
+    value, labelled at their end.
+  * **Grey** outside the window and where the fiber coils (below CTS, at the
+    highlighted line); a line is dashed there and solid where it prints.
+  * **One row per line** under the chart: the span of the other two settings
+    that prints the target on it, inside the window ("90 °C: 0.6–1.2 psi at
+    480–960 mm/min"). A row click picks that line at the point nearest the
+    current x setting; a click on a solid line picks that point.
+  * **The answer**, before any pick and whichever Lines are drawn, keeps
+    the scaffold's speed, stays nearest the current melt temperature and
+    lets the pressure follow (`_ft_default`): with the target in reach at
+    the current settings, the pressure that gives it there. The speed moves
+    only when no temperature in the window gives the fiber at it. Out of reach, the result row names the
+    thinnest (or thickest) fiber the window makes and each bound that,
+    moved, reaches the target (`mew_target.reach`).
 
 Apply writes the pressure / temperature to the Physics page, the needle bore
 to its Material card, and the speed to the chosen scaffold(s) of the G-code
 window's design. With "Fiber diameter from physics" on (the default) the
 diameter then follows by itself; with it off, Apply also writes the target
-into the scaffold's typed diameter. "Put back" undoes it. Every
-scaffold in scope gets the answer's speed, so "All scaffolds" leaves none at
-another speed (pressure and temperature are one setting for the print).
+into the scaffold's typed diameter. "Put back" undoes it. Every scaffold in
+scope gets the answer's speed, so "All scaffolds" leaves none at another
+speed (pressure and temperature are one setting for the print).
 
 ON A MANDREL (4-axis) each page scaffold is a tube, and its Speed row is the
 deposition-SURFACE speed, the scalar the diameter and CTS laws take, so the
@@ -62,13 +58,14 @@ read and write the same App vars, so the two can never disagree.
 The printer's PROCESS LIMITS (pressure, print speed, melt temperature) are
 rig facts, so they live on Setup > Printer model beside the acceleration
 limits and ride the printer preset (`_ft_range_vars`; persist keys
-`machine.range_<knob>_<min|max>`). An answer outside them is shown as out of
-reach, with a link to them.
+`machine.range_<knob>_<min|max>`). The window is the session's own and is
+not saved.
 
 LAYOUT. The chart is the point of the panel, so it must be on screen when
 the panel opens, at 1366x768 too: `_TargetChart.fit()` sizes it to the room
 left in its scrolling ancestor, between a floor and its full height."""
 from gui_common import *
+import dataclasses
 import math
 import types
 
@@ -91,14 +88,33 @@ DEFAULT_RANGES = {"pressure": (0.5, 15.0), "speed": (60.0, 3000.0),
                   "temperature": (70.0, 110.0)}
 #: how near the current settings must already be to say so, fraction
 _ALREADY = 0.005
-#: the Solve-for choices, (value, label)
-SOLVE_FOR = (("pressure", "Pressure"), ("speed", "Speed"),
-             ("temperature", "Temperature"))
-#: a held knob, in a sentence
-_HOLD_WORD = {"pressure": "pressure", "speed": "speed",
-              "temperature": "melt temperature"}
-#: the most temperature lines the chart draws (the current one aside)
+#: the Lines choices, (value, label): the setting held on each line
+LINES = (("temperature", "Temperature"), ("pressure", "Pressure"),
+         ("speed", "Speed"))
+#: the three settings, each with a window
+KNOBS = ("pressure", "speed", "temperature")
+#: a setting, in a sentence
+_WORD = {"pressure": "pressure", "speed": "speed",
+         "temperature": "melt temperature"}
+#: the most lines the chart draws (the current one aside)
 _MAX_LINES = 6
+#: samples along each line's x axis
+_N_PTS = 64
+
+
+def _to_model(knob, x):
+    """Canonical (psi, mm/min, degC) -> model (Pa, mm/s, degC)."""
+    return {"pressure": x * PSI_TO_PA, "speed": x / 60.0}.get(knob, x)
+
+
+def _same_value(a, b):
+    """Two held values one line: the answer's line is a round step to
+    within bisection noise."""
+    return abs(a - b) <= 1e-6 * max(1.0, abs(b))
+
+
+def _to_canon(knob, x):
+    return {"pressure": x / PSI_TO_PA, "speed": x * 60.0}.get(knob, x)
 
 
 def _hex(c):
@@ -141,26 +157,6 @@ def _g(x, sig=3):
     return s
 
 
-def temperature_steps(lo, hi, now=None):
-    """The chart's line temperatures: round steps across [lo, hi] -- the
-    smallest of 5/10/20/25/50 °C that gives at most `_MAX_LINES` -- plus
-    `now` when it is not already one of them. Ascending."""
-    out = []
-    if hi > lo:
-        for step in (5.0, 10.0, 20.0, 25.0, 50.0):
-            a = math.ceil(lo / step - 1e-9)
-            b = math.floor(hi / step + 1e-9)
-            if b - a + 1 <= _MAX_LINES:
-                out = [k * step for k in range(int(a), int(b) + 1)]
-                break
-        if not out:
-            out = [lo, hi]
-    if now is not None and math.isfinite(now) \
-            and all(abs(now - t) > 0.05 for t in out):
-        out.append(now)
-    return sorted(out)
-
-
 def _same(s, t):
     """Two Settings equal to the four figures Apply writes."""
     return (abs(s.pressure - t.pressure) <= 1e-3 * max(t.pressure, 1.0)
@@ -191,23 +187,29 @@ class _FiberTargetMixin:
             return st
         st = self.__dict__["_ft"] = {
             "d": tk.StringVar(value=""),          # target diameter, mm
-            "lag": tk.StringVar(value=""),        # target lag, mm; blank: none
-            "solve": tk.StringVar(value="pressure"),  # SOLVE_FOR
-            # the knobs held while the solved one moves, canonical units
-            # (psi, mm/min, degC); blank holds it where it is now
-            "hold_pressure": tk.StringVar(value=""),
-            "hold_speed": tk.StringVar(value=""),
-            "hold_temperature": tk.StringVar(value=""),
+            "lines": tk.StringVar(value="temperature"),   # LINES
             "needle": tk.StringVar(value=""),     # combobox text
             "scope": tk.StringVar(value=""),      # "Scaffold n" / "All scaffolds"
             "undo": None,
+            # the picked point, (lines, line value, x) in model units, or
+            # None for the default (`_ft_answer`)
+            "pick": None,
             "rev": tk.IntVar(value=0),            # bumped to make panels redraw
         }
+        # the window: the settings the researcher will print at, canonical
+        # units (psi, mm/min, degC); blank is the printer's limit
+        for knob in KNOBS:
+            for end in ("lo", "hi"):
+                st["w_%s_%s" % (knob, end)] = tk.StringVar(value="")
         # the printer's limits are the Printer model card's vars, the same
         # objects: the panel never keeps a copy of its own
         for (knob, end), var in self._ft_range_vars().items():
             st["r_%s_%s" % (knob, end)] = var
         return st
+
+    def _ft_window_vars(self):
+        st = self._ft_vars()
+        return [st["w_%s_%s" % (k, e)] for k in KNOBS for e in ("lo", "hi")]
 
     def _ft_range_vars(self):
         """{(knob, "lo"|"hi"): StringVar} -- the printer's PROCESS LIMITS.
@@ -449,41 +451,6 @@ class _FiberTargetMixin:
             return None
         return d if math.isfinite(d) and d > 0 else None
 
-    def _ft_target_lag(self):
-        """The jet-lag target, mm: None when blank, NaN when not a number."""
-        text = self._ft_vars()["lag"].get().strip()
-        if not text:
-            return None
-        try:
-            v = float(text)
-        except ValueError:
-            return float("nan")
-        return v if math.isfinite(v) and v > 0 else float("nan")
-
-    def _ft_holds(self):
-        """({knob: value or None}, why): the typed hold fields in the
-        model's units (Pa, mm/s, degC), None where blank. `why` names the
-        first field that is not a number, else ""."""
-        st = self._ft_vars()
-        out = {}
-        for knob, to_model, word in (
-                ("pressure", lambda x: x * PSI_TO_PA, "pressure"),
-                ("speed", lambda x: x / 60.0, "print speed"),
-                ("temperature", lambda x: x, "melt temperature")):
-            text = st["hold_" + knob].get().strip()
-            if not text:
-                out[knob] = None
-                continue
-            try:
-                v = float(text)
-            except ValueError:
-                v = float("nan")
-            if not math.isfinite(v) or (knob != "temperature" and v <= 0):
-                return out, ("Type the %s to hold as a number above zero, or "
-                             "leave it blank to hold the current one." % word)
-            out[knob] = to_model(v)
-        return out, ""
-
     def _ft_on_mandrel(self):
         try:
             return self.s_collector.get() == "mandrel"
@@ -539,75 +506,149 @@ class _FiberTargetMixin:
         return why, note
 
     # ------------------------------------------------------------------ #
-    # the answer
+    # the window, the lines, the answer
     # ------------------------------------------------------------------ #
-    def _ft_judge(self, tm, a, ranges, typed=()):
-        """Fill in `a.jet`, `a.ok`, `a.why` for its settings. `typed` names
-        the knobs the researcher typed a hold for: a limit one of those
-        breaks is said as theirs, not as the answer's."""
-        s = a.settings
-        a.jet = tm.jet(s)
-        if a.jet is None:
-            a.why = "the model has no answer there"
-            return a
-        r = mew_target.Ranges(
-            pressure=tuple(x * PSI_TO_PA for x in ranges["pressure"]),
-            speed=tuple(x / 60.0 for x in ranges["speed"]),
-            temperature=ranges["temperature"])
-        out = r.why_outside(s)
-        for knob in typed:
-            # a typed value off the printer is said first, before anything
-            # the answer does there
-            lo, hi = getattr(r, knob)
-            val = getattr(s, knob)
-            if lo * (1 - 1e-9) <= val <= hi * (1 + 1e-9):
-                continue
-            a.limit = knob
-            show = self._ft_show(knob)
-            a.why = ("the %s you typed, %s %s, is outside your printer's "
-                     "%s–%s %s" % (
-                         _HOLD_WORD[knob], _g(show[0](getattr(s, knob))),
-                         show[1], _g(show[0](lo)), _g(show[0](hi)), show[1]))
-            return a
-        if not a.jet.straight_fibre:
-            a.why = ("%s %s is below CTS (%s %s), where the fiber coils"
-                     % (_g(self._ft_v_show(s.speed)), gui_units.unit("speed"),
-                        _g(self._ft_v_show(a.jet.critical_speed)),
-                        gui_units.unit("speed")))
-            return a
-        if out is not None:
-            knob, lo, hi = out
-            a.limit = knob
-            show = self._ft_show(knob)
-            val = getattr(s, knob)
-            a.why = ("needs %s %s; your printer's range is %s–%s %s"
-                     % (_g(show[0](val)), show[1], _g(show[0](lo)),
-                        _g(show[0](hi)), show[1]))
-            return a
-        a.ok, a.why = True, ""
-        return a
-
     def _ft_show(self, knob):
         """(model value -> shown value, unit) for one knob."""
         return {"pressure": (self._ft_p_show, gui_units.unit("pressure")),
                 "speed": (self._ft_v_show, gui_units.unit("speed")),
                 "temperature": (lambda x: x, "°C")}[knob]
 
-    def _ft_solve(self):
-        """Everything a panel draws, as one namespace.
+    def _ft_fmt(self, knob, x, sig=3):
+        """One model-unit value as it is shown: "1.2 psi", "90 °C"."""
+        show, unit = self._ft_show(knob)
+        return "%s %s" % (_g(show(x), 4 if knob == "temperature" else sig),
+                          unit)
 
-        ONE rule decides every answer: the Solve-for knob moves, and the
-        other two are HELD -- at the value typed in its hold field, or where
-        it is now when that field is blank. A jet-lag target sets the speed,
-        so with one the speed is neither held nor solved. A click on a chart
-        line is the same rule: it types that point's speed and temperature
-        into their fields and solves the pressure (`FiberTargetPanel.pick`),
-        so the fields always say what the answer holds."""
+    def _ft_window(self):
+        """({knob: (lo, hi)} canonical, why, note): the window cut to the
+        printer's limits. A blank field is the limit; `why` names a field
+        that cannot be read (no window then); `note` says a typed bound went
+        past the printer's limit and was cut back."""
+        st = self._ft_vars()
+        rng = self._ft_ranges()
+        out, cut = {}, []
+        for knob in KNOBS:
+            plo, phi = rng[knob]
+            vals = []
+            for end, dflt in (("lo", plo), ("hi", phi)):
+                text = st["w_%s_%s" % (knob, end)].get().strip()
+                if not text:
+                    vals.append(dflt)
+                    continue
+                try:
+                    x = float(text)
+                except ValueError:
+                    x = float("nan")
+                if not math.isfinite(x) or (knob != "temperature" and x < 0):
+                    return None, ("Type the %s window as numbers, or leave a "
+                                  "field blank for your printer's limit."
+                                  % _WORD[knob]), ""
+                vals.append(x)
+            lo, hi = vals
+            if lo > hi:
+                return None, ("The %s window's min is above its max."
+                              % _WORD[knob]), ""
+            elo, ehi = max(lo, plo), min(hi, phi)
+            if elo > ehi:
+                show = self._ft_show(knob)
+                return None, ("Your %s window lies outside your printer's "
+                              "limits, %s–%s %s." % (
+                                  _WORD[knob],
+                                  _g(show[0](_to_model(knob, plo))),
+                                  _g(show[0](_to_model(knob, phi))),
+                                  show[1])), ""
+            if (elo, ehi) != (lo, hi):
+                cut.append(_WORD[knob])
+            out[knob] = (elo, ehi)
+        note = ("The %s window goes past your printer's limits; it stops at "
+                "them." % " and ".join(cut)) if cut else ""
+        return out, "", note
+
+    @staticmethod
+    def _ft_axis(knob, box):
+        """The chart's span of one knob: the window and a margin, so what
+        lies just outside it shows grey."""
+        lo, hi = getattr(box, knob)
+        span = hi - lo
+        pad = 0.08 * span if span > 0 else (
+            5.0 if knob == "temperature" else 0.2 * abs(lo))
+        a = lo - pad
+        if knob != "temperature":
+            a = max(a, 0.0)
+        return a, hi + pad
+
+    def _ft_line_values(self, mode, box, now, extra=None):
+        """The held values the chart draws a line at (model units): round
+        steps across the window, at most `_MAX_LINES`, plus the current
+        value and `extra` (the answer's line) when inside it. Ascending."""
+        lo, hi = getattr(box, mode)
+        out = [lo]
+        if hi > lo:
+            f = self._ft_show(mode)[0](1.0)     # all three shows are linear
+            out = []
+            for n in (5, 4, 3, 2):
+                ticks = _nice_ticks(lo * f, hi * f, n)
+                ticks = [t for t in ticks if lo * f - 1e-9 <= t
+                         <= hi * f + 1e-9]
+                if 2 <= len(ticks) <= _MAX_LINES:
+                    out = [t / f for t in ticks]
+                    break
+            if not out:
+                out = [lo, hi]
+        more = [getattr(now, mode)]
+        if extra is not None:
+            more.append(extra)
+        for v in more:
+            if lo - 1e-9 * max(1.0, abs(lo)) <= v <= hi + 1e-9 * max(
+                    1.0, abs(hi)) \
+                    and not any(_same_value(v, x) for x in out):
+                out.append(v)
+        return sorted(out)
+
+    def _ft_line(self, R, value, xs, mode=None):
+        """`mew_target.line` for one held value of `mode` (the panel's Lines
+        by default), memoised per context."""
+        tm = R.tm
+        mode = mode or R.lines
+        yk = mew_target.AXES[mode][1]
+        key = (repr(tm.material), repr(tm.nozzle), repr(tm.calibration),
+               tm.gap, tm.voltage, R.d, R.bore, mode, round(value, 9),
+               tuple(xs), R.box)
+        memo = self.__dict__.setdefault("_ft_memo", {})
+        got = memo.get(key)
+        if got is None:
+            pts, spans = mew_target.line(tm, R.d, mode, value, xs, R.bore,
+                                         R.box)
+            ys = []
+            for xa, xb in spans:
+                for x in (xa, xb):
+                    s = mew_target.point(tm, R.d, mode, value, x, R.bore)
+                    if s is not None:
+                        ys.append(getattr(s, yk))
+            ys += [getattr(s, yk) for x, s, ok in pts
+                   if ok and any(xa <= x <= xb for xa, xb in spans)]
+            got = types.SimpleNamespace(
+                value=value, pts=pts, spans=spans,
+                x_span=(min(a for a, _b in spans), max(b for _a, b in spans))
+                if spans else None,
+                y_span=(min(ys), max(ys)) if ys else None)
+            if len(memo) > 64:
+                memo.clear()
+            memo[key] = got
+        return got
+
+    def _ft_solve(self):
+        """Everything a panel draws, as one namespace: the window (`win`
+        canonical, `box` model units), the lines (`lines_data`, one per held
+        value, each with its points and the spans inside the window), the
+        highlighted line `hl` and the answer `chosen`."""
         R = types.SimpleNamespace(
-            tm=None, now=None, why="", d=None, lag=None, lag_v=None,
-            bore=None, ranges=self._ft_ranges(), chosen=None, already=False,
-            temps=[], hl_t=None, mode="", now_jet=None, held=None,
-            typed=(), note="")
+            tm=None, now=None, why="", d=None, bore=None,
+            ranges=self._ft_ranges(), win=None, box=None,
+            lines="temperature", xk="speed", yk="pressure", xr=None,
+            yr=None, lines_data=[], hl=None, chosen=None, already=False,
+            now_jet=None, note="")
         lock, R.note = self._ft_mandrel_speed()
         tm, now = self._ft_context()
         if tm is None:
@@ -616,88 +657,211 @@ class _FiberTargetMixin:
         R.tm, R.now = tm, now
         R.bore = bore = self._ft_needle_bore(tm, now)
         R.now_jet = tm.jet(now)
-        R.temps = temperature_steps(*R.ranges["temperature"],
-                                    now=now.temperature)
-        R.hl_t = now.temperature
         st = self._ft_vars()
-        mode = st["solve"].get()
-        if mode not in dict(SOLVE_FOR):
-            mode = "pressure"
+        mode = st["lines"].get()
+        if mode not in dict(LINES):
+            mode = "temperature"
+        R.lines = mode
+        R.xk, R.yk = mew_target.AXES[mode]
         if lock:
             R.why = lock
             return R
+        win, why, note = self._ft_window()
+        if note:
+            R.note = (R.note + " " + note).strip()
+        if why:
+            R.why = why
+            return R
+        R.win = win
+        R.box = box = mew_target.Ranges(**{
+            k: tuple(_to_model(k, x) for x in win[k]) for k in KNOBS})
         d = R.d = self._ft_target_d()
         if d is None:
             R.why = "Type the fiber diameter you want."
             return R
         if self._feed_mode() != "pressure":
             return self._ft_solve_feed(R, tm, now, d)
-        lag = R.lag = self._ft_target_lag()
-        if lag is not None and not math.isfinite(lag):
-            R.why = "Type the jet lag in mm, or leave it blank."
-            return R
-        if lag is not None and mode == "speed":
-            mode = "pressure"            # the lag sets the speed
-        R.mode = mode
-        holds, bad = self._ft_holds()
-        if bad:
-            R.why = bad
-            return R
-        holds[mode] = None               # the solved knob is never held
-        if lag is not None:
-            holds["speed"] = None        # nor is the speed under a lag
-        R.typed = tuple(k for k in ("pressure", "speed", "temperature")
-                        if holds.get(k) is not None)
-        p = holds["pressure"] if holds.get("pressure") is not None \
-            else now.pressure
-        v = holds["speed"] if holds.get("speed") is not None else now.speed
-        t = holds["temperature"] if holds.get("temperature") is not None \
-            else now.temperature
-        R.held = mew_target.Settings(p, v, t, bore)
-        R.hl_t = t
-        if all(abs(t - x) > 0.05 for x in R.temps):
-            R.temps = sorted(R.temps + [t])
-        if lag is not None:
-            R.lag_v = tm.speed_for_lag(lag, p, t, bore)
-            if R.lag_v is None:
-                R.why = ("The jet lag levels off at %s mm at this %s mm gap: "
-                         "ask for less, or raise the gap on the Physics page."
-                         % (_g(tm.lag_limit()), _g(tm.gap)))
-                return R
-        a = _Answer(mode)
-        if mode == "pressure":
-            s = (tm.pressure_for(d, v, t, bore) if lag is None else
-                 tm.lag_and_diameter(d, lag, t, bore, p))
-        elif mode == "speed":
-            s = tm.speed_for(d, p, t, bore)
-        else:
-            s = tm.temperature_for(d, p, v if lag is None else R.lag_v,
-                                   bore)
+        R.xr = self._ft_axis(R.xk, box)
+        R.yr = self._ft_axis(R.yk, box)
+        pick = st["pick"]
+        if pick is not None and pick[0] != mode:
+            pick = st["pick"] = None
+        default = None if pick is not None else self._ft_default(R)
+        extra = pick[1] if pick is not None else (
+            getattr(default, mode) if default is not None else None)
+        xs = self._ft_xs(R.xk, R.xr, box)
+        for v in self._ft_line_values(mode, box, now, extra):
+            R.lines_data.append(self._ft_line(R, v, xs))
+        self._ft_answer(R, pick, default)
+        self._ft_cut_y(R)
+        return self._ft_already(R, now, d, bore)
+
+    @staticmethod
+    def _ft_cut_y(R):
+        """Cut the y axis down to the lines (and now, and the answer) when
+        they all sit well below the window's top, so a thin fiber's lines
+        are not squeezed against the floor of a wide pressure window."""
+        xl, xh = R.xr
+        ys = [getattr(s, R.yk) for L in R.lines_data for x, s, _ok in L.pts
+              if s is not None and xl <= x <= xh]
+        if xl <= getattr(R.now, R.xk) <= xh:
+            ys.append(getattr(R.now, R.yk))
+        a = R.chosen
+        if a is not None and a.settings is not None:
+            ys.append(getattr(a.settings, R.yk))
+        lo, hi = R.yr
+        if ys:
+            top = max(ys)
+            top += 0.1 * (top - lo)
+            if lo < top < hi:
+                R.yr = (lo, top)
+
+    @staticmethod
+    def _ft_xs(knob, span, box):
+        """The samples along a line: `_N_PTS` across `span`, plus the
+        window's two bounds of that knob."""
+        lo, hi = span
+        xs = [lo + (hi - lo) * i / (_N_PTS - 1) for i in range(_N_PTS)]
+        xs = sorted(set(xs) | set(getattr(box, knob)))
+        return xs if knob == "temperature" else [x for x in xs if x > 0]
+
+    def _ft_default(self, R):
+        """The answer before any pick, the same whichever Lines are drawn:
+        keep the scaffold's speed (cut into the window), stay nearest the
+        current melt temperature, and let the pressure follow. Only when no
+        temperature in the window gives the fiber at that speed does the
+        speed move, to the nearest one that does. None: out of reach."""
+        lo, hi = R.box.speed
+        v0 = min(max(R.now.speed, lo), hi)
+        speeds = [v0] + sorted(
+            (v for v in self._ft_line_values("speed", R.box, R.now)
+             if abs(v - v0) > 1e-9 * v0), key=lambda v: abs(v - v0))
+        ts = self._ft_xs("temperature", R.box.temperature, R.box)
+        t0 = R.now.temperature
+        tl, th = R.box.temperature
+        coarse = sorted({tl + (th - tl) * i / 12 for i in range(13)})
+
+        def works(v):
+            for t in coarse:
+                s = mew_target.point(R.tm, R.d, "speed", v, t, R.bore)
+                if s is not None and mew_target.ok_in(R.tm, s, R.box):
+                    return True
+            return False
+        for v in speeds:
+            L = self._ft_line(R, v, ts, mode="speed")
+            if not L.spans:
+                continue
+            if v != v0:
+                # the nearest speed that works lies between v0 and this
+                # round step: bisect to it, so the speed moves no further
+                # than it must
+                bad, good = v0, v
+                for _ in range(18):
+                    mid = 0.5 * (bad + good)
+                    if works(mid):
+                        good = mid
+                    else:
+                        bad = mid
+                L2 = self._ft_line(R, good, ts, mode="speed")
+                if L2.spans:
+                    v, L = good, L2
+            t = None
+            for ta, tb in L.spans:
+                c = min(max(t0, ta), tb)
+                if t is None or abs(c - t0) < abs(t - t0):
+                    t = c
+            s = mew_target.point(R.tm, R.d, "speed", v, t, R.bore)
+            if s is not None and mew_target.ok_in(R.tm, s, R.box):
+                return s
+            oks = [(abs(x - t0), ps) for x, ps, ok in L.pts if ok]
+            if oks:
+                return min(oks, key=lambda q: q[0])[1]
+        return None
+
+    def _ft_answer(self, R, pick, default):
+        """The answer: the picked point (the line nearest the pick, at the
+        point of its span nearest the picked x), else `default`
+        (`_ft_default`), which sits on a drawn line of its own."""
+        a = R.chosen = _Answer(R.lines)
+        if pick is None and default is not None:
+            R.hl = getattr(default, R.lines)
+            a.settings, a.jet, a.ok = default, R.tm.jet(default), True
+            return
+        lines = [L for L in R.lines_data if L.spans]
+        want_v = pick[1] if pick is not None else getattr(R.now, R.lines)
+        want_x = pick[2] if pick is not None else getattr(R.now, R.xk)
+        if not lines:
+            if R.lines_data:
+                R.hl = min(R.lines_data,
+                           key=lambda L: abs(L.value - want_v)).value
+            a.why = self._ft_reach_why(R, a)
+            return
+        L = min(lines, key=lambda L: abs(L.value - want_v))
+        R.hl = L.value
+        x = None
+        for xa, xb in L.spans:
+            c = min(max(want_x, xa), xb)
+            if x is None or abs(c - want_x) < abs(x - want_x):
+                x = c
+        s = mew_target.point(R.tm, R.d, R.lines, L.value, x, R.bore)
+        if s is None or not mew_target.ok_in(R.tm, s, R.box):
+            # between two samples the span is taken as printable; where it
+            # is not, the nearest printable sample stands in
+            oks = [(abs(px - want_x), ps) for px, ps, ok in L.pts if ok]
+            s = min(oks, key=lambda t: t[0])[1] if oks else None
         if s is None:
-            a.why = {"pressure": "no pressure gives it",
-                     "speed": "no %s gives it" % self._ft_speed_word(),
-                     "temperature": "no melt temperature gives it"}[mode]
-            a.why += (" with the %s you typed" % " and ".join(
-                _HOLD_WORD[k] for k in R.typed)
-                if R.typed else " with the rest held")
-        else:
-            a.settings = s
-            self._ft_judge(tm, a, R.ranges, typed=R.typed)
-            R.hl_t = s.temperature
-            if lag is not None:
-                R.lag_v = s.speed
-            if all(abs(s.temperature - x) > 0.05 for x in R.temps):
-                R.temps = sorted(R.temps + [s.temperature])
-        R.chosen = a
-        if not self._ft_scope_even():
+            a.why = "the model has no answer there"
+            return
+        a.settings, a.jet, a.ok = s, R.tm.jet(s), True
+
+    def _ft_reach_why(self, R, a):
+        """Why no line has a point in the window, as one sentence: the
+        thinnest (or thickest) fiber the window makes and each single bound
+        that, moved, reaches the target. A bound past the printer's own
+        limit says so, and offers the limits (`a.limit`)."""
+        rc = mew_target.reach(R.tm, R.d, R.now, R.box)
+        if not rc.side:
+            return "no straight fiber inside your window gives it"
+        s, dd = rc.thin if rc.side == "thin" else rc.thick
+        du = gui_units.unit("fiber_d")
+        txt = ("the %s fiber your window gives is %s %s, at %s" % (
+            "thinnest" if rc.side == "thin" else "thickest",
+            _g(self._ft_d_show(dd)), du, self._ft_settings_text(s)))
+        if rc.side == "thick" and s.speed > R.box.speed[0] * (1 + 1e-6):
+            txt += " (slower coils the fiber, below CTS)"
+        ways = []
+        for knob, val, lim in rc.needs:
+            end = "min" if val < lim else "max"
+            way = "%s %s to %s" % (_WORD[knob], end, self._ft_fmt(knob, val))
+            plo, phi = R.ranges[knob]
+            cv = _to_canon(knob, val)
+            if cv < plo * (1 - 1e-9) or cv > phi * (1 + 1e-9):
+                way += " (past your printer's limit)"
+                a.limit = knob
+            ways.append(way)
+        if ways:
+            txt += ". To reach %s %s, move one bound: %s" % (
+                _g(self._ft_d_show(R.d)), du, "; or ".join(ways))
+        return txt
+
+    def _ft_settings_text(self, s):
+        return "%s, %s, %s" % (self._ft_fmt("pressure", s.pressure),
+                               self._ft_fmt("speed", s.speed),
+                               self._ft_fmt("temperature", s.temperature))
+
+    def _ft_already(self, R, now, d, bore):
+        """Mark `R.already` when Apply has nothing left to change."""
+        a = R.chosen
+        if a is None:
+            pass
+        elif not self._ft_scope_even():
             pass                     # Apply still has scaffolds to bring in
         elif a.settings is not None and a.ok and _same(a.settings, now):
             R.already = True         # e.g. just applied
-        elif not R.typed and R.now_jet is not None and bore == now.bore \
+        elif R.now_jet is not None and bore == now.bore \
+                and R.box is not None and R.box.why_outside(now) is None \
                 and R.now_jet.straight_fibre \
-                and abs(R.now_jet.fiber_diameter - d) <= _ALREADY * d \
-                and (lag is None or abs(R.now_jet.lag_distance - lag)
-                     <= _ALREADY * lag):
+                and abs(R.now_jet.fiber_diameter - d) <= _ALREADY * d:
             R.already = True
         return R
 
@@ -711,9 +875,7 @@ class _FiberTargetMixin:
         diameter. The answer is said in the result row, and Apply writes
         it (`R.feed_apply`)."""
         mode = self._feed_mode()
-        holds, _bad = self._ft_holds()
-        v = (holds.get("speed") if holds.get("speed") is not None
-             else now.speed)
+        v = now.speed
         R.tm = None                         # no pressure chart to draw
         model = tm.model()
         st = self._ft_vars()
@@ -886,8 +1048,8 @@ class _FiberTargetMixin:
         """The Physics page's card: the same panel, the full page wide."""
         card = grid.add(
             "target", "Fiber target",
-            info=("Type the fiber you want: every point on a line prints it, "
-                  "one line per melt temperature."))
+            info=("Type the fiber you want and the window of settings you "
+                  "will print at: every point on a solid line prints it."))
         card.body.columnconfigure(0, weight=1)
         self._ft_vars()["scope"].set("Scaffold 1")
         FiberTargetPanel(self, card.body, wide=True).grid(
@@ -906,9 +1068,8 @@ class _FiberTargetMixin:
         """The vars the Physics card's one-line summary reads, beyond the
         Physics page's own (gui_pages watches these)."""
         st = self._ft_vars()
-        out = [st["d"], st["lag"], st["solve"], st["needle"], st["scope"],
-               st["rev"]]
-        out += [st["hold_" + k] for k, _l in SOLVE_FOR]
+        out = [st["d"], st["lines"], st["needle"], st["scope"], st["rev"]]
+        out += self._ft_window_vars()
         out += list(self._ft_range_vars().values())
         out += [getattr(self, n, None) for n in (
             "s_collector", "m_speed_mode", "m_feed_mode", "gcode_flavor")]
@@ -942,11 +1103,11 @@ class FiberTargetPanel(ttk.Frame):
     """The Fiber target panel, built into any parent. Reads and writes the
     App's vars (`_FiberTargetMixin._ft_vars`), so two of them stay in step.
 
-    Three rows: the inputs, the chart, the result. Wide (the Physics card)
-    the targets and holds are one row and the needle and Solve for a second;
-    narrow (the G-code window's edit box, ~530 px) the holds, needle and
-    Solve for each take a row, and the result's buttons go under its
-    numbers."""
+    Four rows: the inputs, the chart, one row per line, the result. Wide
+    (the Physics card) the window is one row and the line rows two columns;
+    narrow (the G-code window's edit box, ~530 px) each setting's window is
+    its own row, the line rows one column, and the result's buttons go under
+    its numbers."""
 
     def __init__(self, app, parent, wide=False):
         super().__init__(parent)
@@ -959,71 +1120,70 @@ class FiberTargetPanel(ttk.Frame):
         st = app._ft_vars()
         sp = gui_fonts.SP
         # -- the inputs ----------------------------------------------------
+        hint = ttk.Label(self, style="Hint.TLabel", text=(
+            "Set min and max to the same value to hold constant."))
+        gui_form.mark(hint, "live")
+        hint.grid(row=0, column=0, sticky="w", padx=gui_form.PAD["padx"],
+                  pady=(0, sp["xs"]))
         top = ttk.Frame(self)
-        top.grid(row=0, column=0, sticky="w")
+        top.grid(row=1, column=0, sticky="w")
         F = gui_form.Form(top)
-        # the targets in one row, so the holds' row under them (narrow)
-        # cannot push Jet lag out to the far edge of the box
         r = F.group("Target", None)
         self._d_entry = r.add_entry(
             "Fiber diameter", st["d"],
             "The deposited fiber diameter you want. It is set by the melt "
             "flow and the print speed: d = √(4Q/(πv)).", unit="mm")
-        lag_tip = (
-            "Optional: how far behind the nozzle you want the fiber to land. "
-            "It depends on the print speed (through CTS and the gap), so a "
-            "lag sets the speed: the chart draws it as a vertical line. It "
-            "levels off at A × gap (the Jet lag card), so more is out of "
-            "reach. Leave it blank for no lag target. On a mandrel this is "
-            "the lag along the rod; around the rod it is r/(r + gap) of it.")
-        self._lag_entry = r.add_entry("Jet lag", st["lag"], lag_tip,
-                                      unit="mm")
-        # the HELD knobs, right of the targets (wide) or on the row under
-        # them (narrow): blank holds a knob where it is now, and the field
-        # shows that value greyed; the solved knob's field is off and shows
-        # the answer greyed (`_draw_holds`)
-        hold_tip = (
-            "Hold this setting at a value of your own while the Solve-for "
-            "one moves, e.g. a melt temperature of 170 °C. Blank holds it "
-            "where it is now (shown grey). The setting being solved is off "
-            "and shows the answer.")
-        if wide:
-            hr = r
-            hr.add_label("Hold", tip=hold_tip)
-        else:
-            hr = F.group("Hold", hold_tip)
-        self._hold = {}
-        for knob, label, unit in (("pressure", "Pressure", "psi"),
-                                  ("temperature", "Temperature", "°C"),
-                                  ("speed", "Speed", "mm/min")):
-            e = hr.add_entry(label, st["hold_" + knob], hold_tip, unit=unit,
-                             width=7)
-            ph = gui_form.show_placeholder(e, st["hold_" + knob], "")
-            self._hold[knob] = (e, ph)
-        hr.add_button("Clear", self._clear_holds, tip=(
-            "Empty the three fields: every held setting goes back to where "
-            "it is now."), style="Link.TButton")
-        r2 = F.group("Needle", None)
         needle_tip = (
             "The needle the chart and the answer use. Each stock gauge says "
             "the pressure it needs at your print speed. Inner diameters "
             "are nominal regular-wall sizes: measure yours, flow goes as its "
             "fourth power.")
+        if wide:
+            r.add_label("Needle")
+            r2 = r
+        else:
+            r2 = F.group("Needle", None)
         self._needle_cb = r2.add_combo("", st["needle"], (), needle_tip,
                                        width=30)
-        if not wide:
-            r2 = F.group("Solve for", None)
-        else:
-            r2.add_label("Solve for")
+        win_tip = (
+            "The settings you are willing to print at. Blank is your "
+            "printer's limit (shown grey; Setup › Printer model), so the "
+            "window starts as the whole printer. Narrow it to what you "
+            "trust, e.g. a melt temperature of 80–95 °C; min equal to max "
+            "pins the setting. The chart greys everything outside it, and "
+            "the rows say what prints the fiber inside it.")
+        self._win = {}
+        hr = F.group("Window", win_tip) if wide else None
+        for knob, label, unit in (("pressure", "Pressure", "psi"),
+                                  ("temperature", "Temperature", "°C"),
+                                  ("speed", "Speed", "mm/min")):
+            if wide:
+                elo = hr.add_entry(label, st["w_%s_lo" % knob], win_tip,
+                                   unit=unit, width=6)
+            else:
+                hr = F.group(label, win_tip, unit=unit)
+                elo = hr.add_entry("", st["w_%s_lo" % knob], win_tip,
+                                   unit=unit, width=7)
+            hr.add_label("to")
+            ehi = hr.add_entry("", st["w_%s_hi" % knob], win_tip, unit=unit,
+                               width=6 if wide else 7)
+            self._win[knob] = [
+                (elo, gui_form.show_placeholder(elo, st["w_%s_lo" % knob],
+                                                "")),
+                (ehi, gui_form.show_placeholder(ehi, st["w_%s_hi" % knob],
+                                                ""))]
+        hr.add_button("Reset", self._clear_window, tip=(
+            "Empty the six fields: the window goes back to your printer's "
+            "limits."), style="Link.TButton")
+        r3 = F.group("Lines", None)
         self._bar = gui_widgets.SegmentedBar(
-            r2.host(), SOLVE_FOR, st["solve"], command=self._solve_clicked)
-        r2.add_widget(self._bar, tip=(
-            "Which setting moves to give the fiber. The other two are held: "
-            "at the value typed in their field, or where they are now when "
-            "it is blank. A click on a line of the chart types that point's "
-            "speed and temperature into their fields and solves the "
-            "pressure."))
-        # a mandrel note (the speed policy), under the inputs when it applies
+            r3.host(), LINES, st["lines"], command=self._lines_clicked)
+        r3.add_widget(self._bar, tip=(
+            "Which setting each line holds. Temperature lines: speed across, "
+            "pressure up. Pressure lines: speed across, melt temperature up. "
+            "Speed lines: melt temperature across, pressure up. Every point "
+            "on a solid line prints the fiber."))
+        # a note (the mandrel speed policy, a window cut to the limits)
         self._note = ttk.Label(top, style="Hint.TLabel", wraplength=500,
                                justify="left")
         gui_form.mark(self._note, "live")
@@ -1032,14 +1192,17 @@ class FiberTargetPanel(ttk.Frame):
         self._needle_cb.bind("<<ComboboxSelected>>",
                              lambda _e: self._soon(), add="+")
         # -- the chart -----------------------------------------------------
-        self._full_h = 640 if wide else 330
-        self._min_h = 240 if wide else 220
+        self._full_h = 560 if wide else 300
+        self._min_h = 240 if wide else 200
         self.chart = _TargetChart(self, self, width=900 if wide else 520,
                                   height=self._full_h)
-        self.chart.grid(row=1, column=0, sticky="ew", pady=(sp["xs"], 0))
+        self.chart.grid(row=2, column=0, sticky="ew", pady=(sp["xs"], 0))
+        # -- one row per line ------------------------------------------------
+        self._rows = ttk.Frame(self)
+        self._rows.grid(row=3, column=0, sticky="ew", pady=(sp["xs"], 0))
         # -- the result ----------------------------------------------------
         bot = self._bot = ttk.Frame(self)
-        bot.grid(row=2, column=0, sticky="ew", pady=(sp["s"], 0))
+        bot.grid(row=4, column=0, sticky="ew", pady=(sp["s"], 0))
         bot.columnconfigure(1, weight=1)
         res = ttk.Frame(bot)
         res.grid(row=0, column=0, sticky="w")
@@ -1110,9 +1273,8 @@ class FiberTargetPanel(ttk.Frame):
     def _watch(self):
         app = self.app
         st = app._ft_vars()
-        vs = [st["d"], st["lag"], st["solve"], st["needle"], st["scope"],
-              st["rev"]]
-        vs += [st["hold_" + k] for k, _l in SOLVE_FOR]
+        vs = [st["d"], st["lines"], st["needle"], st["scope"], st["rev"]]
+        vs += app._ft_window_vars()
         vs += [st["r_%s_%s" % (k, e)] for k in DEFAULT_RANGES
                for e in ("lo", "hi")]
         for name in ("sim_pressure", "sim_temperature", "sim_voltage",
@@ -1165,18 +1327,15 @@ class FiberTargetPanel(ttk.Frame):
         except tk.TclError:
             pass
 
-    def _solve_clicked(self):
-        """A Solve-for click: that knob moves, so it is no longer held."""
-        st = self.app._ft_vars()
-        mode = st["solve"].get()
-        if mode in dict(SOLVE_FOR):
-            st["hold_" + mode].set("")
+    def _lines_clicked(self):
+        """Another Lines choice: a pick on the old lines means nothing on
+        the new ones."""
+        self.app._ft_vars()["pick"] = None
         self._soon()
 
-    def _clear_holds(self):
-        st = self.app._ft_vars()
-        for knob, _l in SOLVE_FOR:
-            st["hold_" + knob].set("")
+    def _clear_window(self):
+        for var in self.app._ft_window_vars():
+            var.set("")
         self._soon()
 
     def _do_apply(self):
@@ -1187,17 +1346,17 @@ class FiberTargetPanel(ttk.Frame):
             else:
                 self.app._ft_apply(self._R)
 
-    def pick(self, speed, temperature):
-        """A click on a line: hold that point's speed (mm/s) and temperature
-        and solve the pressure -- typed into their fields, so the inputs say
-        what the answer is. Under a jet-lag target the lag keeps the speed."""
+    def pick(self, value, x):
+        """Pick the point of the line held at `value` nearest `x` (model
+        units); None for x picks the point nearest the current setting."""
+        R = self._R
+        if R is None or R.now is None:
+            return
         st = self.app._ft_vars()
-        st["solve"].set("pressure")
-        st["hold_pressure"].set("")
-        st["hold_temperature"].set("%.4g" % temperature)
-        if self._R is None or self._R.lag is None:
-            st["hold_speed"].set("%.4g" % (speed * 60.0))
-        self._soon()
+        if x is None:
+            x = getattr(R.now, R.xk)
+        st["pick"] = (R.lines, value, x)
+        st["rev"].set(st["rev"].get() + 1)     # every panel redraws
 
     # -- drawing --------------------------------------------------------- #
     def _refresh(self):
@@ -1210,25 +1369,8 @@ class FiberTargetPanel(ttk.Frame):
         app = self.app
         st = app._ft_vars()
         self._watch()             # scaffolds added since the last refresh
-        # the fields never hold what moves: the solved knob, and the speed
-        # under a jet-lag target (the lag sets it)
-        lag = app._ft_target_lag()
-        if lag is not None and st["solve"].get() == "speed":
-            st["solve"].set("pressure")
-        if st["solve"].get() in dict(SOLVE_FOR) \
-                and st["hold_" + st["solve"].get()].get().strip():
-            st["hold_" + st["solve"].get()].set("")
-        if lag is not None and st["hold_speed"].get().strip():
-            st["hold_speed"].set("")
-        if self._pending is not None:   # the sets above asked for a redraw:
-            try:                        # this is it
-                self.after_cancel(self._pending)
-            except tk.TclError:
-                pass
-            self._pending = None
         R = self._R = app._ft_solve()
-        self._bar.set_enabled("speed", R.lag is None)
-        self._draw_holds(R)
+        self._draw_window(R)
         self._note.configure(text=R.note)
         if R.note:
             self._note.grid(row=self._note_row, column=0, columnspan=4,
@@ -1256,47 +1398,73 @@ class FiberTargetPanel(ttk.Frame):
                          labels[0])
             if st["needle"].get() != match:
                 st["needle"].set(match)
+        self._draw_rows(R)
         self._draw_result(R)
         prov = app._ft_provenance()
         self._prov.configure(text=("Viscosity and Ea (%s)" % prov) if prov
                              else "Viscosity and Ea")
         self.update_idletasks()
         self.chart.fit(self._full_h, self._min_h,
-                       below=self._bot.winfo_reqheight() + gui_fonts.SP["l"])
+                       below=self._bot.winfo_reqheight()
+                       + self._rows.winfo_reqheight() + gui_fonts.SP["l"])
         self.chart.draw(R)
         ok = ((R.chosen is not None and R.chosen.ok and not R.already)
               or getattr(R, "feed_apply", None) is not None)
         self._apply.state(["!disabled"] if ok else ["disabled"])
         self._back.state(["!disabled"] if st["undo"] else ["disabled"])
 
-    def _draw_holds(self, R):
-        """Each hold field: on, with the current value greyed when blank;
-        off for the solved knob (and the speed under a lag), greyed with the
-        answer's value."""
+    def _draw_window(self, R):
+        """Each blank window field greys the printer's limit it stands
+        for."""
+        rng = R.ranges
+        for knob, fields in self._win.items():
+            show = self.app._ft_show(knob)[0]
+            for (e, ph), lim in zip(fields, rng[knob]):
+                try:
+                    ph.configure(text=_g(show(_to_model(knob, lim)),
+                                         4 if knob == "temperature" else 3))
+                except tk.TclError:
+                    pass
+
+    def _draw_rows(self, R):
+        """One row per line: what prints the fiber on it inside the window.
+        A click picks that line at the point nearest the current x
+        setting; the answer's line is marked."""
+        for w in self._rows.winfo_children():
+            w.destroy()
+        if R.tm is None or R.d is None or not R.lines_data:
+            return
         app = self.app
-        a = R.chosen
-        mode = R.mode or app._ft_vars()["solve"].get()
-        solved = {mode if mode in dict(SOLVE_FOR) else "pressure"}
-        if R.lag is not None:
-            solved.add("speed")
-        for knob, (e, ph) in self._hold.items():
-            off = knob in solved
-            show, _u = app._ft_show(knob)
-            src = None
-            if off:
-                if a is not None and a.settings is not None:
-                    src = a.settings
+        ncol = 2 if self.wide else 1
+        for c in range(ncol):
+            self._rows.columnconfigure(c, weight=1, uniform="ftrows")
+        hl = R.hl
+        for i, L in enumerate(sorted(R.lines_data, key=lambda L: L.value)):
+            head = app._ft_fmt(R.lines, L.value)
+            is_hl = hl is not None and _same_value(L.value, hl)
+            if L.x_span is None:
+                text = "%s: nothing inside your window" % head
+                w = ttk.Label(self._rows, text=text, style="Hint.TLabel")
             else:
-                src = R.now
-            text = ""
-            if src is not None:
-                val = getattr(src, knob)
-                text = _g(show(val), 4 if knob == "temperature" else 3)
-            try:
-                e.state(["disabled"] if off else ["!disabled"])
-                ph.configure(text=text)
-            except tk.TclError:
-                pass
+                (ya, yb), (xa, xb) = L.y_span, L.x_span
+                text = "%s: %s at %s" % (
+                    head, self._span(R.yk, ya, yb), self._span(R.xk, xa, xb))
+                w = ttk.Button(self._rows, text=("● " if is_hl else "")
+                               + text, style="Link.TButton",
+                               command=lambda v=L.value: self.pick(v, None))
+                gui_tips.Tooltip(w, (
+                    "Use this line: the point on it nearest your current "
+                    "%s." % _WORD[R.xk]))
+            gui_form.mark(w, "live")
+            w.grid(row=i // ncol, column=i % ncol, sticky="w",
+                   padx=(gui_form.PAD["padx"], 0))
+
+    def _span(self, knob, a, b):
+        show, unit = self.app._ft_show(knob)
+        sig = 4 if knob == "temperature" else 3
+        sa, sb = _g(show(a), sig), _g(show(b), sig)
+        return ("%s %s" % (sa, unit)) if sa == sb else (
+            "%s–%s %s" % (sa, sb, unit))
 
     def _draw_result(self, R):
         """The one result row: the answer's settings, the changed ones in
@@ -1327,33 +1495,19 @@ class FiberTargetPanel(ttk.Frame):
             dot.create_oval(2, 2, 11, 11, fill=pal["select_bg"],
                             outline="")
         elif a.settings is None or not a.ok:
-            why = a.why
-            parts = [("Out of reach: " + why + ".", False)]
-            if a.settings is not None and a.limit is not None:
-                # past a limit the model still answers: say what it would
-                # take, so a researcher whose rig goes further can widen
-                # the limits rather than guess
-                s = a.settings
-                parts.append(("It would take %s %s at %s %s, %s °C." % (
-                    _g(app._ft_p_show(s.pressure)),
-                    gui_units.unit("pressure"),
-                    _g(app._ft_v_show(s.speed)), gui_units.unit("speed"),
-                    _g(s.temperature)), False))
-            else:
-                parts.append(("Click a solid line to pick a point.", False))
+            parts = [("Out of reach: " + a.why + ".", False)]
             if a.limit is not None:
                 self._limits_btn.pack(side="left", padx=(gui_fonts.SP["s"],
                                                           0))
             dot.create_oval(2, 2, 11, 11, outline=pal["hint"], width=1.5)
         else:
             s, n, j = a.settings, R.now, a.jet
-            pu, vu = gui_units.unit("pressure"), gui_units.unit("speed")
             parts = [
-                ("%s %s" % (_g(app._ft_p_show(s.pressure)), pu),
+                (app._ft_fmt("pressure", s.pressure),
                  abs(s.pressure - n.pressure) > 1e-6 * n.pressure),
-                ("%s %s" % (_g(app._ft_v_show(s.speed)), vu),
+                (app._ft_fmt("speed", s.speed),
                  abs(s.speed - n.speed) > 1e-9 * n.speed),
-                ("%s °C" % _g(s.temperature),
+                (app._ft_fmt("temperature", s.temperature),
                  abs(s.temperature - n.temperature) > 1e-6)]
             if abs(s.bore - n.bore) > 1e-9:
                 parts.append(("%s mm needle" % _g(2 * s.bore), True))
@@ -1366,7 +1520,8 @@ class FiberTargetPanel(ttk.Frame):
                 ttk.Label(self._res, text="·", style="Hint.TLabel").pack(
                     side="left", padx=gui_fonts.SP["xs"])
             lb = ttk.Label(self._res, text=text,
-                           font="MewSection" if strong else "MewBody")
+                           font="MewSection" if strong else "MewBody",
+                           wraplength=760 if self.wide else 460)
             gui_form.mark(lb, "live")
             lb.pack(side="left")
 
@@ -1391,16 +1546,14 @@ class _PanelRetheme:
 # the chart
 # ====================================================================== #
 class _TargetChart(tk.Canvas):
-    """Print speed (x) by pressure (y), one line per melt temperature: every
-    point on a line gives the target fiber at that temperature and needle.
-    Grey where the printer cannot print it; a ring for now, the accent dot
-    for the answer, a vertical line for a jet-lag target."""
+    """One line per held value of the Lines setting, the other two on the
+    axes (`mew_target.AXES`): every point on a line gives the target fiber
+    at that value and needle. Grey outside the window and where the fiber
+    coils; a ring for now, the accent dot for the answer."""
 
     PAD_L, PAD_R, PAD_T, PAD_B = 54, 64, 24, 40
     #: how near the pointer must be to a line to snap to it, px
     SNAP = 14
-    #: points per temperature line
-    N_PTS = 48
 
     def __init__(self, panel, parent, width, height):
         super().__init__(parent, width=width, height=height,
@@ -1410,9 +1563,8 @@ class _TargetChart(tk.Canvas):
         self.H = height
         self._R = None
         self._ax = None
-        self._lines = []          # [(T, [(v, p, x, y, ok), ...])]
-        self._cache_key = None
-        self._cache = {}
+        self._lines = []          # [(value, [(x, y, px, py, ok), ...])]
+        self._pad_r = self.PAD_R
         self.bind("<Motion>", self._on_motion, add="+")
         self.bind("<Leave>", lambda _e: self.delete("hover"), add="+")
         self.bind("<Button-1>", self._on_click, add="+")
@@ -1449,85 +1601,37 @@ class _TargetChart(tk.Canvas):
             self.configure(height=h)
 
     def _plot(self):
-        return (self.PAD_L, self.PAD_T, self._width() - self.PAD_R,
+        return (self.PAD_L, self.PAD_T, self._width() - self._pad_r,
                 self.H - self.PAD_B)
 
-    def _to_px(self, v, p):
+    def _to_px(self, x, y):
         x0, y0, x1, y1 = self._plot()
-        vl, vh, pl, ph = self._ax
-        return (x0 + (v - vl) / (vh - vl) * (x1 - x0),
-                y1 - (p - pl) / (ph - pl) * (y1 - y0))
+        xl, xh, yl, yh = self._ax
+        return (x0 + (x - xl) / (xh - xl) * (x1 - x0),
+                y1 - (y - yl) / (yh - yl) * (y1 - y0))
 
-    def _from_px(self, x, y):
+    def _from_px(self, px, py):
         x0, y0, x1, y1 = self._plot()
-        vl, vh, pl, ph = self._ax
-        return (vl + (x - x0) / (x1 - x0) * (vh - vl),
-                pl + (y1 - y) / (y1 - y0) * (ph - pl))
+        xl, xh, yl, yh = self._ax
+        return (xl + (px - x0) / (x1 - x0) * (xh - xl),
+                yl + (y1 - py) / (y1 - y0) * (yh - yl))
 
-    def _axes(self, R):
-        """From zero to a little past the printer's limits, or past the
-        answer when it lies beyond them (so the dot is on the chart, in the
-        grey); the pressure axis is cut to the lines, not to the limit, so a
-        thin fiber's lines are not squeezed against the floor."""
-        rg = R.ranges
-        v_rng = rg["speed"][1] / 60.0
-        p_rng = rg["pressure"][1] * PSI_TO_PA
-        vs = [v_rng * 1.1, R.now.speed * 1.1]
-        ps = [R.now.pressure]
-        a = R.chosen
-        if a is not None and a.settings is not None:
-            vs.append(a.settings.speed * 1.1)
-            ps.append(a.settings.pressure)
-        v_hi = min(max(vs), 3 * v_rng)
-        if R.d is not None:
-            s = R.tm.pressure_for(R.d, min(v_hi, v_rng), R.hl_t, R.bore)
-            if s is not None:
-                ps.append(s.pressure)
-        p_hi = min(max(ps) * 1.25, 3 * p_rng)
-        if not p_hi > 0:
-            p_hi = p_rng
-        return 0.0, v_hi, 0.0, p_hi
+    def _settings(self, R, value, x, y):
+        """The Settings at a chart point on the line held at `value`."""
+        return dataclasses.replace(
+            mew_target.Settings(1.0, 1.0, 20.0, R.bore),
+            **{R.lines: value, R.xk: x, R.yk: y})
 
     # -- what is printable ------------------------------------------------ #
-    def _ok(self, R, v, p, T):
-        rg = R.ranges
-        cts = R.tm.cts(p, T, R.bore)
-        return (cts is not None and v >= cts
-                and rg["speed"][0] / 60 <= v <= rg["speed"][1] / 60
-                and rg["pressure"][0] * PSI_TO_PA <= p
-                <= rg["pressure"][1] * PSI_TO_PA
-                and rg["temperature"][0] - 1e-6 <= T
-                <= rg["temperature"][1] + 1e-6)
-
-    def _why_not(self, R, v, p, T):
-        """Why (v, p, T) cannot be printed, in a few words, or ""."""
-        rg = R.ranges
-        cts = R.tm.cts(p, T, R.bore)
-        if cts is not None and v < cts:
+    def _why_not(self, R, s):
+        """Why `s` cannot be printed, in a few words, or ""."""
+        cts = R.tm.cts(s.pressure, s.temperature, R.bore)
+        if cts is not None and s.speed < cts:
             return "the fiber coils here (below CTS)"
-        if not (rg["speed"][0] / 60 <= v <= rg["speed"][1] / 60
-                and rg["pressure"][0] * PSI_TO_PA <= p
-                <= rg["pressure"][1] * PSI_TO_PA):
-            return "beyond your printer's limits"
-        if not (rg["temperature"][0] - 1e-6 <= T
-                <= rg["temperature"][1] + 1e-6):
-            return "outside your printer's melt temperatures"
+        out = R.box.why_outside(s)
+        if out is not None:
+            return "outside your %s window" % _WORD[out[0]]
         return ""
-
-    def _line_pts(self, R, T):
-        """[(v, p)] of the target at temperature T, cached per context."""
-        key = (repr(R.tm.material), repr(R.tm.nozzle), repr(R.tm.calibration),
-               R.tm.gap, R.tm.voltage, R.d, R.bore, self._ax)
-        if key != self._cache_key:
-            self._cache_key, self._cache = key, {}
-        k = round(T, 6)
-        if k not in self._cache:
-            vh = self._ax[1]
-            speeds = [vh * (i / self.N_PTS) for i in range(1, self.N_PTS + 1)]
-            self._cache[k] = [(v, p) for v, p in
-                              R.tm.curve(R.d, T, R.bore, speeds)
-                              if p is not None]
-        return self._cache[k]
 
     # -- drawing ---------------------------------------------------------- #
     def _colours(self):
@@ -1546,6 +1650,13 @@ class _TargetChart(tk.Canvas):
                     line=_mix(surf, hint, 0.85),
                     acc=pal.get("select_bg", "#2f6fd6"))
 
+    def _axis_word(self, knob):
+        app = self.panel.app
+        word = {"pressure": "Pressure",
+                "speed": app._ft_speed_word().capitalize(),
+                "temperature": "Melt temperature"}[knob]
+        return "%s (%s)" % (word, app._ft_show(knob)[1])
+
     def draw(self, R):
         self._R = R
         self._drawn_w = self._width()
@@ -1555,76 +1666,79 @@ class _TargetChart(tk.Canvas):
         self._lines = []
         x0, y0, x1, y1 = self._plot()
         self.create_rectangle(x0, y0, x1, y1, fill=c["surf"], outline="")
-        if R.tm is None or R.now is None:
+        if R.tm is None or R.now is None or R.xr is None:
             self.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=R.why,
                              fill=c["hint"], font="MewHint",
                              width=max(80, x1 - x0 - 20))
             self.create_rectangle(x0, y0, x1, y1, outline=c["hair"])
             return
-        self._ax = vl, vh, pl, ph = self._axes(R)
-        vshow = self.panel.app._ft_v_show
-        pshow = self.panel.app._ft_p_show
-        xt = _nice_ticks(vshow(vl), vshow(vh), 6)
-        yt = _nice_ticks(pshow(pl), pshow(ph), 5)
-        for t in xt[1:]:
-            x, _y = self._to_px(t / vshow(1.0), pl)
-            self.create_line(x, y0, x, y1, fill=c["grid"])
-        for t in yt[1:]:
-            _x, y = self._to_px(vl, t / pshow(1.0))
-            self.create_line(x0, y, x1, y, fill=c["grid"])
+        self._ax = xl, xh, yl, yh = R.xr + R.yr
+        app = self.panel.app
+        # room on the right for the longest line label ("3000 mm/min")
+        import tkinter.font as tkfont
+        try:
+            f = tkfont.nametofont("MewSection")
+            w = max((f.measure(app._ft_fmt(R.lines, L.value))
+                     for L in R.lines_data), default=0)
+        except tk.TclError:
+            w = 0
+        pad = max(self.PAD_R, w + 12)
+        if pad != self._pad_r:
+            self._pad_r = pad
+            self.delete("all")
+            x0, y0, x1, y1 = self._plot()
+            self.create_rectangle(x0, y0, x1, y1, fill=c["surf"],
+                                  outline="")
+        xshow = app._ft_show(R.xk)[0]
+        yshow = app._ft_show(R.yk)[0]
+        fx, fy = xshow(1.0), yshow(1.0)          # all three are linear
+        xt = _nice_ticks(xl * fx, xh * fx, 6)
+        yt = _nice_ticks(yl * fy, yh * fy, 5)
+        for t in xt:
+            x, _y = self._to_px(t / fx, yl)
+            if x0 < x < x1:
+                self.create_line(x, y0, x, y1, fill=c["grid"])
+        for t in yt:
+            _x, y = self._to_px(xl, t / fy)
+            if y0 < y < y1:
+                self.create_line(x0, y, x1, y, fill=c["grid"])
         self._draw_grey(R, c)
         self.create_rectangle(x0, y0, x1, y1, outline=c["hair"])
-        # axes
         for t in xt:
-            x, _y = self._to_px(t / vshow(1.0), pl)
+            x, _y = self._to_px(t / fx, yl)
             self.create_text(x, y1 + 4, text=_g(t, 4), anchor="n",
                              fill=c["hint"], font="MewHint")
         for t in yt:
-            _x, y = self._to_px(vl, t / pshow(1.0))
-            self.create_text(x0 - 6, y, text=_g(t, 3), anchor="e",
+            _x, y = self._to_px(xl, t / fy)
+            self.create_text(x0 - 6, y, text=_g(t, 4), anchor="e",
                              fill=c["hint"], font="MewHint")
         self.create_text((x0 + x1) / 2, self.H - 2, anchor="s",
                          fill=c["hint"], font="MewHint",
-                         text="%s (%s)" % (
-                             self.panel.app._ft_speed_word().capitalize(),
-                             gui_units.unit("speed")))
+                         text=self._axis_word(R.xk))
         self.create_text(10, (y0 + y1) / 2, angle=90, fill=c["hint"],
-                         font="MewHint",
-                         text="Pressure (%s)" % gui_units.unit("pressure"))
+                         font="MewHint", text=self._axis_word(R.yk))
         if R.d is None:
             return
         self._draw_lines(R, c)
-        # the lag's speed
-        if R.lag is not None and R.lag_v is not None and vl <= R.lag_v <= vh:
-            x, _y = self._to_px(R.lag_v, pl)
-            self.create_line(x, y0, x, y1, fill=c["acc"], dash=(6, 3),
-                             width=1.5)
-            self._boxed(x + 4, y1 - 4, "lag %s mm" % _g(R.lag), "sw",
-                        c["acc"], c["surf"])
         # now, and the answer
         n = R.now
         if R.bore == n.bore:
-            x, y = self._to_px(n.speed, n.pressure)
+            x, y = self._to_px(getattr(n, R.xk), getattr(n, R.yk))
             if x0 <= x <= x1 and y0 <= y <= y1:
                 self.create_oval(x - 5, y - 5, x + 5, y + 5, fill=c["surf"],
                                  outline=c["fg"], width=2)
-                # no backing box: on a line, a box cut the line in two
                 left = x > x1 - 40
                 self.create_text(x - 8 if left else x + 8, y + 3, text="now",
                                  anchor="ne" if left else "nw", fill=c["fg"],
                                  font="MewHint")
         a = R.chosen
-        if a is not None and a.settings is not None and not R.already:
-            x, y = self._to_px(a.settings.speed, a.settings.pressure)
-            if x0 <= x <= x1 and y0 <= y <= y1:
-                if a.ok:
-                    self.create_oval(x - 6, y - 6, x + 6, y + 6,
-                                     fill=c["acc"], outline=c["surf"],
-                                     width=2)
-                else:
-                    self.create_oval(x - 6, y - 6, x + 6, y + 6,
-                                     fill=c["surf"], outline=c["acc"],
-                                     width=2, dash=(2, 2))
+        if a is not None and a.settings is not None and a.ok \
+                and not R.already:
+            x, y = self._to_px(getattr(a.settings, R.xk),
+                               getattr(a.settings, R.yk))
+            if x0 - 1 <= x <= x1 + 1 and y0 - 1 <= y <= y1 + 1:
+                self.create_oval(x - 6, y - 6, x + 6, y + 6, fill=c["acc"],
+                                 outline=c["surf"], width=2)
 
     def _boxed(self, x, y, text, anchor, fill, surf, font="MewHint",
                tags=()):
@@ -1638,127 +1752,157 @@ class _TargetChart(tk.Canvas):
         return tid
 
     def _draw_grey(self, R, c):
-        """Grey where the printer cannot print the line: below CTS (at the
-        highlighted temperature) and past its speed and pressure limits."""
+        """Grey outside the window, and where the fiber coils (below CTS)
+        on the highlighted line."""
         x0, y0, x1, y1 = self._plot()
-        vl, vh, pl, ph = self._ax
-        rg = R.ranges
+        xl, xh, yl, yh = self._ax
         grey = c["grey"]
-        sv_lo, sv_hi = rg["speed"][0] / 60.0, rg["speed"][1] / 60.0
-        sp_lo, sp_hi = (rg["pressure"][0] * PSI_TO_PA,
-                        rg["pressure"][1] * PSI_TO_PA)
+        bx, by = getattr(R.box, R.xk), getattr(R.box, R.yk)
 
-        def rect(va, vb, pa, pb):
-            va, vb = max(va, vl), min(vb, vh)
-            pa, pb = max(pa, pl), min(pb, ph)
-            if vb <= va or pb <= pa:
+        def rect(xa, xb, ya, yb):
+            xa, xb = max(xa, xl), min(xb, xh)
+            ya, yb = max(ya, yl), min(yb, yh)
+            if xb <= xa or yb <= ya:
                 return None
-            xa, ya = self._to_px(va, pb)
-            xb, yb = self._to_px(vb, pa)
-            self.create_rectangle(xa, ya, xb, yb, fill=grey, outline="")
-            return xa, ya, xb, yb
-        right = rect(sv_hi, vh, pl, ph)
-        rect(vl, sv_lo, pl, ph)
-        top = rect(vl, vh, sp_hi, ph)
-        rect(vl, vh, pl, sp_lo)
-        # the jet coils below CTS: CTS may lean with pressure once a flow
-        # hook is fitted, so it is a polygon, not a band
-        pts = []
-        for k in range(41):
-            p = pl + k / 40 * (ph - pl)
-            cts = R.tm.cts(max(p, 1e-9), R.hl_t, R.bore)
-            if cts is None:
-                continue
-            pts.append(self._to_px(min(max(cts, vl), vh), p))
-        coil_w = 0
-        if len(pts) >= 2:
-            poly = [self._to_px(vl, pl)] + pts + [self._to_px(vl, ph)]
-            self.create_polygon(*[q for xy in poly for q in xy], fill=grey,
-                                outline="")
-            coil_w = min(x for x, _y in pts) - x0
-            cx = min(x for x, _y in pts)
-            self.create_line(*[q for xy in pts for q in xy],
-                             fill=_mix(grey, c["hint"], 0.35))
-        # say what each grey is, where there is room
-        for text in ("fiber coils\n(below CTS)", "coils"):
-            tid = self.create_text(x0 + coil_w / 2, y0 + 8, anchor="n",
-                                   text=text, justify="center",
-                                   fill=c["hint"], font="MewHint")
+            pa, qa = self._to_px(xa, yb)
+            pb, qb = self._to_px(xb, ya)
+            self.create_rectangle(pa, qa, pb, qb, fill=grey, outline="")
+            return pa, qa, pb, qb
+        bands = [rect(bx[1], xh, yl, yh), rect(xl, bx[0], yl, yh),
+                 rect(xl, xh, by[1], yh), rect(xl, xh, yl, by[0])]
+        # the coil region, sampled on cells: CTS depends on pressure and
+        # temperature, so on some charts it is no band
+        hl = R.hl if R.hl is not None else getattr(R.now, R.lines)
+        nx, ny = 60, 36
+        cw, ch = (x1 - x0) / nx, (y1 - y0) / ny
+        coil = []
+        for j in range(ny):
+            run = None
+            for i in range(nx + 1):
+                hit = False
+                if i < nx:
+                    x, y = self._from_px(x0 + (i + 0.5) * cw,
+                                         y0 + (j + 0.5) * ch)
+                    s = self._settings(R, hl, x, y)
+                    if s.pressure > 0 and s.speed > 0:
+                        cts = R.tm.cts(s.pressure, s.temperature, R.bore)
+                        hit = cts is not None and s.speed < cts
+                if hit and run is None:
+                    run = i
+                elif not hit and run is not None:
+                    self.create_rectangle(x0 + run * cw, y0 + j * ch,
+                                          x0 + i * cw + 0.5,
+                                          y0 + (j + 1) * ch + 0.5,
+                                          fill=grey, outline="")
+                    coil.append((x0 + run * cw, y0 + j * ch, x0 + i * cw,
+                                 y0 + (j + 1) * ch))
+                    run = None
+        if coil:
+            ca = min(b[0] for b in coil)
+            cb = max(b[2] for b in coil)
+            ya = min(b[1] for b in coil)
+            yb = max(b[3] for b in coil)
+            for text in ("fiber coils\n(below CTS)", "coils"):
+                tid = self.create_text((ca + cb) / 2, ya + 8, anchor="n",
+                                       text=text, justify="center",
+                                       fill=c["hint"], font="MewHint")
+                bb = self.bbox(tid)
+                if bb and bb[2] - bb[0] <= cb - ca - 8 \
+                        and bb[3] - bb[1] <= yb - ya - 8:
+                    break
+                self.delete(tid)
+        # say what the widest window band is, where there is room
+        best = max((b for b in bands if b is not None),
+                   key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
+                   default=None)
+        if best is not None:
+            w, h = best[2] - best[0], best[3] - best[1]
+            text = "outside your\nwindow" if w < 140 else \
+                "outside your window"
+            tid = self.create_text((best[0] + best[2]) / 2,
+                                   (best[1] + best[3]) / 2, text=text,
+                                   justify="center", fill=c["hint"],
+                                   font="MewHint")
             bb = self.bbox(tid)
-            if bb and bb[2] - bb[0] <= coil_w - 8:
-                break
-            self.delete(tid)
-        if right is not None:
-            # at the band's foot: every line leaves through the top or the
-            # right edge, so the lines cross the band higher up
-            w = right[2] - right[0]
-            if w > 46:
-                self.create_text((right[0] + right[2]) / 2, y1 - 6,
-                                 anchor="s",
-                                 text="beyond\nyour\nprinter"
-                                 if w < 90 else "beyond your\nprinter",
-                                 justify="center", fill=c["hint"],
-                                 font="MewHint")
-        if top is not None and top[3] - top[1] > 30:
-            self.create_text((x0 + coil_w + (right[0] if right else x1)) / 2,
-                             (top[1] + top[3]) / 2,
-                             text="beyond your printer's pressure",
-                             fill=c["hint"], font="MewHint")
+            if not bb or bb[2] - bb[0] > w - 6 or bb[3] - bb[1] > h - 4:
+                self.delete(tid)
 
     def _draw_lines(self, R, c):
         x0, y0, x1, y1 = self._plot()
-        hl, now_t = R.hl_t, R.now.temperature
-        order = sorted(R.temps, key=lambda t: (abs(t - hl) < 1e-6,
-                                               abs(t - now_t) < 1e-6))
+        app = self.panel.app
+        hl, now_v = R.hl, getattr(R.now, R.lines)
+
+        def same(a, b):
+            return b is not None and _same_value(a, b)
+        order = sorted(R.lines_data, key=lambda L: (same(L.value, hl),
+                                                    same(L.value, now_v)))
         labels = []               # (edge, pos, text, colour, font)
-        for T in order:
-            is_hl = abs(T - hl) < 1e-6
-            is_now = abs(T - now_t) < 1e-6
+        for L in order:
+            is_hl, is_now = same(L.value, hl), same(L.value, now_v)
             colour = c["acc"] if is_hl else (c["fg"] if is_now
                                              else c["line"])
             width = 2.5 if is_hl else (1.75 if is_now else 1.25)
             pts = []
-            for v, p in self._line_pts(R, T):
-                x, y = self._to_px(v, p)
-                pts.append((v, p, x, y, self._ok(R, v, p, T)))
-            pts = self._clip_top(pts, y0)
-            if len(pts) < 2:
+            for x, s, ok in L.pts:
+                if s is None:
+                    continue
+                px, py = self._to_px(x, getattr(s, R.yk))
+                pts.append((x, getattr(s, R.yk), px, py, ok))
+            runs = self._clip(pts, y0, y1)
+            if not runs:
                 continue
-            self._lines.append((T, pts))
-            # one polyline per run of printable / not printable
-            run = [pts[0]]
-            for q in pts[1:]:
-                if q[4] != run[-1][4]:
-                    run.append(q)
-                    self._polyline(run, colour, width, run[0][4])
-                    run = [q]
-                else:
-                    run.append(q)
-            self._polyline(run, colour, width, run[0][4])
-            _v, _p, ex, ey, _ok = pts[-1]
-            text = "%s °C" % _g(T)
+            self._lines.append((L.value, [q for r in runs for q in r]))
+            for run in runs:
+                cur = [run[0]]
+                for q in run[1:]:
+                    if q[4] != cur[-1][4]:
+                        cur.append(q)
+                        self._polyline(cur, colour, width, cur[0][4])
+                        cur = [q]
+                    else:
+                        cur.append(q)
+                self._polyline(cur, colour, width, cur[0][4])
+            text = app._ft_fmt(R.lines, L.value)
             font = "MewSection" if is_hl else "MewHint"
-            if ey <= y0 + 0.5:
-                labels.append(("top", ex, text, colour, font))
+            last, first = runs[-1][-1], runs[0][0]
+            if last[3] <= y0 + 0.5:
+                labels.append(("top", last[2], text, colour, font))
+            elif last[2] >= x1 - 0.5:
+                labels.append(("right", last[3], text, colour, font))
+            elif first[3] <= y0 + 0.5:
+                labels.append(("top", first[2], text, colour, font))
             else:
-                labels.append(("right", ey, text, colour, font))
+                # leaves through the bottom: its name by its last point
+                self._boxed(last[2] + 4, last[3] - 4, text, "sw", colour,
+                            c["surf"], font=font)
         self._place_labels(labels, c)
 
     @staticmethod
-    def _clip_top(pts, y0):
-        """Cut a polyline where it leaves the plot through the top."""
-        out = []
-        for q in pts:
-            if q[3] >= y0:
-                out.append(q)
-                continue
-            if out:
-                a = out[-1]
-                t = (a[3] - y0) / (a[3] - q[3])
-                out.append((a[0] + t * (q[0] - a[0]), a[1] + t * (q[1] - a[1]),
-                            a[2] + t * (q[2] - a[2]), y0, a[4]))
-            break
-        return out
+    def _clip(pts, y0, y1):
+        """Runs of a polyline inside y0..y1 (px), cut where it crosses."""
+        runs, cur = [], []
+
+        def cut(a, b, yc):
+            t = (a[3] - yc) / (a[3] - b[3])
+            return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]),
+                    a[2] + t * (b[2] - a[2]), yc, a[4])
+        for i, q in enumerate(pts):
+            inside = y0 <= q[3] <= y1
+            if i and inside != (y0 <= pts[i - 1][3] <= y1):
+                p = pts[i - 1]
+                yc = y0 if (q[3] < y0 or p[3] < y0) else y1
+                e = cut(p, q, yc)
+                if inside:
+                    cur = [e]
+                else:
+                    cur.append(e)
+                    runs.append(cur)
+                    cur = []
+            if inside:
+                cur.append(q)
+        if len(cur) >= 2:
+            runs.append(cur)
+        return [r for r in runs if len(r) >= 2]
 
     def _polyline(self, run, colour, width, ok):
         if len(run) < 2:
@@ -1783,7 +1927,7 @@ class _TargetChart(tk.Canvas):
             bb = self.bbox(tid)
             w = (bb[2] - bb[0]) if bb else 30
             x = max(x, last + w / 2 + 6 if last > -1e9 else x)
-            x = min(x, x1 + self.PAD_R - w / 2 - 2)
+            x = min(x, x1 + self._pad_r - w / 2 - 2)
             self.coords(tid, x, y0 - 3)
             self.itemconfigure(tid, fill=colour)
             last = x + w / 2
@@ -1803,34 +1947,24 @@ class _TargetChart(tk.Canvas):
                              font=font)
 
     # -- the pointer ------------------------------------------------------ #
-    def _snap(self, x, y):
-        """(T, v, p, px, py) of the nearest line point within SNAP px, or
-        None. With a jet-lag target the point is that line's crossing with
-        the lag's speed."""
+    def _snap(self, px, py):
+        """(value, x, y, sx, sy) of the nearest line point within SNAP px,
+        or None."""
         best = None
-        for T, pts in self._lines:
+        for value, pts in self._lines:
             for a, b in zip(pts, pts[1:]):
                 dx, dy = b[2] - a[2], b[3] - a[3]
                 L = dx * dx + dy * dy
                 t = 0.0 if L == 0 else max(0.0, min(1.0, (
-                    (x - a[2]) * dx + (y - a[3]) * dy) / L))
-                px, py = a[2] + t * dx, a[3] + t * dy
-                dist = math.hypot(x - px, y - py)
+                    (px - a[2]) * dx + (py - a[3]) * dy) / L))
+                sx, sy = a[2] + t * dx, a[3] + t * dy
+                dist = math.hypot(px - sx, py - sy)
                 if best is None or dist < best[0]:
-                    best = (dist, T, a[0] + t * (b[0] - a[0]),
-                            a[1] + t * (b[1] - a[1]), px, py)
+                    best = (dist, value, a[0] + t * (b[0] - a[0]),
+                            a[1] + t * (b[1] - a[1]), sx, sy)
         if best is None or best[0] > self.SNAP:
             return None
-        _d, T, v, p, px, py = best
-        R = self._R
-        if R.lag is not None and R.lag_v is not None:
-            v = R.lag_v
-            s = R.tm.pressure_for(R.d, v, T, R.bore)
-            if s is None:
-                return None
-            p = s.pressure
-            px, py = self._to_px(v, p)
-        return T, v, p, px, py
+        return best[1:]
 
     def _readout(self, x, y, text, colour):
         """A small boxed note by the pointer, kept inside the chart."""
@@ -1851,49 +1985,49 @@ class _TargetChart(tk.Canvas):
     def _on_motion(self, e):
         R = self._R
         self.delete("hover")
-        if R is None or R.tm is None or self._ax is None:
+        if R is None or R.tm is None or self._ax is None or R.xr is None:
             return
         x0, y0, x1, y1 = self._plot()
         if not (x0 <= e.x <= x1 and y0 <= e.y <= y1):
             return
         c = self._colours()
         app = self.panel.app
-        vu, pu = gui_units.unit("speed"), gui_units.unit("pressure")
         hit = self._snap(e.x, e.y) if R.d is not None else None
         if hit is not None:
-            T, v, p, px, py = hit
-            self.create_oval(px - 6, py - 6, px + 6, py + 6, outline=c["acc"],
-                             width=2, tags="hover")
-            why = self._why_not(R, v, p, T)
-            text = "%s °C · %s %s · %s %s" % (
-                _g(T), _g(app._ft_v_show(v)), vu, _g(app._ft_p_show(p)), pu)
+            value, x, y, sx, sy = hit
+            self.create_oval(sx - 6, sy - 6, sx + 6, sy + 6,
+                             outline=c["acc"], width=2, tags="hover")
+            s = self._settings(R, value, x, y)
+            why = self._why_not(R, s)
+            text = app._ft_settings_text(s)
             text += ("\nCan't print: " + why) if why else "\nClick to pick"
-            self._readout(px, py, text, c["fg"])
+            self._readout(sx, sy, text, c["fg"])
             return
-        v, p = self._from_px(e.x, e.y)
-        head = "%s %s · %s %s" % (_g(app._ft_v_show(v)), vu,
-                                  _g(app._ft_p_show(p)), pu)
-        j = R.tm.jet(mew_target.Settings(p, v, R.hl_t, R.bore)) \
-            if v > 0 and p > 0 else None
+        x, y = self._from_px(e.x, e.y)
+        hl = R.hl if R.hl is not None else getattr(R.now, R.lines)
+        s = self._settings(R, hl, x, y)
+        head = "%s · %s" % (app._ft_fmt(R.xk, x), app._ft_fmt(R.yk, y))
+        j = R.tm.jet(s) if s.pressure > 0 and s.speed > 0 else None
         if j is None:
             text = head
         else:
-            why = self._why_not(R, v, p, R.hl_t)
-            text = "%s\n%s %s fiber at %s °C" % (
+            why = self._why_not(R, s)
+            text = "%s\n%s %s fiber at %s" % (
                 head, _g(app._ft_d_show(j.fiber_diameter)),
-                gui_units.unit("fiber_d"), _g(R.hl_t))
+                gui_units.unit("fiber_d"), app._ft_fmt(R.lines, hl))
             if why:
                 text += " · " + why
         self._readout(e.x, e.y, text, c["hint"])
 
     def _on_click(self, e):
         R = self._R
-        if R is None or R.tm is None or R.d is None or self._ax is None:
+        if R is None or R.tm is None or R.d is None or self._ax is None \
+                or R.xr is None:
             return
         hit = self._snap(e.x, e.y)
         if hit is None:
             return
-        T, v, p, _px, _py = hit
-        if self._why_not(R, v, p, T):
+        value, x, y, _sx, _sy = hit
+        if self._why_not(R, self._settings(R, value, x, y)):
             return
-        self.panel.pick(v, T)
+        self.panel.pick(value, x)

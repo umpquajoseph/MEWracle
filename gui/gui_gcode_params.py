@@ -108,6 +108,9 @@ PARAM_ROWS = (
     ("Placement", "Start angle", "start_angle", "deg", "any"),
     ("Placement", "Footprint angle", "footprint_angle", "deg", "any"),
     ("Turns", "Turnaround radius", "arc_radius_mult", "× spacing", "blank_nonneg"),
+    ("Turns", "Radius in mm", "arc_radius_abs", "", "bool"),
+    ("Turns", "Turnaround radius", "arc_radius_mm", "mm", "nonneg_mm"),
+    ("Turns", "Lead-in / lead-out", "pass_lead", "mm", "nonneg_mm"),
     ("Turns", "Arc segments", "arc_segments", "", "segments"),
     ("Turns", "Loop speed", "loop_speed", "mm/min", "blank_pos"),
     ("Turns", "Linking loops", "link_loops_on", "", "bool"),
@@ -137,6 +140,7 @@ LAYER_ROWS = (
     ("Placement", "Fiber angle", "angle", "deg", "any"),
     ("Placement", "Footprint angle", "footprint_angle", "deg", "any"),
     ("Turns", "Turnaround radius", "arc_radius_mult", "× spacing", "nonneg"),
+    ("Turns", "Lead-in / lead-out", "pass_lead", "mm", "nonneg_mm"),
     ("Turns", "Arc segments", "arc_segments", "", "segments"),
     ("Turns", "Loop speed", "loop_speed", "mm/min", "pos"),
     ("Turns", "Linking loops", "link_loops", "", "bool"),
@@ -255,6 +259,7 @@ _LAYER_KEY_OF = {"width": "width", "height": "height",
                  "start_angle": "angle", "footprint_angle": "footprint_angle",
                  "arc_radius_mult": "arc_radius_mult",
                  "arc_segments": "arc_segments", "loop_speed": "loop_speed",
+                 "pass_lead": "pass_lead",
                  "link_loops_on": "link_loops"}
 
 #: the designer variable a layer cell inherits from (angle is computed)
@@ -335,7 +340,16 @@ _TIPS = {
                     "from the toolpath itself. Up through the layers is "
                     "drawn from the side, bottom layer at the bottom.",
     "arc_radius_mult": "Corner-loop radius as a multiple of the fiber "
-                       "spacing. 0 = sharp turns.",
+                       "spacing. 0 = sharp turns. Greyed while Radius in mm "
+                       "is on.",
+    "arc_radius_abs": "Give the turnaround radius in mm instead of as a "
+                      "multiple of the fiber spacing, so it stays the same "
+                      "at any spacing. Switched on, it starts at the radius "
+                      "the multiple gave.",
+    "arc_radius_mm": "Corner-loop radius in mm. 0 = sharp turns.",
+    "pass_lead": "How far each pass runs straight on past the edge before "
+                 "its turnaround loop starts. The next pass starts the same "
+                 "distance out, so the jet turns off the part. 0 = off.",
     "loop_speed": "Feed rate for the corner loops. Blank = the print speed.",
     "link_loops_on": "A gentle lead-in loop at square corners, so the jet "
                      "rounds the corner off the part.",
@@ -1420,6 +1434,10 @@ class _GcodeParamsMixin:
             srcs += [x for c in range(st["n"]) for k in _GRADE_SOURCES
                      for x in (self.gce_scaf_vars[c].get(k),)
                      if isinstance(x, tk.Variable)]
+            # Radius in mm shows its row and greys the multiple
+            srcs += [x for c in range(st["n"])
+                     for x in (self.gce_scaf_vars[c].get("arc_radius_abs"),)
+                     if isinstance(x, tk.Variable)]
         elif st["mode"] == "layer":
             v = self.gce_scaf_vars[st["s"]]
             srcs = [x for x in v.values() if isinstance(x, tk.Variable)]
@@ -1587,6 +1605,14 @@ class _GcodeParamsMixin:
                     return f"{steps[k]:g}"
         if key == "link_loops":
             return bool(v["link_loops_on"].get())
+        if key == "arc_radius_mult" and self._abs_radius_on(v):
+            # a radius in mm, shown as the multiple of this layer's spacing
+            try:
+                step = float(self._gcl_override(s, layer, "stepover")
+                             or self._gcl_inherit(s, "stepover", layer))
+                return "%g" % round(float(v["arc_radius_mm"].get()) / step, 4)
+            except (ValueError, ZeroDivisionError, tk.TclError):
+                return ""
         if key == "loop_speed" and not v["loop_speed"].get().strip():
             return self._gcl_override(s, layer, "speed") or v["speed"].get()
         return str(v[_VAR_OF_LAYER.get(key, key)].get())
@@ -1904,8 +1930,10 @@ class _GcodeParamsMixin:
         grades its spacing."""
         on = any(self._gcp_grade_mode(self.gce_scaf_vars[c]) is not None
                  for c in range(n))
+        mm = any(self._abs_radius_on(self.gce_scaf_vars[c]) for c in range(n))
         return tuple(r for r in PARAM_ROWS
-                     if on or r[2] not in _GRADE_ROWS)
+                     if (on or r[2] not in _GRADE_ROWS)
+                     and (mm or r[2] != "arc_radius_mm"))
 
     def _gcp_current_raw(self, cell):
         """The value the cell stands for, as text (or bool)."""
@@ -2001,6 +2029,10 @@ class _GcodeParamsMixin:
             except (KeyError, tk.TclError):
                 return False
         try:
+            if st["mode"] == "scaffold" and key in ("arc_radius_mult",
+                                                    "arc_radius_mm"):
+                # the one of the two radii this scaffold does not use
+                return self._abs_radius_on(v) == (key == "arc_radius_mm")
             if key == "perimeter_travel_offset":
                 # no perimeter travel is written while it is off, so its
                 # distance would change nothing
@@ -2401,6 +2433,8 @@ class _GcodeParamsMixin:
             if bool(v[cell["key"]].get()) == value:
                 return False
             v[cell["key"]].set(value)
+            if cell["key"] == "arc_radius_abs":
+                self._seed_abs_radius(v)
             tog = getattr(self, "_toggle_link_loops", None)
             if tog is not None and "link_loops_auto_rb" in v:
                 try:

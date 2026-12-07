@@ -69,6 +69,21 @@ def _mm(x):
     return "%g" % round(float(x), 3)
 
 
+def _loop_reach(v, s):
+    """How far a scaffold's turnaround loops reach past its footprint, mm:
+    about two loop radii, plus the lead-in / lead-out that sets them off
+    the edge. The radius is in mm with Radius in mm on, else the multiple
+    of the spacing `s`. Raises ValueError on a value that does not read."""
+    abs_on = v.get("arc_radius_abs")
+    if abs_on is not None and abs_on.get():
+        radius = float(v["arc_radius_mm"].get() or 0.0)
+    else:
+        radius = float(v["arc_radius_mult"].get() or 1.5) * s
+    lead = v.get("pass_lead")
+    return 2.0 * radius + (float(lead.get() or 0.0) if lead is not None
+                           else 0.0)
+
+
 class _Key:
     """A stand-in node for `_gce_d_first_copy`: only `.key` is read."""
     def __init__(self, pid, g):
@@ -985,7 +1000,7 @@ class _GcodeDesignMixin:
             w, h = float(v["width"].get()), float(v["height"].get())
             d = float(v["diameter"].get())
             s = float(v["stepover"].get())
-            mult = float(v["arc_radius_mult"].get() or 1.5)
+            reach = _loop_reach(v, s)
         except (KeyError, ValueError, tk.TclError):
             self._gce_status("Scaffold 1's size does not read: fix it in "
                              "Parameters first.")
@@ -994,7 +1009,7 @@ class _GcodeDesignMixin:
         name = os.path.basename(self._gce_doc.get("path") or "") \
             or "Opened file"
         if place == "beside":
-            grow = 2.0 * mult * s
+            grow = reach
             sx, sy, sz = x1 + BESIDE_GAP_MM + grow, y0 + grow, z0
             said = ("Scaffold 1 is beside %s, %s mm clear of its fiber. "
                     % (name, _mm(BESIDE_GAP_MM)))
@@ -1098,11 +1113,10 @@ class _GcodeDesignMixin:
             sx, sy = float(v["start_x"].get()), float(v["start_y"].get())
             w, h = float(v["width"].get()), float(v["height"].get())
             s = float(v["stepover"].get())
-            mult = float(v["arc_radius_mult"].get() or 1.5)
+            grow = _loop_reach(v, s)
             turn = float(v["footprint_angle"].get() or 0.0)
         except (KeyError, ValueError, tk.TclError):
             return None
-        grow = 2.0 * mult * s
         cx, cy = sx + w / 2.0, sy + h / 2.0
         hx, hy = (w / 2.0, h / 2.0) if turn % 90.0 == 0.0 else \
             ((w * w + h * h) ** 0.5 / 2.0,) * 2

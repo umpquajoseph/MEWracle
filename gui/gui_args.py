@@ -167,9 +167,21 @@ class _ArgsMixin:
                 return (f"{label}Start Z is {val:g} mm, below the collector "
                         f"surface: the nozzle would be driven into it. Use 0 "
                         f"to print on the surface, or a positive height.")
-        if v["arc_radius_mult"].get().strip():
+        if self._abs_radius_on(v):
+            _, e = self._pos_float(v["arc_radius_mm"].get(),
+                                   label + "Turnaround radius (mm)",
+                                   allow_zero=True)
+            if e:
+                return e
+        elif v["arc_radius_mult"].get().strip():
             _, e = self._pos_float(v["arc_radius_mult"].get(),
                                    label + "Turnaround radius (x spacing)",
+                                   allow_zero=True)
+            if e:
+                return e
+        if "pass_lead" in v and str(v["pass_lead"].get()).strip():
+            _, e = self._pos_float(v["pass_lead"].get(),
+                                   label + "Lead-in / lead-out",
                                    allow_zero=True)
             if e:
                 return e
@@ -631,8 +643,13 @@ class _ArgsMixin:
                      "--start-z", v["start_z"].get().strip(),
                      "--start-angle", v["start_angle"].get().strip(),
                      "--arc-segments", v["arc_segments"].get().strip()]
-            if v["arc_radius_mult"].get().strip():
+            if self._abs_radius_on(v):
+                args += ["--arc-radius", v["arc_radius_mm"].get().strip()]
+            elif v["arc_radius_mult"].get().strip():
                 args += ["--arc-radius-mult", v["arc_radius_mult"].get().strip()]
+            lead = self._pass_lead(v)
+            if lead:                         # 0: omitted, byte-identical
+                args += ["--pass-lead", repr(lead)]
             if v["loop_speed"].get().strip():
                 args += ["--loop-speed", v["loop_speed"].get().strip()]
             if v["link_loops_on"].get():
@@ -753,6 +770,27 @@ class _ArgsMixin:
         args += self._plate_args()
         return args
 
+    @staticmethod
+    def _abs_radius_on(v):
+        """Whether this scaffold gives its turnaround radius in mm
+        (`arc_radius_mm`) rather than as a multiple of its spacing. A var
+        dict without the key (an older caller's) is the multiple."""
+        x = v.get("arc_radius_abs")
+        try:
+            return bool(x is not None and x.get())
+        except tk.TclError:
+            return False
+
+    @staticmethod
+    def _pass_lead(v):
+        """This scaffold's lead-in / lead-out in mm (0 when blank, absent or
+        not a number: the validator has already named a bad one)."""
+        x = v.get("pass_lead")
+        try:
+            return max(0.0, float(str(x.get()).strip() or 0.0)) if x else 0.0
+        except (ValueError, tk.TclError):
+            return 0.0
+
     def _scaffold_spec(self, i):
         """Scaffold i's fields as a JSON-ready dict for --scaffolds-json. Every
         value is already validated, so the float/int conversions are safe.
@@ -783,8 +821,13 @@ class _ArgsMixin:
                 fav = 0.0      # 0.0 fallback is belt-and-braces, never reached
             if fav:                          # omit the default so 0 stays byte-identical
                 spec["footprint_angle"] = fav
-        if v["arc_radius_mult"].get().strip():
+        if self._abs_radius_on(v):
+            spec["arc_radius"] = float(v["arc_radius_mm"].get())
+        elif v["arc_radius_mult"].get().strip():
             spec["arc_radius_mult"] = float(v["arc_radius_mult"].get())
+        lead = self._pass_lead(v)
+        if lead:                             # 0: omitted, byte-identical
+            spec["pass_lead"] = lead
         if v["loop_speed"].get().strip():
             spec["loop_speed"] = float(v["loop_speed"].get())
         if v["link_loops_on"].get():

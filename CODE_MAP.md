@@ -411,7 +411,7 @@ The `App` is composed in `gui/gcode_to_fibers_gui.py:41` from mixins; `_CoreMixi
   (`:1570`). **Footprint shapes:** `footprint_outline` (`:231`), `_polygon_is_convex` (`:269`),
   `_clip_segment_to_polygon` (`:318`), `_clip_segment_to_box` (`:175`, fast rect path), `_SHAPES`
   (`:213`). **Passes/serpentine:** `_layer_passes` (`:440`), `_orient_passes` (`:518`), `_flatten_passes`
-  (`:640`). **Turnarounds:** `_turn_circle` (`:763`), `_turn_points` (`:819`). **Linking loops:**
+  (`:640`; its `lead` is the per-pass lead-in / lead-out, `--pass-lead` / spec `pass_lead`, and a layer override `pass_lead` too). **Turnarounds:** `_turn_circle` (`:763`), `_turn_points` (`:819`); the radius is `--arc-radius-mult` x stepover, or `--arc-radius` / spec `arc_radius` in mm (GUI: `arc_radius_abs` + `arc_radius_mm`). **Linking loops:**
   `_link_loop_circle` (`:849`), `_link_loop_points` (`:930`), `_LINK_LOOP_MAX_REACH` (`:846`, the
   reach cap — a centre distance, never a radius, and never a branch), `_lead_in_chord` (`:1008`) +
   `_LEAD_IN_MIN_STRAIGHT` (`:964`), `_LOOP_GRAZE_SIN` (`:62`). **Patterns:**
@@ -1915,7 +1915,7 @@ Lite has **no** law keys, so a profile carrying one loads into Lite with the law
 a known parity gap.
 
 #### 2.11b Fiber target — `physics/mew_target.py` + `gui/gui_fiber_target.py`
-The inverse of the forward model: type a fibre diameter (and optionally a jet lag) and get the
+The inverse of the forward model: type a fibre diameter and get the
 process settings that make it. **`physics/mew_target.py`** is pure (no Tk) and holds NO physics of its
 own. `TargetModel` builds one `MEWModel` per needle bore (`dataclasses.replace(nozzle,
 inner_radius=)`) and log-bisects `MEWModel.solve` for each knob (`pressure_for`, `speed_for`,
@@ -1924,18 +1924,24 @@ form is deliberate: a `mew_lawlang` user law replaces the closed form, and the i
 it. Every answer is put back through `solve` before it is returned, so a solved point gives the
 target by construction (`TOLERANCE`). `curve` / `grid` feed the map. `NEEDLE_GAUGES` are NOMINAL
 regular-wall bores, not measured ones. `Ranges.why_outside` names the knob a setting breaks.
+`line` is the target with one knob held, a second swept and the third solved (`AXES` names the
+three ways: temperature, pressure or speed lines), returning the stretches inside a window of
+settings (`Ranges`) that print straight, their ends bisected. `reach` explains a target with none:
+the thinnest / thickest straight fibre the window makes and each single bound that, moved, reaches it.
 
 **`gui/gui_fiber_target.py`** is the panel, ONE class (`FiberTargetPanel`) drawn in two places: the
 Physics page card `target` (`_ft_build_physics_card`, called from `gui/gui_pages.py` after the Fiber
 diameter card; summary `_summary_phys_target`) and the G-code window's ribbon tool Modify ▸ Fiber
 target, on the 3-axis set (`gui/gui_gcode_design.py`) and the 4-axis set (`gui/gui_gcode_collector.py`),
-opening `_ft_open_cad` in the floating edit box. Solve for moves one knob (pressure, speed, or
-temperature); the other two are HELD at the value typed in their Hold field, or where they are now
-when it is blank (`_ft_holds`, `_ft_solve`). A click on a chart line types its speed and
-temperature into those fields and solves the pressure, so no hidden picked state exists. The map: a
-speed × pressure field of the resulting diameter for the chosen needle, diverging around the
-target, hatched where the jet coils (below CTS) or where the printer can't go. Temperature is greyed
-until viscosity AND Ea are no longer "default" (`_cal_origin`). Apply writes `sim_pressure` (psi),
+opening `_ft_open_cad` in the floating edit box. The researcher types the fibre, a WINDOW (a
+min and max per pressure, temperature and speed; blank = the printer's process limit, cut to it
+when wider: `_ft_window`) and which setting the LINES hold (`st["lines"]`). `_ft_solve` draws one
+line per round held value in the window (`_ft_line_values`, memoised `_ft_line`) and one row per
+line under the chart with its spans. The answer is a pick (`st["pick"]`, set by a row or a click on
+a solid line) or `_ft_default`: keep the speed, nearest temperature, pressure follows; the speed
+moves only when no temperature in the window works, and then only to the nearest speed that does. The chart
+(`_TargetChart`) spans the window plus a margin, greys outside it and where the jet coils (below CTS,
+sampled on cells at the highlighted line), and cuts the y axis down to the lines (`_ft_cut_y`). Apply writes `sim_pressure` (psi),
 temperature / bore if changed, and speed to the chosen scaffolds of the G-code window's own design;
 Put back restores them. Every scaffold in scope gets the answer's speed. On a mandrel each
 scaffold is a tube and its Speed row is the deposition-surface speed the laws take, so the panel

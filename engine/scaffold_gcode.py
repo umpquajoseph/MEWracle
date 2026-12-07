@@ -799,7 +799,8 @@ def _wave_pass(a, b, table, period, tangent, pin_tips=True):
 
 
 def _flatten_passes(passes, arc_radius, arc_segments, pitch, g2g3=False,
-                    pattern=None, vflip=False, layer_dir=None, arc_scale=None):
+                    pattern=None, vflip=False, layer_dir=None, arc_scale=None,
+                    lead=0.0):
     """Flatten a serpentine pass list into one continuous point list, joining
     each pass to the next with a rounded U-turn (the layer is one fiber).
 
@@ -827,7 +828,16 @@ def _flatten_passes(passes, arc_radius, arc_segments, pitch, g2g3=False,
     `arc_scale` (a graded layer, whose pass spacing changes across it) sizes
     each turnaround from the gap it actually joins: radius `arc_scale` times
     the perpendicular gap between the two passes, which is also the pitch its
-    grazing test uses. None keeps one `arc_radius` and `pitch` for the layer."""
+    grazing test uses. None keeps one `arc_radius` and `pitch` for the layer.
+
+    `lead` (mm, the lead-in / lead-out) runs every pass that many mm straight
+    on past its end before its turnaround starts, and starts the next pass
+    the same distance early, so the loop sits `lead` further off the part and
+    the jet turns there. Both straight runs are deposition (print speed); the
+    loop between them joins the two extended ends exactly as it would join
+    the pass ends. Only the turnarounds INSIDE a layer get one: a layer's
+    first entry and last exit, where the layer-change link and its loop
+    attach, are untouched. 0 (the default) is byte-identical."""
     passes = _orient_passes(passes, start_flip=vflip)   # join nearest endpoints
 
     # `pattern` (table, wavelength, spacing) waves each straight pass via _wave_pass,
@@ -856,6 +866,18 @@ def _flatten_passes(passes, arc_radius, arc_segments, pitch, g2g3=False,
         if k + 1 < len(passes):
             b_eff = wp[-1]                       # wavy end of this pass
             a_next = wpasses[k + 1][0]           # wavy start of the next pass
+            a_land = None
+            if lead > 0.0:
+                # lead-out: straight on along this pass; lead-in: the next
+                # pass starts `lead` back along its own direction. The loop
+                # below then joins the two extended ends.
+                ux, uy = _unit(b[0] - a[0], b[1] - a[1])
+                na, nb = passes[k + 1]
+                nx, ny = _unit(nb[0] - na[0], nb[1] - na[1])
+                b_eff = (b_eff[0] + lead * ux, b_eff[1] + lead * uy)
+                pts.append((b_eff[0], b_eff[1], False, None))
+                a_land = a_next
+                a_next = (a_next[0] - lead * nx, a_next[1] - lead * ny)
             chord = math.hypot(a_next[0] - b_eff[0], a_next[1] - b_eff[1])
             if arc_scale is not None:
                 # this turn's own gap: the next pass's distance off this
@@ -908,6 +930,9 @@ def _flatten_passes(passes, arc_radius, arc_segments, pitch, g2g3=False,
                 # arc points, the whole straight connector) -> loop speed. Skipped
                 # in g2g3 mode, where the arc point above already IS a_next.
                 pts.append((a_next[0], a_next[1], True, None))
+            if a_land is not None:
+                # the lead-in: straight into the next pass, at print speed
+                pts.append((a_land[0], a_land[1], False, None))
     return pts
 
 
@@ -1247,7 +1272,7 @@ def _emit_one_scaffold(lines, current_f, fmt, *, width, height, stepover, rotati
                        layer_overrides=None, perimeter_travel=False,
                        perimeter_travel_offset=1.0, perimeter_obstacles=None,
                        lead_in_from=(0.0, 0.0), extent_out=None,
-                       stepover_end=None, grade_angle=0.0):
+                       stepover_end=None, grade_angle=0.0, pass_lead=0.0):
     """Append one scaffold's G0/G1 moves to `lines` and return
     `(current_f, prev_exit)`.
 
@@ -1658,7 +1683,8 @@ def _emit_one_scaffold(lines, current_f, fmt, *, width, height, stepover, rotati
                 pts = _flatten_passes(passes, layer_arc, arc_segments,
                                       layer_stepover, g2g3=g2g3, pattern=pattern,
                                       vflip=vflip, layer_dir=layer_dir,
-                                      arc_scale=arc_scale)
+                                      arc_scale=arc_scale,
+                                      lead=lo.get("pass_lead", pass_lead))
                 candidates.append(pts)
                 candidates.append(_reverse_path(pts))
         if not candidates:
@@ -2121,6 +2147,11 @@ def _validate_scaffold_params(p, label):
     # count under 2 makes it a spike; both were written without complaint.
     if p.get("arc_radius") is not None and p["arc_radius"] < 0:
         raise ValueError(f"{label} turnaround radius must not be negative")
+    pl = p.get("pass_lead", 0.0)
+    if not (isinstance(pl, (int, float)) and not isinstance(pl, bool)
+            and math.isfinite(pl) and pl >= 0):
+        raise ValueError(
+            f"{label} lead-in / lead-out must be a non-negative number of mm")
     if not p.get("g2g3") and int(p.get("arc_segments", 8)) < 2:
         raise ValueError(f"{label} arc segments must be at least 2")
     ap = p.get("angle_pattern")
@@ -2457,7 +2488,7 @@ def generate_scaffold_gcode(width, height, stepover, rotation, fiber_diameter,
                             stack_layers=True, perimeter_travel=False,
                             perimeter_travel_offset=1.0,
                             lead_in_from=(0.0, 0.0),
-                            stepover_end=None, grade_angle=0.0):
+                            stepover_end=None, grade_angle=0.0, pass_lead=0.0):
     """Return MEW scaffold G-code (str) for a SINGLE scaffold -- a thin wrapper
     over `generate_multi_scaffold_gcode` with a one-scaffold list.
 
@@ -2468,6 +2499,10 @@ def generate_scaffold_gcode(width, height, stepover, rotation, fiber_diameter,
 
     arc_radius: radius of the ballooning turnaround loops (default 1.5 * stepover,
       wider than the pass pitch); 0 gives straight connectors.
+    pass_lead: the lead-in / lead-out, mm. Every pass runs this far straight on
+      past its end before its turnaround loop, and the next pass starts this
+      far early, so the loop sits off the part. 0 (default) is byte-identical.
+      See `_flatten_passes`.
     loop_speed: feedrate (mm/min) for those links only; None inherits `speed`,
       which the stabilization scaffold always runs at anyway.
     g2g3: emit each turnaround as one true G2/G3 arc rather than a fan of G1
@@ -2510,6 +2545,8 @@ def generate_scaffold_gcode(width, height, stepover, rotation, fiber_diameter,
         perimeter_travel=perimeter_travel,
         perimeter_travel_offset=perimeter_travel_offset,
         stepover_end=stepover_end, grade_angle=grade_angle)
+    if pass_lead:                    # absent at 0: the dict stays as it was
+        scaffold["pass_lead"] = pass_lead
     return generate_multi_scaffold_gcode(
         [scaffold], precision=precision, stabilization=stabilization,
         plate_extent=plate_extent, exit_margin=exit_margin,
@@ -2530,7 +2567,7 @@ LAYER_OVERRIDE_KEYS = {
     "loop_speed": float, "start_x": float, "start_y": float,
     "start_z": float, "angle": float, "footprint_angle": float,
     "arc_radius_mult": float, "arc_segments": int, "link_loops": bool,
-    "stepover_end": float, "grade_angle": float,
+    "stepover_end": float, "grade_angle": float, "pass_lead": float,
 }
 _LAYER_OVERRIDE_POSITIVE = ("width", "height", "stepover", "speed",
                             "loop_speed", "stepover_end")
@@ -2570,7 +2607,7 @@ def parse_layer_overrides(raw, layers=None):
                 raise ValueError(f"layer {li + 1} {k}: must be finite")
             if k in _LAYER_OVERRIDE_POSITIVE and val <= 0:
                 raise ValueError(f"layer {li + 1} {k}: must be positive")
-            if k == "arc_radius_mult" and val < 0:
+            if k in ("arc_radius_mult", "pass_lead") and val < 0:
                 raise ValueError(f"layer {li + 1} {k}: must not be negative")
             if k == "arc_segments" and val < 2:
                 raise ValueError(f"layer {li + 1} {k}: must be at least 2")
@@ -2583,12 +2620,16 @@ def parse_layer_overrides(raw, layers=None):
 def _scaffold_from_spec(spec):
     """Turn one JSON scaffold spec (GUI / external schema) into the keyword dict
     `_emit_one_scaffold` expects. `arc_radius_mult` is resolved against this
-    scaffold's own stepover (absent -> None -> the 1.5 * stepover default); every
+    scaffold's own stepover (absent -> None -> the 1.5 * stepover default);
+    `arc_radius` (mm) instead sets the turnaround radius absolutely and wins
+    over it. `pass_lead` (mm) is the lead-in / lead-out, absent = 0. Every
     other field passes through, with sensible fallbacks for the optional ones."""
     stepover = spec["stepover"]
     arc_radius = (spec["arc_radius_mult"] * stepover
                   if spec.get("arc_radius_mult") is not None else None)
-    return dict(
+    if spec.get("arc_radius") is not None:
+        arc_radius = spec["arc_radius"]
+    out = dict(
         width=spec["width"], height=spec["height"], stepover=stepover,
         rotation=spec["rotation"], fiber_diameter=spec["fiber_diameter"],
         layers=spec["layers"], speed=spec["speed"],
@@ -2617,6 +2658,9 @@ def _scaffold_from_spec(spec):
         grade_angle=spec.get("grade_angle", 0.0),
         layer_overrides=parse_layer_overrides(spec.get("layer_overrides"),
                                               spec["layers"]))
+    if spec.get("pass_lead"):        # absent at 0: the dict stays as it was
+        out["pass_lead"] = spec["pass_lead"]
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -7599,6 +7643,18 @@ def _main(argv=None):
                          "Scaling with stepover keeps the loops sane at any pore "
                          "size -- a fixed mm radius makes giant overlapping loops "
                          "at tight stepovers. 0 = straight connectors")
+    ap.add_argument("--arc-radius", type=float, default=None,
+                    help="the turnaround loop radius in mm, set absolutely "
+                         "instead of as a multiple of the stepover; wins over "
+                         "--arc-radius-mult. 0 = straight connectors. In "
+                         "--scaffolds-json mode each scaffold carries its own "
+                         "'arc_radius'")
+    ap.add_argument("--pass-lead", type=float, default=0.0,
+                    help="lead-in / lead-out, mm: every pass runs this far "
+                         "straight on past its end before its turnaround "
+                         "loop, and the next pass starts this far early "
+                         "(default: 0 = off). In --scaffolds-json mode each "
+                         "scaffold carries its own 'pass_lead'")
     ap.add_argument("--arc-segments", type=int, default=8,
                     help="line segments per half-turn of arc (default: 8). "
                          "Ignored when --g2g3-arcs is set (real arcs need no "
@@ -8268,6 +8324,12 @@ def _main(argv=None):
     # into huge overlapping loops at tight stepovers). A multiplier of 0 -> a 0mm
     # radius -> straight connectors.
     arc_radius = args.arc_radius_mult * args.stepover
+    if args.arc_radius is not None:      # the radius in mm, set absolutely
+        if args.arc_radius < 0:
+            ap.error("--arc-radius must not be negative")
+        arc_radius = args.arc_radius
+    if args.pass_lead < 0 or not math.isfinite(args.pass_lead):
+        ap.error("--pass-lead must be a non-negative number of mm")
 
     try:
         angle_pattern = parse_angle_pattern(args.angle_pattern)
@@ -8438,6 +8500,7 @@ def _main(argv=None):
                 perimeter_travel=args.perimeter_travel,
                 perimeter_travel_offset=args.perimeter_travel_offset,
                 stepover_end=args.stepover_end, grade_angle=args.grade_angle,
+                pass_lead=args.pass_lead,
                 lead_in_from=(-args.origin_offset[0], -args.origin_offset[1]))
     except (ValueError, KeyError, TypeError) as exc:
         ap.error(str(exc))
