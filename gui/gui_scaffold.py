@@ -211,7 +211,7 @@ class _ScaffoldMixin:
             "link_loop_travel": tk.BooleanVar(value=False),
             # perimeter travel: route every automatic travel along the
             # scaffold's outline, `perimeter_travel_offset` mm clear of it
-            "perimeter_travel": tk.BooleanVar(value=False),
+            "perimeter_travel": tk.BooleanVar(value=True),
             "perimeter_travel_offset": tk.StringVar(value="1"),
         }]
         for i in range(1, 5):
@@ -1344,7 +1344,7 @@ class _ScaffoldMixin:
             # travel-arrival loops: the hop between two layers that do not share
             # a free end is deposited fiber too.
             "link_loop_travel": tk.BooleanVar(value=False),
-            "perimeter_travel": tk.BooleanVar(value=False),
+            "perimeter_travel": tk.BooleanVar(value=True),
             "perimeter_travel_offset": tk.StringVar(value="1"),
         }
 
