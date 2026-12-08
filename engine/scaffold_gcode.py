@@ -1405,6 +1405,9 @@ def _emit_one_scaffold(lines, current_f, fmt, *, width, height, stepover, rotati
     # for its perimeter lane. None unless the perimeter option or the caller's
     # `extent_out` needs them, so every other print pays nothing.
     perim_on = bool(perimeter_travel)
+    # Only their convex hull is ever used, so they are folded into it every
+    # 20000 points and at the last layer: the hull of a hull plus new points is the hull of all of
+    # them, and a large print does not hold every point it laid.
     perim_pts = [] if (perim_on or extent_out is not None) else None
     # heading (unit vector) at the previous layer's exit, so a linking loop can
     # match its lead-in to where the head was actually travelling. None until the
@@ -1970,6 +1973,8 @@ def _emit_one_scaffold(lines, current_f, fmt, *, width, height, stepover, rotati
                     deposited_bbox[3] = max(deposited_bbox[3], ay)
         if perim_pts is not None:
             perim_pts.extend(_layer_extent(pts))
+            if len(perim_pts) > 20000 or i == layers - 1:
+                perim_pts[:] = ptravel.convex_hull(perim_pts)
         prev_exit = (pts[-1][0] + ox, pts[-1][1] + oy)
         # exact local exit for the NEXT layer's selection key (no ox round-trip),
         # so within-scaffold ties stay position-independent.
@@ -2249,19 +2254,54 @@ def _validate_scaffold_params(p, label):
                     f"{label} {key} must be a non-negative number")
 
 
+def _exit_piece(extent, fiber_diameter, offset):
+    """(hull points, clearance) of one printed piece for the end-of-print exit:
+    the hull of everything it deposited, kept `offset` mm clear of the fibre's
+    edge (half a fibre past its centreline), or gcode_exit.EXIT_CLEARANCE when
+    the print sets no offset. The hull alone is kept, so a large print does not
+    hold every point until the exit."""
+    off = float(offset) if offset and offset > 0 else gcode_exit.EXIT_CLEARANCE
+    return (ptravel.convex_hull(extent) if extent else [],
+            off + 0.5 * float(fiber_diameter))
+
+
 def _laid_lane(sc, extent, travel_offset, box):
-    """The lane polygon a scaffold that is laid becomes for the travel that
-    follows: its perimeter lane when it asked for one (`extent` is every point
-    it deposited), else its box (x0, x1, y0, y1) grown by the array travel
-    offset, which is how the older router sees it."""
-    if sc.get("perimeter_travel", False) and extent:
-        lane = ptravel.lane_polygon(
-            extent, float(sc.get("perimeter_travel_offset", 1.0))
-            + 0.5 * sc["fiber_diameter"])
+    """The lane polygon a laid scaffold is for the perimeter travel that
+    routes round it: the hull of every point it deposited (`extent`: wave
+    overhang, turnarounds and loops included) grown by its own perimeter
+    offset when it asked for perimeter travel, else by the array travel
+    offset, or gcode_exit.EXIT_CLEARANCE when that is 0 -- always plus half a
+    fibre. Its box (x0, x1, y0, y1) grown by the travel offset only when it
+    deposited nothing."""
+    if extent:
+        if sc.get("perimeter_travel", False):
+            off = float(sc.get("perimeter_travel_offset", 1.0))
+        else:
+            off = (travel_offset if travel_offset > 0
+                   else gcode_exit.EXIT_CLEARANCE)
+        lane = ptravel.lane_polygon(extent, off + 0.5 * sc["fiber_diameter"])
         if lane is not None:
             return lane
     x0, x1, y0, y1 = box
     return ptravel.box_polygon((x0, y0, x1, y1), max(0.0, travel_offset))
+
+
+def _planned_lane(sc, fmt, travel_offset):
+    """The lane scaffold `sc` will have once laid (`_laid_lane`), found before
+    it is printed by laying it once into a scratch list, so a perimeter-travel
+    hop can keep clear of a scaffold still to come. Its line marks are not
+    recorded."""
+    global _LINE_MARKS
+    saved, _LINE_MARKS = _LINE_MARKS, None
+    try:
+        extent = []
+        _emit_one_scaffold([], None, fmt, prev_exit=None, extent_out=extent,
+                           **sc)
+    finally:
+        _LINE_MARKS = saved
+    box = (sc["start_x"], sc["start_x"] + sc["width"],
+           sc["start_y"], sc["start_y"] + sc["height"])
+    return _laid_lane(sc, extent, travel_offset, box)
 
 
 def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
@@ -2311,6 +2351,9 @@ def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
     lines = ["G21", "G90"]
     current_f = None        # feedrate in effect; None until the first F is emitted
     prev_exit = None        # last (x,y) laid down, threaded for travel minimising
+    # every printed piece as (hull of its deposited points, clearance): what the
+    # end-of-print exit must stay off (gcode_exit.plate_exit_route)
+    exit_pieces = []
 
     # Lead-in over the build plate: the first scaffold move is a G0 from machine
     # home up to the first point at print height, and rising diagonally from z=0
@@ -2336,6 +2379,7 @@ def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
     # regardless of the main pattern, so the base stays a predictable square.
     # Its footprint, position, stepover, fiber diameter, layers and arc radius
     # are its own.
+    pad_lane = None
     if stabilization is not None:
         if min(stabilization["width"], stabilization["height"]) <= 0:
             raise ValueError("stabilization width and height must be positive")
@@ -2346,6 +2390,7 @@ def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
         if stabilization["layers"] < 1:
             raise ValueError("stabilization layers must be at least 1")
         _mark(lines, "group", group=0)
+        stab_extent = []
         current_f, prev_exit = _emit_one_scaffold(
             lines, current_f, fmt, speed=scaffolds[0]["speed"], rotation=90.0,
             start_angle=0.0, arc_segments=scaffolds[0].get("arc_segments", 8),
@@ -2359,8 +2404,22 @@ def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
             perimeter_travel=scaffolds[0].get("perimeter_travel", False),
             perimeter_travel_offset=scaffolds[0].get(
                 "perimeter_travel_offset", 1.0),
-            lead_in_from=lead_in_from,
+            lead_in_from=lead_in_from, extent_out=stab_extent,
             **stabilization)
+        # hulled once: the exit piece and the lane below hull it again,
+        # which is the same hull and costs almost nothing
+        stab_extent = ptravel.convex_hull(stab_extent) if stab_extent else []
+        exit_pieces.append(_exit_piece(stab_extent,
+                                       stabilization["fiber_diameter"],
+                                       travel_offset))
+        # the base is laid: a perimeter-travel hop between later scaffolds
+        # keeps clear of it too (the base -> scaffold 1 join stays continuous)
+        pad_lane = ptravel.lane_polygon(
+            stab_extent, float(scaffolds[0].get("perimeter_travel_offset", 1.0)
+                               if scaffolds[0].get("perimeter_travel", False)
+                               else (travel_offset if travel_offset > 0
+                                     else gcode_exit.EXIT_CLEARANCE))
+            + 0.5 * stabilization["fiber_diameter"])
 
     # Footprints (x0, y0, x1, y1) of every scaffold, so transitions AND the
     # end-of-print exit can route AROUND the exclusion zones instead of cutting
@@ -2379,14 +2438,23 @@ def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
     # the lane of every scaffold laid so far (perimeter travel's obstacles): its
     # own perimeter lane when it asked for one, else its box grown by the array
     # travel offset, which is what the older router treats it as
-    laid_lanes = []
+    laid_lanes = [pad_lane] if pad_lane is not None else []
+    # ...and the lane each scaffold WILL have, so a perimeter-travel hop also
+    # keeps clear of the scaffolds still to come: a hop laid where a later one
+    # is printed would end up under it. Found only when such a hop exists.
+    # A hop into scaffold i keeps clear of scaffolds i+1 on, so scaffold j's
+    # lane is needed only when one before it routes its hop.
+    planned = [None] * len(scaffolds)
+    for j in range(1, len(scaffolds)):
+        if any(sc.get("perimeter_travel", False) for sc in scaffolds[:j]):
+            planned[j] = _planned_lane(scaffolds[j], fmt, travel_offset)
     for i, sc in enumerate(scaffolds):
         _validate_scaffold_params(sc, f"scaffold {i + 1}")
         # the travel into a scaffold belongs to it (its entry), so the mark
         # goes before the offset run and route below
         _mark(lines, "group", group=i + (stabilization is not None))
         sc_perim = bool(sc.get("perimeter_travel", False))
-        sc_extent = [] if sc_perim else None
+        sc_extent = []
         # PERIMETER TRAVEL into a scaffold that follows another: the whole route
         # (out to the lane of the one it leaves, round every lane laid so far,
         # in to its entry) is run by `_emit_one_scaffold`, because the lane of
@@ -2413,54 +2481,30 @@ def generate_multi_scaffold_gcode(scaffolds, *, precision=4, stabilization=None,
                 prev_exit = (wx, wy)
         current_f, prev_exit = _emit_one_scaffold(
             lines, current_f, fmt, prev_exit=prev_exit, extent_out=sc_extent,
-            perimeter_obstacles=list(laid_lanes) if routed else None,
+            perimeter_obstacles=(list(laid_lanes)
+                                 + [ln for ln in planned[i + 1:] if ln]
+                                 if routed else None),
             lead_in_from=lead_in_from, **sc)
         prev_box = (sc["start_x"], sc["start_x"] + sc["width"],
                     sc["start_y"], sc["start_y"] + sc["height"])
+        sc_extent = ptravel.convex_hull(sc_extent) if sc_extent else []
         laid_lanes.append(_laid_lane(sc, sc_extent, travel_offset, prev_box))
+        exit_pieces.append(_exit_piece(
+            sc_extent, sc["fiber_diameter"],
+            sc.get("perimeter_travel_offset", 1.0) if sc_perim
+            else travel_offset))
 
     # --- end-of-print exit -------------------------------------------------- #
     # Park the nozzle off the part so the polymer that keeps flowing after the
-    # last move trails off the print instead of collecting on top of it.
-    # plate_exit_point heads outward off the part (away from the true FOOTPRINT
-    # centre -- not the move bbox, which the origin lead-in would skew) toward the
-    # nearest PLATE edge that still has room, so the exit can never reverse back
-    # across the print. The route to it goes AROUND every scaffold footprint, so the
-    # dragged exit fibre never crosses a finished scaffold. Z stays modal (top print
-    # height).
+    # last move trails off the print instead of collecting on top of it. The
+    # route steps out of the scaffold just finished by the shortest way, then
+    # goes round every printed piece -- each its deposited hull, wave overhang
+    # and turnarounds included, grown by its clearance -- to a point past the
+    # plate edge (gcode_exit.plate_exit_route). Z stays modal (top print height).
     if plate_extent is not None and prev_exit is not None and boxes:
         _mark(lines, "exit")
-        pxmin = min(b[0] for b in boxes)
-        pymin = min(b[1] for b in boxes)
-        pxmax = max(b[2] for b in boxes)
-        pymax = max(b[3] for b in boxes)
-        goal = gcode_exit.plate_exit_point(
-            prev_exit[0], prev_exit[1], (pxmin, pxmax, pymin, pymax),
-            plate_extent, bounds=None, margin=exit_margin)
-        start = prev_exit
-        last = scaffolds[-1]
-        if last.get("perimeter_travel", False) and laid_lanes:
-            # PERIMETER TRAVEL out: from the last scaffold's lane, round every
-            # lane, to the exit point. No route -> the older exit below.
-            way = ptravel.plan(start, goal, laid_lanes)
-            if way is not None:
-                for wx, wy in way:
-                    lines.append(f"G0 X{fmt(wx)} Y{fmt(wy)}")
-                return "\n".join(lines) + "\n"
-        # With a travel offset the exclusion zones are grown, so step the nozzle
-        # clear of the last scaffold first -- otherwise the router's start would
-        # sit inside an expanded zone and it couldn't plan a route.
-        if travel_offset > 0 and prev_box is not None:
-            xmin, xmax, ymin, ymax = prev_box
-            bx, by, _edge = gcode_exit.outward_edge_exit(
-                prev_exit[0], prev_exit[1], (xmin + xmax) / 2.0,
-                (ymin + ymax) / 2.0, xmin, xmax, ymin, ymax, margin=travel_offset)
-            lines.append(f"G0 X{fmt(bx)} Y{fmt(by)}")
-            start = (bx, by)
-        # route around the footprints (grown by travel_offset; 0 -> a direct hop
-        # to the goal, which plate_exit_point already chose to clear the part)
-        for wx, wy in array_travel.plan_exit_travel(
-                start, goal, boxes, max(0.0, travel_offset)):
+        for wx, wy in gcode_exit.plate_exit_route(
+                prev_exit, exit_pieces, plate_extent, margin=exit_margin):
             lines.append(f"G0 X{fmt(wx)} Y{fmt(wy)}")
 
     # No M30 footer. Klipper wires M28/M29/M30 to one error handler, so M30

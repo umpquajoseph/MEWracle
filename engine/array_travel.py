@@ -171,6 +171,13 @@ def plan_exit_travel(start, exit_point, footprints, margin):
     return _route(start, exit_point, rects) or [exit_point]
 
 
+def route_around(start, goal, rects):
+    """`_route` for a caller that has its exclusion zones already: the
+    waypoints after `start` to `goal` round the (x0, y0, x1, y1) `rects`, or []
+    when there is no open route. gcode_exit's fallback exit uses it."""
+    return _route(start, goal, rects)
+
+
 def _route(start, goal, rects):
     """Shortest travel waypoints from `start` to `goal` that cross no rectangle's
     interior, via a visibility graph over the rectangle corners solved with

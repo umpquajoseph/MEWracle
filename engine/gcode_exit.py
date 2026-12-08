@@ -10,18 +10,34 @@ that trailing flow piles up on top of the scaffold and ruins it. The fix is to
 end every program with one extra travel that carries the nozzle clear of the
 part, so the trailing polymer lands OFF it.
 
-This module is pure geometry -- it picks the exit POINT; the scaffold generator
-emits the move and routes around the footprints (see scaffold_gcode's end-of-
-print exit, which uses `plate_exit_point` for the goal and `outward_edge_exit`
-to step clear of a finished scaffold). The plate footprint and machine envelope
-are passed as (x0, x1, y0, y1) extents (a circular plate passes its bounding
-square, positioned from the plate centre -- the same convention
-gcode_to_fibers.py renders the plate slab with). No tuning is needed.
+`plate_exit_route` is the ONE route every flat-collector exit takes (the
+scaffold generator's and the calibration prints'). It sees each printed piece
+as the convex hull of every point it deposited, grown by a clearance into a
+lane (perimeter_travel's lane), so a wave, a turnaround or a linking loop that
+spills past the nominal footprint is inside it. From the finish it steps out of
+the piece the head is standing on by the shortest way, then routes round every
+lane to `plate_exit_point`. A bounding box is not enough: a 10 mm round
+scaffold with a +/-2 mm wave reaches 2 mm past its box, and a finish on the
+circle's edge faced a plate edge straight across the scaffold.
 
-No third-party dependencies, so it imports anywhere in the toolchain.
+The plate footprint and machine envelope are passed as (x0, x1, y0, y1)
+extents (a circular plate passes its bounding square, positioned from the
+plate centre -- the same convention gcode_to_fibers.py renders the plate slab
+with). No tuning is needed.
+
+Standard library and this toolchain's own pure-geometry routers only, so it
+imports anywhere in the toolchain.
 """
 
+import array_travel
+import perimeter_travel as ptravel
+
 DEFAULT_MARGIN = 5.0        # mm past the plate edge the nozzle is sent
+
+#: mm the exit keeps from the outermost printed fibre when the print sets no
+#: travel offset of its own. The perimeter travel's default distance from the
+#: part, which the calibration prints' exit already used.
+EXIT_CLEARANCE = 1.0
 
 
 def mandrel_exit_x(x, x0, x1, margin=DEFAULT_MARGIN):
@@ -146,3 +162,68 @@ def plate_exit_point(x, y, part, plate, bounds=None, margin=DEFAULT_MARGIN):
         return cbx(x), cby(y)
     cands.sort(key=lambda c: (not c[0], c[1]))   # clears first, then nearest
     return cands[0][2], cands[0][3]
+
+
+def exit_lanes(pieces):
+    """The lanes the exit stays outside: one per printed piece, the convex hull
+    of its deposited `points` grown by its `clearance` mm. `pieces` is a list
+    of (points, clearance); a piece with no points is skipped. Lanes that
+    overlap (stacked scaffolds, scaffolds packed closer than twice the
+    clearance) are left apart here: the router merges them
+    (`perimeter_travel.merge_lanes`) and steps off without cutting into a
+    neighbour."""
+    lanes = []
+    for pts, clearance in pieces:
+        lane = ptravel.lane_polygon(pts, max(0.0, float(clearance)))
+        if lane is not None and len(lane) >= 3:
+            lanes.append(lane)
+    return lanes
+
+
+def plate_exit_route(finish, pieces, plate, bounds=None,
+                     margin=DEFAULT_MARGIN):
+    """The end-of-print exit on a flat collector, as travel waypoints after
+    `finish` (the last deposited point), the last of them off the plate.
+
+    `pieces` is every printed piece as (points, clearance): the (x, y) points it
+    deposited (arcs sampled) and how far, in mm, the exit keeps from them.
+    `plate`/`bounds` are (x0, x1, y0, y1) as `plate_exit_point` takes them.
+
+    The finish sits on the piece just printed, so the head first steps off it
+    (`perimeter_travel.step_off`: the nearest point of its lane's boundary --
+    the shortest run over the part -- unless that step would cut into a
+    neighbour packed close beside it). The goal is `plate_exit_point` from
+    there, with the part taken as every piece's real extent. The route to it
+    goes round every lane, overlapping lanes as one (perimeter_travel.plan). If
+    that finds no way, the merged lanes' bounding boxes are routed round
+    instead, from a step out of the box the finish is in; the route always ends
+    at the goal."""
+    lanes = exit_lanes(pieces)
+    allpts = [q for pts, _c in pieces for q in pts]
+    fx, fy = float(finish[0]), float(finish[1])
+    if not allpts:
+        return [plate_exit_point(fx, fy, (fx, fx, fy, fy), plate, bounds,
+                                 margin)]
+    part = (min(q[0] for q in allpts), max(q[0] for q in allpts),
+            min(q[1] for q in allpts), max(q[1] for q in allpts))
+    out = ptravel.step_off(lanes, (fx, fy))
+    goal = plate_exit_point(out[0], out[1], part, plate, bounds, margin)
+    way = ptravel.plan((fx, fy), goal, lanes)
+    if way:
+        return way
+    # fall back to the merged lanes' boxes (x0, y0, x1, y1), as array_travel
+    rects = []
+    for ln in ptravel.merge_lanes(lanes)[0]:
+        xs = [q[0] for q in ln]
+        ys = [q[1] for q in ln]
+        rects.append((min(xs), min(ys), max(xs), max(ys)))
+    start, way = (fx, fy), []
+    for x0, y0, x1, y1 in rects:
+        if x0 < fx < x1 and y0 < fy < y1:
+            sx, sy, _edge = outward_edge_exit(
+                fx, fy, (x0 + x1) / 2.0, (y0 + y1) / 2.0, x0, x1, y0, y1,
+                margin=0.0)
+            start = (sx, sy)
+            way.append(start)
+            break
+    return way + (array_travel.route_around(start, goal, rects) or [goal])

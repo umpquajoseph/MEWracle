@@ -666,7 +666,7 @@ def _measure_base_bbox(stab, diam, speed_mmmin):
 #: clearance (mm) the exit route keeps from every deposited run, on the prints
 #: with no `travel_offset` of their own -- the circles' default routing
 #: clearance, so every plate print leaves the same way.
-EXIT_CLEARANCE = 1.0
+EXIT_CLEARANCE = gcode_exit.EXIT_CLEARANCE
 
 
 def circle_arc_segments(chord_tol, radii):
@@ -723,62 +723,46 @@ def _cur_xy(lines):
 
 
 def _runs(text):
-    """Bounding boxes (x0, y0, x1, y1) of each maximal run of deposition moves
-    (G1/G2/G3), arcs at their real extent, and the head's last (x, y)."""
-    boxes, run, last = [], None, None
+    """The points of each maximal run of deposition moves (G1/G2/G3), arcs at
+    their real extent, and the head's last (x, y)."""
+    runs, run, last = [], None, None
     for cmd, pts in _motion_points(text):
         if cmd in ("G1", "G01", "G2", "G02", "G3", "G03"):
             if run is None:
                 run = [last] if last is not None else []
             run.extend(pts)
         elif run is not None:
-            boxes.append(run)
+            runs.append(run)
             run = None
         last = pts[-1] if cmd not in ("G2", "G3", "G02", "G03") else pts[1]
     if run is not None:
-        boxes.append(run)
+        runs.append(run)
     out = []
-    for r in boxes:
+    for r in runs:
         r = [q for q in r if q is not None and None not in q]
         if r:
-            out.append((min(q[0] for q in r), min(q[1] for q in r),
-                        max(q[0] for q in r), max(q[1] for q in r)))
+            out.append(r)
     return out, last
 
 
 def _with_exit(text, p, margin, clearance):
-    """`text` plus the end-of-print exit: the Scaffold designer's move
-    (scaffold_gcode's end-of-print exit), with the slide as the plate and every
-    deposited run as a footprint. Step clear of the run the head finished on,
-    then route around every run to `gcode_exit.plate_exit_point`, `margin` mm
-    past the slide edge the finish faces. Travel only (G0), Z modal.
+    """`text` plus the end-of-print exit: the Scaffold designer's route
+    (`gcode_exit.plate_exit_route`), with the slide as the plate and every
+    deposited run as a printed piece kept `clearance` mm clear. Step off the
+    run the head finished on by the shortest way, then round every run to a
+    point `margin` mm past the slide edge. Travel only (G0), Z modal.
 
     The polymer keeps flowing after the last move; left over the last
     specimen it lands ON the specimen. Only appends, so every bbox, on-slide
     verdict and CSV row is the print's own -- the callers compute them first."""
-    boxes, finish = _runs(text)
-    if not boxes or finish is None:
+    runs, finish = _runs(text)
+    if not runs or finish is None:
         return text
-    part = (min(b[0] for b in boxes), max(b[2] for b in boxes),
-            min(b[1] for b in boxes), max(b[3] for b in boxes))
     plate = (p.origin_x, p.origin_x + p.slide_w,
              p.origin_y, p.origin_y + p.slide_h)
-    out = []
-    start = finish
-    eps = 1e-6
-    for b in boxes:
-        if (b[0] - eps <= finish[0] <= b[2] + eps
-                and b[1] - eps <= finish[1] <= b[3] + eps):
-            sx, sy, _edge = gcode_exit.outward_edge_exit(
-                finish[0], finish[1], (b[0] + b[2]) / 2.0,
-                (b[1] + b[3]) / 2.0, b[0], b[2], b[1], b[3], margin=clearance)
-            out.append(f"G0 X{_fmt(sx)} Y{_fmt(sy)}")
-            start = (sx, sy)
-            break
-    goal = gcode_exit.plate_exit_point(start[0], start[1], part, plate,
-                                       bounds=None, margin=margin)
-    for wx, wy in array_travel.plan_exit_travel(start, goal, boxes, clearance):
-        out.append(f"G0 X{_fmt(wx)} Y{_fmt(wy)}")
+    way = gcode_exit.plate_exit_route(
+        finish, [(r, clearance) for r in runs], plate, margin=margin)
+    out = [f"G0 X{_fmt(wx)} Y{_fmt(wy)}" for wx, wy in way]
     return text + "\n".join(out) + "\n"
 
 

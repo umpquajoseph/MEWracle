@@ -32,6 +32,8 @@ Pure geometry, standard library only, so it imports anywhere in the toolchain.
 import heapq
 import math
 
+import numpy as np
+
 _INF = float("inf")
 _TOL = 1e-6                 # mm: how far inside a lane counts as "inside"
 
@@ -48,9 +50,40 @@ MAX_NODES = 900
 # --------------------------------------------------------------------------- #
 # Lanes
 # --------------------------------------------------------------------------- #
+_PREFILTER_MIN = 64
+_PREFILTER_DIRS = np.array([(math.cos(2.0 * math.pi * k / 16),
+                             math.sin(2.0 * math.pi * k / 16))
+                            for k in range(16)])
+
+
+def _hull_candidates(points):
+    """`points` less those strictly inside the polygon of their extreme points
+    in 16 directions (Akl-Toussaint). That polygon lies inside the hull, so no
+    hull corner is dropped and the hull is unchanged; a layer's thousands of
+    points come down to the few near its outline before the Python chain."""
+    a = np.asarray(points, dtype=float).reshape(-1, 2)
+    ext = a[np.argmax(a @ _PREFILTER_DIRS.T, axis=0)]
+    poly = [ext[0]]
+    for q in ext[1:]:
+        if q[0] != poly[-1][0] or q[1] != poly[-1][1]:
+            poly.append(q)
+    if len(poly) > 1 and poly[0][0] == poly[-1][0] and poly[0][1] == poly[-1][1]:
+        poly.pop()
+    if len(poly) < 3:
+        return points
+    inner = np.ones(len(a), dtype=bool)
+    for k in range(len(poly)):
+        p, q = poly[k], poly[(k + 1) % len(poly)]
+        inner &= ((q[0] - p[0]) * (a[:, 1] - p[1])
+                  - (q[1] - p[1]) * (a[:, 0] - p[0])) > 1e-9
+    return a[~inner].tolist()
+
+
 def convex_hull(points):
     """Convex hull of (x, y) points, CCW, no repeated or collinear vertices
     (Andrew's monotone chain). One or two distinct points come back as is."""
+    if len(points) > _PREFILTER_MIN:
+        points = _hull_candidates(points)
     pts = sorted(set((float(x), float(y)) for x, y in points))
     if len(pts) <= 2:
         return pts
@@ -247,10 +280,13 @@ def route_between(start, goal, lanes):
     if not any(segment_enters(p, start, goal) for p in lanes):
         return [goal]
     nodes = [start, goal]
+    nbrs = [None, None]     # a corner's two neighbours on its lane
     for k, poly in enumerate(lanes):
-        for v in poly:
+        m = len(poly)
+        for i, v in enumerate(poly):
             if not any(j != k and inside(q, v) for j, q in enumerate(lanes)):
                 nodes.append(v)
+                nbrs.append((poly[i - 1], poly[(i + 1) % m]))
     if len(nodes) > MAX_NODES:
         return None
     boxes = []
@@ -269,6 +305,19 @@ def route_between(start, goal, lanes):
                 return False
         return True
 
+    def tangent(w, nb, o):
+        """False when the line from corner `w` towards `o` has `w`'s two
+        neighbours strictly on opposite sides: such a segment cuts into the
+        lane at `w` or would bend the path the wrong way round it, and a
+        shortest path round convex lanes never uses one. Skipping it saves
+        the line-of-sight test and leaves the route unchanged."""
+        if nb is None:
+            return True
+        ox, oy = o[0] - w[0], o[1] - w[1]
+        s1 = ox * (nb[0][1] - w[1]) - oy * (nb[0][0] - w[0])
+        s2 = ox * (nb[1][1] - w[1]) - oy * (nb[1][0] - w[0])
+        return not ((s1 < -1e-12 and s2 > 1e-12) or (s1 > 1e-12 and s2 < -1e-12))
+
     n = len(nodes)
     dist = [_INF] * n
     prev = [-1] * n
@@ -286,6 +335,9 @@ def route_between(start, goal, lanes):
                 continue
             nd = d + math.hypot(nodes[v][0] - ux, nodes[v][1] - uy)
             if nd >= dist[v]:
+                continue
+            if not (tangent(nodes[u], nbrs[u], nodes[v])
+                    and tangent(nodes[v], nbrs[v], nodes[u])):
                 continue
             if not visible(nodes[u], nodes[v]):
                 continue
@@ -310,27 +362,160 @@ def _containing(lanes, p):
     return None
 
 
+def lanes_overlap(p, q, tol=1e-9):
+    """True if the convex lanes `p` and `q` share interior (separating-axis
+    test). Lanes that only touch are apart: a route may run between them."""
+    for poly in (p, q):
+        n = len(poly)
+        for i in range(n):
+            (ax, ay), (bx, by) = poly[i], poly[(i + 1) % n]
+            nx, ny = by - ay, ax - bx
+            if nx == 0.0 and ny == 0.0:
+                continue
+            pp = [x * nx + y * ny for x, y in p]
+            qq = [x * nx + y * ny for x, y in q]
+            if max(pp) <= min(qq) + tol or max(qq) <= min(pp) + tol:
+                return False
+    return True
+
+
+def merge_lanes(lanes):
+    """(clusters, member_of): `lanes` with every group that overlaps merged
+    into its joint convex hull, so no two clusters share interior, and for each
+    lane the index of the cluster it went into.
+
+    Two scaffolds closer than twice the lane offset have lanes that overlap.
+    A route between two overlapping lanes would have to start inside one of
+    them, and the visibility graph finds no way from there, so the travel fell
+    back to a straight hop across the part. Merged, the pair is one obstacle
+    the route goes round; nothing is routed through the gap between them,
+    which is narrower than the offset asked for. A lane that grew may reach
+    one already passed, so the pass repeats until none merges."""
+    clusters = [list(ln) for ln in lanes]
+    members = [[i] for i in range(len(lanes))]
+
+    def box(ln):
+        xs = [q[0] for q in ln]
+        ys = [q[1] for q in ln]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    boxes = [box(ln) for ln in clusters]
+    again = True
+    while again:
+        again = False
+        i = 0
+        while i < len(clusters):
+            j = len(clusters) - 1
+            while j >= 0:
+                if j != i:
+                    bi, bj = boxes[i], boxes[j]
+                    if not (bj[0] >= bi[2] or bi[0] >= bj[2] or bj[1] >= bi[3]
+                            or bi[1] >= bj[3]) \
+                            and lanes_overlap(clusters[i], clusters[j]):
+                        clusters[i] = convex_hull(clusters[i] + clusters[j])
+                        members[i] += members[j]
+                        boxes[i] = box(clusters[i])
+                        del clusters[j], members[j], boxes[j]
+                        if j < i:
+                            i -= 1
+                        again = True
+                        j = len(clusters) - 1
+                        continue
+                j -= 1
+            i += 1
+    member_of = [0] * len(lanes)
+    for c, mem in enumerate(members):
+        for k in mem:
+            member_of[k] = c
+    return clusters, member_of
+
+
+def _deepens(poly, a, b):
+    """True if the segment a->b goes deeper into the lane `poly` than `a`
+    already is (no deeper than its boundary when `a` is outside). A lane's
+    depth is concave along a line, so a step that never goes deeper than its
+    start never reaches the scaffold at the lane's core.
+
+    Exact: every edge's inward distance is linear along the segment, so the
+    stretch where all of them exceed the start depth is one interval, clipped
+    edge by edge as `segment_enters` clips the interior."""
+    if len(poly) < 3:
+        return False
+    d0 = max(_inward_depth(poly, a), 0.0) + _TOL
+    t0, t1 = 0.0, 1.0
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    for (ux, uy), (vx, vy) in _edges(poly):
+        ex, ey = vx - ux, vy - uy
+        ln = math.hypot(ex, ey)
+        if ln < 1e-12:
+            continue
+        g = (ex * (a[1] - uy) - ey * (a[0] - ux)) / ln - d0
+        df = (ex * dy - ey * dx) / ln
+        if abs(df) < 1e-12:
+            if g <= 0.0:
+                return False
+            continue
+        t = -g / df
+        if df > 0.0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t1 - t0 <= 1e-12:
+            return False
+    return True
+
+
+def step_off(lanes, p, clusters=None, member_of=None):
+    """Where a fibre end `p` leaves the lanes it sits in: a point on the
+    boundary of its merged cluster that a straight step reaches without going
+    deeper into any lane of that cluster -- the nearest boundary point when
+    that step is clean (always, for a lane on its own), else the nearest
+    cluster vertex that is. `p` itself when it is in no lane."""
+    if clusters is None:
+        clusters, member_of = merge_lanes(lanes)
+    k = _containing(lanes, p)
+    if k is None:
+        return p
+    c = member_of[k]
+    cl = clusters[c]
+    mem = [lanes[i] for i in range(len(lanes)) if member_of[i] == c]
+    near = nearest_on_boundary(cl, p)
+    cands = [near] + sorted(cl, key=lambda v: _dist(v, p))
+    for q in cands:
+        if not any(_deepens(ln, p, q) for ln in mem):
+            return q
+    return near
+
+
 def plan(start, goal, lanes, own=None):
     """Waypoints that carry the nozzle from `start` to `goal` along the lanes.
 
-    `lanes` are every lane the travel must stay outside. `start` and `goal` are
-    fibre ends, which sit INSIDE the lane of the scaffold they belong to, so each
-    is first stepped straight out to that lane's boundary (the nearest boundary
-    point), and the route runs between those two boundary points. `own`, if
-    given, is the index in `lanes` of the lane `goal` belongs to.
+    `lanes` are every lane the travel must stay outside; lanes that overlap
+    are routed round as one (`merge_lanes`). `start` and `goal` are fibre
+    ends, which sit INSIDE the lane of the scaffold they belong to, so each is
+    first stepped out to its cluster's boundary (`step_off`: the nearest
+    boundary point, unless that step would cut into a neighbour's lane), and
+    the route runs between those two boundary points. `own`, if given, is the
+    index in `lanes` of the lane `goal` belongs to.
 
     Returns the waypoints after `start`, ending at `goal`, or None when no route
     exists (the caller falls back to its older travel)."""
     if not lanes:
         return [goal]
+    clusters, member_of = merge_lanes(lanes)
     ks = _containing(lanes, start)
     kg = own if own is not None else _containing(lanes, goal)
-    s2 = nearest_on_boundary(lanes[ks], start) if ks is not None else start
-    g2 = nearest_on_boundary(lanes[kg], goal) if kg is not None else goal
-    if ks is not None and ks == kg:
-        mid = boundary_walk(lanes[ks], s2, g2)
+    cs = member_of[ks] if ks is not None else None
+    cg = member_of[kg] if kg is not None else None
+    s2 = step_off(lanes, start, clusters, member_of)
+    if kg is not None and not inside(lanes[kg], goal):
+        g2 = nearest_on_boundary(clusters[cg], goal)   # an `own` it is not in
     else:
-        mid = route_between(s2, g2, lanes)
+        g2 = step_off(lanes, goal, clusters, member_of)
+    if cs is not None and cs == cg:
+        mid = boundary_walk(clusters[cs], s2, g2)
+    else:
+        mid = route_between(s2, g2, clusters)
         if mid is None:
             return None
     out = []
