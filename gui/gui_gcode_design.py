@@ -525,6 +525,55 @@ class _GcodeDesignMixin:
                 vs.append(x)
         for x in vs:
             x.trace_add("write", cb)
+        for v in getattr(self, "gce_scaf_vars", ()):
+            self._gce_d_stack_watch(v)
+
+    # ------------------------------------------------------------------ #
+    # a stacked scaffold stays on top of the one below
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _gce_d_top(v):
+        """Z of the top of scaffold `v`'s fiber: its Start Z plus its layers
+        times its fiber diameter, as New scaffold > On top stands the next
+        one there. None when a field does not read."""
+        try:
+            return (float(v["start_z"].get())
+                    + int(float(v["layers"].get())) * float(v["diameter"].get()))
+        except (KeyError, ValueError, tk.TclError):
+            return None
+
+    def _gce_d_stack_watch(self, v):
+        """Keep the scaffold above `v` standing on it. A scaffold whose Start
+        Z is the top of the one before it is stacked on it; when that top
+        moves (a new fiber diameter from Fiber target, more layers, the one
+        below raised), its Start Z moves with it. One typed elsewhere is no
+        longer on top, and stays where it was put."""
+        tops = self.__dict__.setdefault("_gce_d_tops", {})
+        if id(v) in tops:
+            return
+        tops[id(v)] = self._gce_d_top(v)
+        for k in ("start_z", "layers", "diameter"):
+            if isinstance(v.get(k), tk.Variable):
+                v[k].trace_add("write",
+                               lambda *_a, v=v: self._gce_d_stack_follow(v))
+
+    def _gce_d_stack_follow(self, v):
+        tops = self._gce_d_tops
+        old, new = tops.get(id(v)), self._gce_d_top(v)
+        tops[id(v)] = new
+        if old is None or new is None or abs(new - old) < 1e-9 \
+                or getattr(self, "_loading_preset", False):
+            return
+        sv = self.gce_scaf_vars
+        i = next((k for k, x in enumerate(sv) if x is v), None)
+        try:
+            if i is None or i + 1 >= self._gce_scaffold_count():
+                return
+            up = sv[i + 1]
+            if abs(float(up["start_z"].get()) - old) <= 5e-4:
+                up["start_z"].set(f"{new:g}")
+        except (KeyError, ValueError, tk.TclError):
+            pass
 
     # ------------------------------------------------------------------ #
     # features: on/off, suppress, labels

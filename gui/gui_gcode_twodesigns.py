@@ -206,6 +206,9 @@ class _GcodeTwoDesignsMixin:
                     if isinstance(x, tk.Variable):
                         x.trace_add("write",
                                     lambda *_a: self._gce_design_regen())
+                watch = getattr(self, "_gce_d_stack_watch", None)
+                if watch is not None:
+                    watch(v)
 
     @contextlib.contextmanager
     def _gce_page_scope(self):

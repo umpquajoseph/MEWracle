@@ -1079,6 +1079,16 @@ class _BuildPlateMixin:
             out = []
             for g in groups:
                 try:
+                    # Layer angles on: the layers follow its cycle, and
+                    # the rotation box is not what prints
+                    cyc = [a.strip() for a in
+                           str(g["angle_pattern"].get()).split(",")
+                           if a.strip()] \
+                        if "angle_pattern_on" in g \
+                        and g["angle_pattern_on"].get() else []
+                    if cyc:
+                        out.append("cycle " + "/".join(cyc))
+                        continue
                     out.append("%g" % self._rotation_value(g["rotation"]))
                 except (KeyError, ValueError, tk.TclError):
                     out.append("")

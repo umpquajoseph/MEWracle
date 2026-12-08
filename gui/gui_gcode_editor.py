@@ -18,7 +18,7 @@ Two sources, one page:
     the design moved under it.
   * FILE -- "Open file..." loads a g-code file from anywhere. This is the old
     "G-code import" page folded in: its conversion settings live in the
-    collapsed "Convert to STL" section, on the same vars and preset keys. The
+    collapsed "Generate settings" section, on the same vars and preset keys. The
     original file is never written to.
 
 Generate on this page converts THIS text: a linked, unedited text runs the
@@ -1679,8 +1679,9 @@ class _GcodeEditorMixin:
         # only an opened file is converted with these; a designer text uses
         # the designer's own settings, so the section shows for a file only
         conv = gui_widgets.Disclosure(
-            props, "Convert to STL", open=False,
-            tip="How Generate turns this opened file into fibers: the fiber "
+            props, "Generate settings", open=False,
+            tip="How Generate turns this opened file into fibers (there is "
+                "no separate conversion step): the fiber "
                 "diameter, the tube facets, the sag solver and the mesh "
                 "detail.")
         conv.grid(row=9, column=0, sticky="ew")
@@ -4856,11 +4857,49 @@ class _GcodeEditorMixin:
         """(transform, initial name, the file never to overwrite) for
         gui_run's Save off this page, or None when the last result is not
         this page's text."""
-        if not self._gce_page_result():
-            return None
-        return (self._gce_save_ready,
-                self._gce_page_save_name(self._gce_save_folder()),
-                self._gce_doc.get("path"))
+        if self._gce_page_result():
+            return (self._gce_save_ready,
+                    self._gce_page_save_name(self._gce_save_folder()),
+                    self._gce_doc.get("path"))
+        if self._gce_page_design_result():
+            return (self._gce_design_save_text,
+                    self._gce_page_save_name(self._gce_save_folder()), None)
+        return None
+
+    def _gce_page_design_result(self):
+        """True when the last Generate built this page's own design, the
+        page still linked to it and unchanged since. Save off another page
+        (Simulation's) then writes what this page's Save writes: the
+        header from THIS page's design, and the layer markers its line map
+        gives. The plain path wrote the Scaffold designer's spacing and
+        layers in the header, and no markers, since plain text has no
+        map."""
+        res = getattr(self, "_gw_result", None)
+        last = getattr(self, "last_gcode", None)
+        if not (res and res.get("kind") == "page" and last
+                and res.get("path") == last and hasattr(self, "gce")
+                and self._gce_doc.get("source") == self._GCE_LINKED):
+            return False
+        stale = getattr(self, "_gw_stale_reason", None)
+        try:
+            return not (callable(stale) and stale())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _gce_design_save_text(self, text):
+        """The page's design as this page's Save writes it, under the file
+        name the save is going to (`_export_as` sets it). `text` (the
+        Generate's scratch copy) stands in when the page cannot render."""
+        try:
+            m = self._gce_model_sync()
+        except Exception:  # noqa: BLE001
+            m = None
+        if m is None:
+            return self._gce_save_ready(text)
+        name = getattr(self, "_gcode_export_filename", None)
+        if name:
+            m.options.context["filename"] = name
+        return self._gce_save_ready(m.export_text())
 
     def _gcode_save_text(self, filename=None):
         """Send's bytes off the page, for a page result: the scratch text as
@@ -4872,6 +4911,13 @@ class _GcodeEditorMixin:
                     return self._gce_save_ready(fh.read())
             except OSError:
                 return None
+        if self._gce_page_design_result():
+            self._gcode_export_filename = filename or \
+                self._gce_page_save_name()
+            try:
+                return self._gce_design_save_text("")
+            finally:
+                del self._gcode_export_filename
         return super()._gcode_save_text(filename)
 
     def _ml_default_upload_name(self):

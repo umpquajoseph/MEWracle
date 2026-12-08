@@ -735,8 +735,10 @@ class _RunMixin:
                     shown = fh.read()
             except (OSError, TypeError):
                 shown = None
+        design = getattr(self, "_gce_page_design_result", None)
         if not self._preflight_ok(shown, designed=(
-                spec is None and self._gcode_is_designer_output())):
+                self._gcode_is_designer_output() if spec is None
+                else bool(callable(design) and design()))):
             return None
         dest = self._export_as(self.last_gcode, "Save g-code as", ".gcode",
                                [("G-code", "*.gcode"), ("All files", "*.*")],
