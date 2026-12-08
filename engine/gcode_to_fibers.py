@@ -30,6 +30,7 @@ import glob
 import json
 import math
 import os
+import re
 import struct
 import sys
 import time
@@ -750,9 +751,127 @@ def knots_from_moves(moves):
     return np.asarray(t, dtype=np.float64), np.asarray(d, dtype=np.float64)
 
 
+#: a layer comment, ``;LAYER:3`` (Cura's spelling, what MEWracle's saves
+#: write: `mew_gcode.layer_marker`), alone on its line, a line number allowed
+#: before it. ``;LAYER_COUNT:`` is not one.
+_LAYER_MARK = re.compile(r"^\s*(?:[Nn]\d+\s*)?;\s*LAYER\s*:\s*-?\d+\s*$")
+
+
+def _marked_layer_lifts(opens, paths, ptimes, step):
+    """[(time the layer opens, lift)] for `parse_gcode`'s `layer_step`.
+    `opens`: (time, file Z) of each marked layer's first move, in order.
+
+    A layer stands on the layers under it, not on the layer printed before
+    it: it is lifted `step` above the highest earlier layer that opened at
+    the same file Z AND whose deposited footprint (XY box) overlaps its own;
+    0 when none does. So a scaffold printed BESIDE a stabilization pad, at
+    the pad's Z, starts on the plate, not one pad-height up in the air (the
+    first version stacked every layer on the last one printed, and floated
+    the reported scaffold 0.12 mm over the plate: every fibre then fell
+    through the gap and kinked)."""
+    ct = np.array([t for t, _z in opens], dtype=np.float64)
+    n = len(opens)
+    lo = np.full((n, 2), np.inf)
+    hi = np.full((n, 2), -np.inf)
+    for p, ts in zip(paths, ptimes):
+        if not len(p):
+            continue
+        k = np.searchsorted(ct, np.asarray(ts, dtype=np.float64),
+                            side="left") - 1
+        xy = np.asarray(p, dtype=np.float64)[:, :2]
+        for j in np.unique(k[k >= 0]):
+            pts = xy[k == j]
+            lo[j] = np.minimum(lo[j], pts.min(axis=0))
+            hi[j] = np.maximum(hi[j], pts.max(axis=0))
+    lifts = []
+    out = []
+    for i, (t, z) in enumerate(opens):
+        top = None
+        for j in range(i):
+            if abs(opens[j][1] - z) >= 1e-9 or not np.isfinite(lo[i]).all()                     or not np.isfinite(lo[j]).all():
+                continue
+            if (lo[i] <= hi[j]).all() and (lo[j] <= hi[i]).all():
+                top = lifts[j] if top is None else max(top, lifts[j])
+        lifts.append(0.0 if top is None else top + step)
+        out.append((t, lifts[-1]))
+    return out
+
+
+def _lift_marked_layers(lifts, paths, ptimes, travels):
+    """Lift every point by its layer's lift, in place (`parse_gcode`'s
+    `layer_step`). `lifts`: (time the layer opens, lift) in file order. A
+    point belongs to the layer whose opening time is strictly before its
+    own, so the move that opens a layer leaves from the layer before.
+
+    WHERE THE LIFT CHANGES, THE STEP IS VERTICAL: one point at the last
+    point's XY, at the new layer's height and the same time -- the in-place
+    layer step the generator writes, which is where the sag solve cuts a
+    climbing fibre into its layers (`_split_layer_spanning` cuts only where
+    the step moves less than a fibre width in XY). Without it the rise rode
+    the opening move, the solve found nowhere to cut, and the print stayed
+    one layer.
+
+    AND THERE THE FIBRE IS CUT, the step becoming the travel before the next
+    piece: `paths`, `ptimes` and `travels` are rebuilt, in place, to the
+    layout a file that steps its layers with a G0 parses to (one path per
+    layer, the vertical step the travel into the next). Left as one path
+    climbing through every layer, it was counted as one layer, and the
+    physics deposition laid the print as one fibre: about half the passes
+    came out kinked, with lumps at the crossings, where the same design
+    generated natively is smooth."""
+    ct = np.array([t for t, _ in lifts], dtype=np.float64)
+    lv = np.array([v for _, v in lifts], dtype=np.float64)
+
+    def lifted(xyz, ts):
+        """(points, times, where each inserted step point sits)."""
+        ts = np.asarray(ts, dtype=np.float64)
+        k = np.searchsorted(ct, ts, side="left") - 1
+        add = np.where(k >= 0, lv[np.clip(k, 0, None)], 0.0)
+        out = np.array(xyz, dtype=np.float64)
+        out[:, 2] += add
+        cut = np.nonzero(np.diff(add) != 0.0)[0] + 1
+        if not len(cut):
+            return out, ts, cut
+        step = out[cut - 1].copy()
+        step[:, 2] += add[cut] - add[cut - 1]
+        return (np.insert(out, cut, step, axis=0),
+                np.insert(ts, cut, ts[cut - 1]),
+                cut + np.arange(len(cut)))
+
+    for i, tv in enumerate(travels or ()):
+        if tv is not None and tv[1] is not None and len(tv[0]):
+            travels[i] = lifted(tv[0], tv[1])[:2]
+    # `travels`, when given, is index-aligned with `paths` here (the trailing
+    # travel is appended after this runs)
+    new_p, new_t, new_tv = [], [], []
+    for i, (p, ts) in enumerate(zip(paths, ptimes)):
+        before = travels[i] if travels is not None else None
+        if not len(p):
+            new_p.append(p)
+            new_t.append(ts)
+            new_tv.append(before)
+            continue
+        pts, tts, steps = lifted(p, ts)
+        lo = 0
+        for c in list(steps) + [len(pts)]:
+            if c - lo >= 2:
+                new_p.append(pts[lo:c])
+                new_t.append(tts[lo:c])
+                new_tv.append(before)
+            if c < len(pts):
+                # the step into the next piece is the travel before it
+                before = (pts[c - 1:c + 1].copy(), tts[c - 1:c + 1].copy())
+            lo = c
+    paths[:] = new_p
+    ptimes[:] = new_t
+    if travels is not None:
+        travels[:] = new_tv
+
+
 def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
                 with_travels=False, frame=None, five_axis=None,
-                e_rule="marlin", feed_spec=None, diam_moves=None):
+                e_rule="marlin", feed_spec=None, diam_moves=None,
+                layer_step=None):
     """
     Parse a G-code file into a list of polylines (continuous extruding paths).
 
@@ -795,6 +914,17 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
     (`FeedSpec.diameter`), for `knots_from_moves`. A feed of "Per line (E)"
     also tells a rotary file's E is extrusion, never the split-fed
     rotary rate. None for both: byte-identical.
+
+    `layer_step` (mm, with `with_times`, flat only) reads a file that marks
+    its layers ``;LAYER:n`` but prints them at ONE height (saved with "Don't
+    adjust height per layer", or a printer that holds Z): every marked layer
+    is lifted `layer_step` above the earlier layers at its file Z that it
+    lies on (`_marked_layer_lifts`, `_lift_marked_layers`). Unlifted,
+    such a file is one height for the sag solve: one layer, solved as
+    self-contact on a bed at the median height, its upper scaffold hanging
+    into the lower. Only the returned points move; the clock and the file's
+    own heights are read as written. None, or a file whose layers climb:
+    byte-identical.
     """
     if e_rule not in E_RULES:
         raise ValueError("e_rule must be one of %s, got %r"
@@ -1111,10 +1241,25 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
         current_t = []
         pending_tv = None
 
+    # MARKED LAYERS AT ONE HEIGHT (`layer_step`): (time the layer opens, the
+    # file's Z there) for every marked layer, recorded at its first move; the
+    # lifts are worked out and applied once the clock has run
+    # (`_marked_layer_lifts`, `_lift_marked_layers`)
+    marks_on = bool(layer_step) and with_times and not rotary
+    opens = []
+    opening = [False]
+
+    def open_layer(z):
+        """The first move after a layer comment."""
+        opens.append((t_cum, z))
+        opening[0] = False
+
     with open(path, "r", errors="ignore") as fh:
         for raw in fh:
             line = raw.split(";", 1)[0].strip()   # strip inline comments
             if not line:
+                if marks_on and _LAYER_MARK.match(raw):
+                    opening[0] = True
                 continue
 
             tokens = line.split()
@@ -1251,6 +1396,8 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
                         new_pos["E"] = pos["E"] + words["E"]
                 else:
                     e_delta = 0.0
+                if opening[0]:
+                    open_layer(new_pos["Z"])
 
                 if rotary:
                     # the 4th axis MOVES the deposition point, so the move test
@@ -1394,6 +1541,8 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
                         new_pos["E"] = pos["E"] + words["E"]
                 else:
                     e_delta = 0.0
+                if opening[0]:
+                    open_layer(new_pos["Z"])
 
                 cw = code in ("G2", "G02")
                 arc_xy = arc_xy_points(pos["X"], pos["Y"],
@@ -1446,6 +1595,11 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
             # any other command (M-codes, etc.) is ignored
 
     flush()
+    if marks_on and len(opens) > 1:
+        lifts = _marked_layer_lifts(opens, paths, ptimes, float(layer_step))
+        if any(v > 0.0 for _t, v in lifts):
+            _lift_marked_layers(lifts, paths, ptimes, travels if with_travels
+                                else None)
     if with_travels:
         # The chain still open here is the TRAILING travel: the end-of-print
         # exit, after the last fiber. The jet never stops, so it is laid fiber
@@ -9538,13 +9692,21 @@ def _main(argv=None):
         # a word the parser refuses (G20, an R-form arc, a NaN, an unread
         # rotary word) is the FILE's problem: one line, as `main` reports a
         # chart refusal, not a traceback that reads as a crash
+        # A file that marks its layers but prints them at one height (saved
+        # with "Don't adjust height per layer") is read with each marked layer
+        # one fibre diameter above the last, the generator's own layer height:
+        # what the sag solve needs to lay each layer on the one before
+        # (`parse_gcode`'s `layer_step`). Flat collectors only.
+        layer_step = (args.diameter if frame is None and five_reader is None
+                      else None)
         try:
             if want_travels:
                 paths, ptimes, travels = parse_gcode(
                     args.input, mode=detected, with_times=True,
                     arc_segments=args.arc_segments, with_travels=True,
                     frame=frame, five_axis=five_reader, e_rule=args.e_rule,
-                    feed_spec=feed_spec, diam_moves=diam_moves)
+                    feed_spec=feed_spec, diam_moves=diam_moves,
+                    layer_step=layer_step)
             else:
                 paths, ptimes = parse_gcode(args.input, mode=detected,
                                             with_times=True,
@@ -9553,7 +9715,8 @@ def _main(argv=None):
                                             five_axis=five_reader,
                                             e_rule=args.e_rule,
                                             feed_spec=feed_spec,
-                                            diam_moves=diam_moves)
+                                            diam_moves=diam_moves,
+                                            layer_step=layer_step)
         except ValueError as exc:
             import mew_frame
             if isinstance(exc, mew_frame.ChartUnusable):
