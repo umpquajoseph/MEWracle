@@ -347,6 +347,253 @@ def fit_clipping_range(renderer, margin=1.5):
     renderer.ResetCameraClippingRange(b[0], b[1], b[2], b[3], b[4], b[5])
 
 
+#: what `aim_camera` takes: a person's orbit, pan and zoom as numbers, in
+#: the order it applies them
+AIM_KEYS = ("reset", "face", "fit", "camera", "target", "distance", "orbit",
+            "zoom", "pan")
+
+#: the ViewCube's six faces, as the direction the camera looks FROM (the
+#: face's outward normal: "top" puts the camera above, looking down)
+FACE_DIRS = {"top": (0, 0, 1), "bottom": (0, 0, -1),
+             "front": (0, -1, 0), "back": (0, 1, 0),
+             "right": (1, 0, 0), "left": (-1, 0, 0)}
+
+
+def face_direction(face):
+    """A ViewCube region as a direction: a face ("top"), an edge
+    ("top-front") or a corner ("top-front-right"), joined by "-", "_" or
+    spaces; or [x, y, z]. ValueError when it does not read."""
+    if isinstance(face, (list, tuple)):
+        if len(face) != 3:
+            raise ValueError("face needs a name or 3 numbers")
+        d = [float(x) for x in face]
+    else:
+        words = [w for w in str(face).lower().replace("_", " ")
+                 .replace("-", " ").split() if w]
+        if not words or any(w not in FACE_DIRS for w in words):
+            raise ValueError("face is one of %s, or two or three of them "
+                             "joined by '-' (an edge or corner of the view "
+                             "cube)" % ", ".join(FACE_DIRS))
+        d = [0.0, 0.0, 0.0]
+        for w in words:
+            d = [a + b for a, b in zip(d, FACE_DIRS[w])]
+    if math.sqrt(sum(x * x for x in d)) < 1e-9:
+        raise ValueError("face %r points nowhere (opposite faces cancel)"
+                         % (face,))
+    return d
+
+
+def print_maps(actor):
+    """(to_scene, from_scene) for a point of the print: through the matrix
+    `actor` (the view's fiber actor) is drawn with, so [x, y, z] as the
+    G-code places it lands where that view draws it (the Simulation moves
+    its print with the bed). Identity maps when `actor` is None."""
+    if actor is None:
+        same = lambda p: [float(x) for x in p]   # noqa: E731
+        return same, same
+    m = actor.GetMatrix()
+    a = [[m.GetElement(i, j) for j in range(4)] for i in range(3)]
+
+    def to_scene(p):
+        return [sum(a[i][j] * float(p[j]) for j in range(3)) + a[i][3]
+                for i in range(3)]
+
+    inv = vtk.vtkMatrix4x4()
+    vtk.vtkMatrix4x4.Invert(m, inv)
+    b = [[inv.GetElement(i, j) for j in range(4)] for i in range(3)]
+
+    def from_scene(p):
+        return [sum(b[i][j] * float(p[j]) for j in range(3)) + b[i][3]
+                for i in range(3)]
+    return to_scene, from_scene
+
+
+def aim_camera(renderer, spec, fit=None, home=None, cube=None,
+               to_scene=None):
+    """Move `renderer`'s camera as a person would before looking, from a
+    dict (the MCP's capture_view arguments), in this order:
+
+      reset     true: the view's opening framing (`home`; its Reset view)
+      face      a ViewCube face, edge or corner ("top", "front-right",
+                "top-front-left") or [x, y, z]: look from that side, exactly
+                as clicking it on the cube does (`cube.snap`, which re-frames
+                the way that view's cube does)
+      fit       true: the view's own Fit (`fit`): the print framed, the
+                direction kept
+      camera    {position, target, up, fov_deg, projection, ortho_height}:
+                where it is, absolutely (any subset; the names capture_view
+                and the activity feed report, so a camera read back can be
+                sent as it is)
+      target    [x, y, z] mm, a point of the print as the G-code places it
+                (`to_scene` maps it into the view; `print_maps`): look at
+                it; the camera moves with it, keeping direction and distance
+      distance  mm from the target: what a camera that far away shows (in
+                orthographic the visible height, the camera only slides)
+      orbit     [azimuth, elevation] degrees about the target, from where it
+                is (azimuth turns about the view's up, elevation tilts)
+      zoom      factor; 2 shows things twice as large
+      pan       [right, up] mm, the camera and target moved together
+
+    Zoom is kept in both of VTK's quantities at once (the orthographic
+    half-height and the perspective distance), so a view that re-derives
+    one from the other (the G-code window's picture) shows the same zoom.
+    `fit`, `home` and `cube` are the view's own; without them a plain
+    ResetCamera frames everything shown. Returns the keys it applied;
+    raises ValueError on one that does not read, before anything moves."""
+    face, plan, target, dist, orbit, zoom, pan = check_aim(spec)
+    if target is not None and to_scene is not None:
+        target = [float(x) for x in to_scene(target)]
+    return _aim_apply(renderer, dict(spec or {}), fit, home, cube, face, plan,
+                      target, dist, orbit, zoom, pan)
+
+
+def check_aim(spec):
+    """`aim_camera`'s arguments read, without a camera: (face, plan,
+    target, dist, orbit, zoom, pan). ValueError names the first that does
+    not read, so a caller can refuse before it moves or switches anything."""
+    spec = dict(spec or {})
+
+    def vec(name, n=3):
+        v = spec[name]
+        if not isinstance(v, (list, tuple)) or len(v) != n:
+            raise ValueError("%s needs %d numbers" % (name, n))
+        return [float(x) for x in v]
+    cam_in = spec.get("camera") or {}
+    if not isinstance(cam_in, dict):
+        raise ValueError("camera needs an object: position, target, up...")
+    plan = {}
+    for k in ("position", "target", "up"):
+        if cam_in.get(k) is not None:
+            v = cam_in[k]
+            if not isinstance(v, (list, tuple)) or len(v) != 3:
+                raise ValueError("camera.%s needs 3 numbers" % k)
+            plan[k] = [float(x) for x in v]
+    for k in ("fov_deg", "ortho_height"):
+        if cam_in.get(k) is not None:
+            plan[k] = float(cam_in[k])
+            if plan[k] <= 0:
+                raise ValueError("camera.%s must be above 0" % k)
+    if "fov_deg" in plan and plan["fov_deg"] >= 179:
+        raise ValueError("camera.fov_deg must be below 179")
+    if cam_in.get("projection") is not None:
+        proj = str(cam_in["projection"]).lower()
+        if proj not in ("orthographic", "perspective"):
+            raise ValueError("camera.projection is orthographic or "
+                             "perspective")
+        plan["projection"] = proj
+    face = face_direction(spec["face"]) \
+        if spec.get("face") not in (None, "", []) else None
+    target = vec("target") if spec.get("target") is not None else None
+    dist = float(spec["distance"]) if spec.get("distance") is not None \
+        else None
+    if dist is not None and dist <= 0:
+        raise ValueError("distance must be above 0")
+    orbit = vec("orbit", 2) if spec.get("orbit") is not None else None
+    zoom = float(spec["zoom"]) if spec.get("zoom") is not None else None
+    if zoom is not None and zoom <= 0:
+        raise ValueError("zoom must be above 0")
+    pan = vec("pan", 2) if spec.get("pan") is not None else None
+    return face, plan, target, dist, orbit, zoom, pan
+
+
+def _aim_apply(renderer, spec, fit, home, cube, face, plan, target, dist,
+               orbit, zoom, pan):
+    cam = renderer.GetActiveCamera()
+
+    def half_tan():
+        return math.tan(math.radians(cam.GetViewAngle()) * 0.5)
+
+    def own_fit():
+        if fit is not None:
+            fit()
+        elif cube is not None and getattr(cube, "_reframe", None):
+            cube._reframe()
+        else:
+            renderer.ResetCamera()
+            fit_clipping_range(renderer)
+
+    done = []
+    if spec.get("reset"):
+        if home is not None:
+            home()
+        else:
+            renderer.ResetCamera()
+        done.append("reset")
+    if face is not None:
+        if cube is not None:
+            cube.snap(face)              # the cube's own click, re-frame and all
+        else:
+            fx, fy, fz = cam.GetFocalPoint()
+            n = math.sqrt(sum(x * x for x in face))
+            cam.SetPosition(fx + face[0] / n, fy + face[1] / n,
+                            fz + face[2] / n)
+            up = (0.0, 1.0, 0.0) if face[0] == 0 and face[1] == 0 \
+                else (0.0, 0.0, 1.0)
+            cam.SetViewUp(*up)
+            cam.OrthogonalizeViewUp()
+            own_fit()
+        done.append("face")
+    if spec.get("fit"):
+        own_fit()
+        done.append("fit")
+    if plan:
+        if "projection" in plan:
+            set_projection(renderer, plan["projection"] == "orthographic")
+        if "position" in plan:
+            cam.SetPosition(*plan["position"])
+        if "target" in plan:
+            cam.SetFocalPoint(*plan["target"])
+        if "up" in plan:
+            cam.SetViewUp(*plan["up"])
+        if "fov_deg" in plan:
+            cam.SetViewAngle(plan["fov_deg"])
+        if "ortho_height" in plan:
+            cam.SetParallelScale(plan["ortho_height"] / 2.0)
+        elif not cam.GetParallelProjection():
+            # perspective, no height given: the height its distance shows
+            cam.SetParallelScale(max(cam.GetDistance() * half_tan(), 1e-9))
+        cam.OrthogonalizeViewUp()
+        done.append("camera")
+    if target is not None:
+        p, f = cam.GetPosition(), cam.GetFocalPoint()
+        d = [t - a for t, a in zip(target, f)]
+        cam.SetFocalPoint(*target)
+        cam.SetPosition(*[a + b for a, b in zip(p, d)])
+        done.append("target")
+    if dist is not None:
+        cam.SetParallelScale(max(dist * half_tan(), 1e-9))
+        if not cam.GetParallelProjection():
+            p, f = cam.GetPosition(), cam.GetFocalPoint()
+            dop = [a - b for a, b in zip(f, p)]
+            n = math.sqrt(sum(x * x for x in dop)) or 1.0
+            cam.SetPosition(*[b - x / n * dist for b, x in zip(f, dop)])
+        done.append("distance")
+    if orbit is not None:
+        cam.Azimuth(orbit[0])
+        cam.Elevation(orbit[1])
+        cam.OrthogonalizeViewUp()
+        done.append("orbit")
+    if zoom is not None:
+        cam.SetParallelScale(cam.GetParallelScale() / zoom)
+        if not cam.GetParallelProjection():
+            cam.Dolly(zoom)
+        done.append("zoom")
+    if pan is not None:
+        p, f, up = cam.GetPosition(), cam.GetFocalPoint(), cam.GetViewUp()
+        dop = [a - b for a, b in zip(f, p)]
+        right = [dop[1] * up[2] - dop[2] * up[1],
+                 dop[2] * up[0] - dop[0] * up[2],
+                 dop[0] * up[1] - dop[1] * up[0]]
+        rn = math.sqrt(sum(x * x for x in right)) or 1.0
+        un = math.sqrt(sum(x * x for x in up)) or 1.0
+        move = [pan[0] * r / rn + pan[1] * u / un for r, u in zip(right, up)]
+        cam.SetFocalPoint(*[a + m for a, m in zip(f, move)])
+        cam.SetPosition(*[a + m for a, m in zip(p, move)])
+        done.append("pan")
+    fit_clipping_range(renderer)
+    return done
+
+
 def set_projection(renderer, parallel):
     """Flip the camera between orthographic (`parallel=True`) and perspective
     WITHOUT changing how big the scene looks, then re-fit the clipping range.

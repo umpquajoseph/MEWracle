@@ -2385,6 +2385,32 @@ class Player:
                 % (cam.GetPosition(), cam.GetFocalPoint(),
                    cam.GetParallelScale(), cam.GetClippingRange()))
 
+    def _print_actor(self):
+        """An actor drawing the print in file coordinates (the toolpath or
+        the deposition), whose matrix carries the bed's shift: where a
+        G-code point is drawn. None before any is built."""
+        for a in list(self._reveal_actors) + list(self.depo_actors):
+            if a is not None:
+                return a
+        return None
+
+    def _home_camera(self):
+        """The opening view: the isometric direction (OPENING_DIR_FLAT over a
+        flat print; the plain isometric for a mandrel or the
+        machine-live view), Z up, framed by _frame_camera (the scaffold,
+        or the visible machine when it is live), then the Settings window's
+        projection. Set the orientation BEFORE _frame_camera, whose
+        ResetCamera keeps the view direction and up and only slides to fit."""
+        cam = self.renderer.GetActiveCamera()
+        cam.ParallelProjectionOn()
+        cam.SetFocalPoint(0.0, 0.0, 0.0)
+        cam.SetPosition(*((1.0, -1.0, 0.8) if self.machine_live
+                          else self._opening_view_dir()))  # direction only
+        cam.SetViewUp(0.0, 0.0, 1.0)           # Z up, like CAD
+        self._frame_camera()                   # frames + slides the camera clear of the
+                                               # near plane (fit_clipping_range): no clip
+        apply_preferred_projection(self.renderer)   # the Settings switch
+
     def _snap_top(self):
         """Snap the camera to a level, straight-down (top-down) view of the print
         -- the micrograph viewer's "Snap top-down" ported into the unified sim
@@ -7786,16 +7812,12 @@ class Player:
         if self._live_src:
             self._advance_live_cursor()        # seat the reveal (static: whole path)
             self._apply_time()
-        cam = self.renderer.GetActiveCamera()
-        cam.ParallelProjectionOn()
-        cam.SetFocalPoint(0.0, 0.0, 0.0)
-        cam.SetPosition(1.0, -1.0, 0.8)        # direction only; distance set below
-        cam.SetViewUp(0.0, 0.0, 1.0)           # Z up, like CAD
-        self._frame_camera()                   # machine-live branch frames the bodies
-        apply_preferred_projection(self.renderer)   # the Settings switch
+        self._home_camera()                    # machine-live: frames the bodies
         self.window.Render()
         if self.embed is not None:
             self.embed.tick_hook = self._on_tick        # -> _tick_machine_live
+            self.embed.home_hook = self._home_camera    # an agent's reset
+            self.embed.print_actor = self._print_actor
             self.embed.on("livepos", self._on_livepos)  # the GUI's position stream
             self.embed.on("origin", self._on_origin_msg)  # Settings switch
             self.embed.on("filepos", self._on_filepos)  # the printer's file cursor
@@ -8094,19 +8116,7 @@ class Player:
         # Z up and an isometric default direction -- the view Fusion / ncviewer
         # users expect. Set the orientation BEFORE ResetCamera, which keeps the
         # view direction and view-up and only slides the camera to fit.
-        cam = self.renderer.GetActiveCamera()
-        cam.ParallelProjectionOn()
-        cam.SetFocalPoint(0.0, 0.0, 0.0)
-        cam.SetPosition(*self._opening_view_dir())  # direction only
-        cam.SetViewUp(0.0, 0.0, 1.0)           # Z up, like CAD
-        # frame the scaffold explicitly (not ResetCamera() with no args, which
-        # would include the origin-anchored markers and push the part off-centre).
-        # With a machine model loaded, frame the WHOLE machine too -- the point of
-        # that view is to watch the printer -- but never let hidden parts collapse
-        # the camera onto the origin frustum (see _frame_camera).
-        self._frame_camera()                   # frames + slides the camera clear of the
-                                               # near plane (fit_clipping_range): no clip
-        apply_preferred_projection(self.renderer)   # the Settings switch
+        self._home_camera()
         self.window.Render()
         _perf("first_render")
         # GUARDED, because the ARGUMENT is what costs. `_perf` is a no-op with
@@ -8194,6 +8204,8 @@ class Player:
                 "focal": [round(v, 4)
                           for v in self.renderer.GetActiveCamera().GetFocalPoint()]}
             self.embed.fs_enter_hook = self._mount_fs_transport
+            self.embed.home_hook = self._home_camera    # an agent's reset
+            self.embed.print_actor = self._print_actor  # an agent's target
             self._last_wall = time.perf_counter()
             _perf("embed_loop")     # the GUI's "Starting the viewer…" ends here
             self.embed.loop(tick_ms=16, has_transport=True, total=self.total)

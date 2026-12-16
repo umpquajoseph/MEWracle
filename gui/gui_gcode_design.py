@@ -358,9 +358,12 @@ class _GcodeDesignMixin:
             physics = False
         phys = ({k: x.get() for k, x in self._gce_d_phys_vars().items()}
                 if physics else None)
+        # `pending`: a design the text has not taken yet, waiting on the
+        # typed-edits question (`_gce_take_design`); Undo puts it back too
         return dict(top=top, scaf=scaf, zero=zero, phys=phys,
                     raw=doc.get("raw"), sig=doc.get("sig"),
-                    base=doc.get("base"))
+                    base=doc.get("base"),
+                    pending=getattr(self, "_gce_pending_design", None))
 
     def _gce_take_design(self, raw, sig):
         """A new designer text: its undo step also carries the design vars
@@ -372,7 +375,16 @@ class _GcodeDesignMixin:
         top0 = steps[-1] if steps else None
         super()._gce_take_design(raw, sig)
         if getattr(self, "_gce_pending_design", None) == (raw, sig):
-            return              # waiting on the typed-edits question
+            # waiting on the typed-edits question: the text has not taken
+            # this design, but it is the user's newest change all the same.
+            # It gets a step of its own (no line moves; the design and the
+            # question come back): one Undo took back every change made
+            # while the question waited, and Redo none of them
+            now = self._gce_d_state()
+            self._gce_d_base_state = now
+            if before is not None:
+                self._gce_d_step_unseen(before, now)
+            return
         now = self._gce_d_state()
         self._gce_d_base_state = now
         steps = getattr(self.gce, "_undo", None)
@@ -419,9 +431,14 @@ class _GcodeDesignMixin:
         if (before is None or getattr(self, "_gce_regen", None) is not None
                 or getattr(self, "_gce_d_restoring", False)
                 or doc.get("source") != self._GCE_LINKED
-                or doc.get("error") or not doc.get("raw")
-                or getattr(self, "_gce_pending_design", None)):
+                or doc.get("error") or not doc.get("raw")):
             return
+        if getattr(self, "_gce_pending_design", None):
+            # no regenerate: the design is back to the one the text shows,
+            # so nothing waits on the typed edits any more
+            self._gce_pending_design = None
+            self._gce_notice_hide_if("design-moved")
+            self._gce_set_link_label()
         now = self._gce_d_state()
         self._gce_d_base_state = now
         self._gce_d_step_unseen(before, now)
@@ -482,8 +499,21 @@ class _GcodeDesignMixin:
             except tk.TclError:
                 pass
             self._gce_d_after = None
+        if getattr(self, "_gce_regen", None) is not None:
+            # a redraw of the design just put back: taken when it finished,
+            # it brought the undone design back as a waiting change
+            self._gce_stop_regen()
         doc = self._gce_doc
         doc.update(raw=st["raw"], sig=st["sig"], base=st["base"])
+        # the typed-edits question, as it stood at this step (only a page
+        # that still follows the design asks it)
+        pending = st.get("pending") if doc.get("source") \
+            == self._GCE_LINKED else None
+        self._gce_pending_design = pending
+        if pending:
+            self._gce_pending_notice()
+        else:
+            self._gce_notice_hide_if("design-moved")
         # the design as it now stands: an open form's widgets may have
         # written a var of their own while following, which a later check
         # would take for an edit (`_gce_d_step_unseen`) and so drop Redo

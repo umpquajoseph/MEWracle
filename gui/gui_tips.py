@@ -39,6 +39,20 @@ _TIP = {"bg": "#ffffff", "fg": "#1c1e21", "border": "#b8bcc2"}
 #: where `pic` names resolve; bundled by MEWracle.spec
 TIP_IMAGE_DIR = _resource_path("assets", "tips")
 
+#: callables told each time a tip or popup is shown, as
+#: fn(kind, widget, text, title): kind is "tooltip" (hover) or "popup" (an ⓘ
+#: dot). The activity feed (gui_feed) listens here; an observer
+#: only reads, and one that raises is ignored.
+OBSERVERS = []
+
+
+def _notify(kind, widget, text, title=None):
+    for fn in list(OBSERVERS):
+        try:
+            fn(kind, widget, text, title)
+        except Exception:  # noqa: BLE001 -- a listener must not break a tip
+            pass
+
 
 class TipText(str):
     """A tip text that also names a picture in TIP_IMAGE_DIR (`.image`)."""
@@ -168,6 +182,8 @@ class Tooltip:
             self._tip = tip
         except tk.TclError:
             self._tip = None
+            return
+        _notify("tooltip", self.widget, self.text)
 
     def _hide(self, _e=None):
         self._cancel()
@@ -280,6 +296,7 @@ def _open_popup(anchor, text, title, wrap):
     _POPUP["win"] = win
     _POPUP["anchor"] = anchor
     _ensure_armed(anchor.winfo_toplevel())
+    _notify("popup", anchor, text, title)
 
 
 def show_popup(anchor, text, title=None, wrap=380):
@@ -336,7 +353,9 @@ def glossary_dot(parent, term, wrap=380, title=None):
     if entry is None:
         return info_dot(parent, term, wrap=wrap, title=title)
     head = title or (key if key.isupper() else key[:1].upper() + key[1:])
-    return info_dot(parent, entry, wrap=wrap, title=head)
+    dot = info_dot(parent, entry, wrap=wrap, title=head)
+    dot._glossary_term = key          # OBSERVERS tell a glossary entry apart
+    return dot
 
 
 # One shared glossary so terminology reads the same on every page. Keep the

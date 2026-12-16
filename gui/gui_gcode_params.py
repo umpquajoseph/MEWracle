@@ -749,6 +749,7 @@ class _GcodeParamsMixin:
             cb = gui_widgets.FitCombobox(tl, textvariable=pick,
                                          state="readonly")
             cb.pack(side="left", padx=(8, 0))
+            cb._mew_view_only = True    # (gui_catalog.display_only)
             cb.bind("<<ComboboxSelected>>", lambda _e: (
                 self._gce_layer_params_open(cb.current()), "break")[1])
             add_tip(cb, "Whose layers the columns are.")

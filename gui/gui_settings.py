@@ -326,6 +326,7 @@ class _SettingsMixin:
             cb = ttk.Combobox(body, textvariable=var, state="readonly",
                               values=list(gui_units.QUANTITIES[q]), width=10)
             cb.grid(row=r, column=1, sticky="w", padx=(8, 0))
+            cb._mew_view_only = True    # (gui_catalog.display_only)
             cb.bind("<<ComboboxSelected>>",
                     lambda _e, q=q, v=var: self._settings_set_unit(q, v.get()))
             r += 1

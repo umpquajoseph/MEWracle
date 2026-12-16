@@ -1038,6 +1038,7 @@ class _ShellMixin:
                 quality, textvariable=self.sim_render, state="readonly",
                 width=14, values=[lbl for lbl, _ in RENDER_CHOICES]), "field")
             dq.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+            dq._mew_view_only = True    # (gui_catalog.display_only)
             add_tip(dl, disp_tip)
             add_tip(dq, disp_tip)
             # what the viewer actually drew, when a large design made it

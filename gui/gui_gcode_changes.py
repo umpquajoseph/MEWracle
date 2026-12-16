@@ -260,10 +260,17 @@ class _GcodeChangesMixin:
 
     def _gce_changed(self, before):
         """The document changed since `before` (a snapshot): pair the text's
-        newest undo step with both snapshots."""
+        newest undo step with both snapshots. A change that moved no line
+        finds that step already paired with an older change: it gets a
+        step of its own instead, or Undo would take it back with the older
+        one and Redo bring back only that one."""
         after = self._gce_snap(record=False)
         if before is not None and after is not None and before != after:
-            self.gce.attach_meta((before, after))
+            steps = self.gce._undo
+            if steps and steps[-1][3] is None:
+                self.gce.attach_meta((before, after))
+            else:
+                self.gce.push_meta_step((before, after))
 
     #: the page's own record of WHICH text it shows: an opened file (and
     #: where it came from) or this page's design
@@ -434,21 +441,9 @@ class _GcodeChangesMixin:
                 and m.base_text and m.base_text != raw
                 and not getattr(self, "_gce_take_anyway", False)):
             self._gce_record_edits()
-            n = len(self._gce_typed_chips())
-            if n:
+            if self._gce_typed_chips():
                 self._gce_pending_design = (raw, sig)
-                one = n == 1
-                self._gce_notice_show(
-                    f"The design changed. Updating the g-code replaces the "
-                    f"{n} edit{'' if one else 's'} you typed and haven't "
-                    f"kept. To keep {'it' if one else 'one'}, click "
-                    f"{'it' if one else 'it'} in the tree and press "
-                    f"Keep.",
-                    [("Update the g-code", self._gce_take_pending_design),
-                     ("Keep my text (freeze it)",
-                      self._gce_detach)], kind="design-moved")
-                self.gce_link_var.set("This page's design · the design "
-                                      "has changed")
+                self._gce_pending_notice()
                 return
         before = self._gce_snap(record=False)
         # a zero change moved the edits ahead of this text: the step's
@@ -528,6 +523,24 @@ class _GcodeChangesMixin:
         m = self._gce_model_now()
         return [c for c in (m.changes if m is not None else ())
                 if getattr(c, "typed", False) and not self._gce_chip_fixed(c)]
+
+    def _gce_pending_notice(self):
+        """The typed-edits question, for the design waiting in
+        `_gce_pending_design`: when it changed, and again when Undo or Redo
+        brings that waiting design back."""
+        n = len(self._gce_typed_chips())
+        one = n == 1
+        self._gce_notice_show(
+            f"The design changed. Updating the g-code replaces the "
+            f"{n} edit{'' if one else 's'} you typed and haven't "
+            f"kept. To keep {'it' if one else 'one'}, click "
+            f"{'it' if one else 'it'} in the tree and press "
+            f"Keep.",
+            [("Update the g-code", self._gce_take_pending_design),
+             ("Keep my text (freeze it)",
+              self._gce_detach)], kind="design-moved")
+        self.gce_link_var.set("This page's design · the design "
+                              "has changed")
 
     def _gce_take_pending_design(self):
         """Update: drop the typed chips, then take the waiting design."""
@@ -1040,6 +1053,13 @@ class _GcodeChangesMixin:
         if doc["source"] == _DETACHED:
             self.gce_link_var.set("● A frozen copy of the g-code")
             self._gce_src_tool(self._gce_relink_btn, True)
+        elif (doc["source"] == self._GCE_LINKED
+              and getattr(self, "_gce_pending_design", None)):
+            # the design waits on the typed-edits question
+            # (`_gce_pending_notice`): a relabel after Undo said
+            # "following" over it
+            self.gce_link_var.set("This page's design · the design "
+                                  "has changed")
 
     def _gce_detach(self):
         """Stop following the designer. Nothing in the text changes."""
@@ -3082,6 +3102,7 @@ class _GcodeChangesMixin:
             c = m.add(eng.Insert(lines=lines, anchor=anchor, flavor=m.flavor,
                                  what="custom"))
         else:
+            asks = ""       # what an empty form needs typed first
             fields = next(f for k, _l, f in eng.INSERT_FORMS if k == kind)
             values = {n: d for n, _l, _u, d in fields if d is not None}
             if "celsius" in values:
@@ -3097,12 +3118,33 @@ class _GcodeChangesMixin:
             try:
                 c = m.insert_command(kind, anchor, **values)
             except Exception as exc:  # noqa: BLE001 -- the flavor has none
-                self.gce.end_group(keep=False)
-                self._gce_status(str(exc))
-                return
+                if not self._gce_form_needs_values(eng, kind, m.flavor):
+                    self.gce.end_group(keep=False)
+                    self._gce_status(str(exc))
+                    return
+                # a form with no value to start from (Move to: every field
+                # empty, so no place is guessed): it opens empty and says
+                # what to type; Done refuses until it has a command
+                c = m.add(eng.Insert(lines=[], anchor=anchor,
+                                     command=dict(values, kind=kind),
+                                     flavor=m.flavor))
+                asks = str(exc)
             c.what = kind
         self._gce_rerender(None)
         self._gce_open_edit(c.id, new=True, before=before, tool=True)
+        fs = getattr(self, "_gce_fs", None)
+        if kind is not None and asks and fs is not None:
+            fs["err"].set(asks)
+
+    @staticmethod
+    def _gce_form_needs_values(eng, kind, flavor):
+        """True when Insert › kind failed only for want of the user's values:
+        the flavor has the command (`form_available` fills each empty field
+        with 0), so the form can open and ask for them."""
+        try:
+            return bool(eng.form_available(kind, flavor)[0])
+        except Exception:  # noqa: BLE001
+            return False
 
     def _gce_tool_change(self, op):
         """Change selection › op: a change to the selected part's moves,
@@ -4356,8 +4398,7 @@ class _GcodeChangesMixin:
         btns2 = ttk.Frame(host)
         btns2.grid(row=4, column=0, sticky="w", pady=(4, 0))
         done = ttk.Button(btns, width=6, text="Keep" if c.typed else "Done",
-                          style="Primary.TButton",
-                          command=lambda: self._gce_edit_finish(keep=True))
+                          style="Primary.TButton", command=self._gce_edit_done)
         done.pack(side="left")
         add_tip(done, "Keep this edit as it is now." + (
             " A typed edit is otherwise replaced when the design changes."
@@ -4487,13 +4528,16 @@ class _GcodeChangesMixin:
         txt.bind("<<Paste>>", lambda _e: self.root.after_idle(on_box),
                  add="+")
         txt.bind("<<Cut>>", lambda _e: self.root.after_idle(on_box), add="+")
+        # what the box shows, read once more as the form closes: a change
+        # no key release reported (a paste still waiting for idle) is in it
+        fs["box_sync"] = on_box
         if fs["box_source"] == "hand" and not is_line \
                 and vals["what"].get() in kind_of:
             vals["box_note"].set("Written by hand. Change a field above to "
                                  "write it from the fields again.")
         self._gce_edit_vis()
         fs["loading"] = False
-        self._gce_host_keys(host, lambda: self._gce_edit_finish(keep=True),
+        self._gce_host_keys(host, self._gce_edit_done,
                             lambda: self._gce_edit_finish(keep=False))
 
     def _gce_kind_rows(self, F, vals, key, fields, pre):
@@ -5026,8 +5070,8 @@ class _GcodeChangesMixin:
         now = next((i for i, rl in enumerate(self._gce_render().lines,
                                              start=1) if rl.chip == c.id),
                    None)
-        if raw == str(now):
-            return
+        if raw == str(now) or (not raw and now is None):
+            return      # (an edit with no g-code yet is on no line)
         try:
             want = int(raw)
         except ValueError:
@@ -5090,10 +5134,60 @@ class _GcodeChangesMixin:
         self._gce_save_id(fs["cid"])
         self._gce_edit_lib_vis()
 
+    def _gce_edit_empty(self, fs):
+        """True when the open edit is lines of g-code with none left (Stitch
+        file › Paste g-code, Insert › Your own lines, the box emptied)."""
+        eng = self._gce_engine()
+        m = self._gce_model_now()
+        if eng is None or m is None:
+            return False
+        try:
+            c = m.get(fs["cid"])
+        except KeyError:
+            return False
+        return isinstance(c, eng.Insert) and not any(
+            str(ln).strip() for ln in (c.lines or ()))
+
+    @staticmethod
+    def _gce_edit_box_sync(fs):
+        sync = fs.get("box_sync")
+        if sync is not None:
+            try:
+                sync()
+            except tk.TclError:
+                pass        # the box is already gone
+
+    def _gce_edit_done(self):
+        """Done (Keep), the button and Enter: an edit with no g-code in it is
+        no edit, so the form stays open and says so (the stitch-piece form
+        already refused an empty snippet)."""
+        fs = getattr(self, "_gce_fs", None)
+        if fs is None:
+            return
+        self._gce_edit_box_sync(fs)
+        self._gce_edit_to_line()
+        self._gce_edit_flush()
+        if self._gce_edit_empty(fs) \
+                and (self._gce_edit_key() or "").startswith("i:"):
+            self._gce_edit_apply()
+            if self._gce_edit_empty(fs) and fs["err"].get():
+                return      # the command form's own words ("Give at least
+                #             one of X, Y or Z.")
+        if self._gce_edit_empty(fs):
+            fs["err"].set(
+                "Paste or type the g-code first, or press Cancel."
+                if fs["new"] else "It has no g-code left: type a line, or "
+                "press Remove to take it out.")
+            return
+        self._gce_edit_finish(keep=True)
+
     def _gce_edit_finish(self, keep=True, remove=False):
         """Close the form. `keep`: the edit stays as it is now (no longer a
         typed edit), one undo step; else everything goes back to how it was
-        when the form opened. `remove`: the edit is taken out."""
+        when the form opened. `remove`: the edit is taken out. Kept with no
+        g-code in it (another tool pressed, Undo, a redesign), lines of
+        g-code are taken out: an empty insert was kept, a row printing
+        nothing."""
         fs = getattr(self, "_gce_fs", None)
         if fs is None:
             return
@@ -5102,8 +5196,11 @@ class _GcodeChangesMixin:
             # their own; the text is re-rendered below, so record them now
             self._gce_record_edits()
         if keep and not remove:
+            self._gce_edit_box_sync(fs)
             self._gce_edit_to_line()    # a line typed, Enter not pressed
             self._gce_edit_flush()
+            if self._gce_edit_empty(fs):
+                remove = True
             old_name = fs.get("library_name")
             model = self._gce_model_now()
             if old_name and model is not None:

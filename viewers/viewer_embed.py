@@ -57,6 +57,10 @@ import time
 # tick, halving the animation to ~30 fps (the user-reported stutter). State ~10 Hz.
 _FRAME_MIN_DT = 0.012
 _STATE_MIN_DT = 0.10
+# a camera unchanged this long has ended its move: reported once, as
+# numbers, for the activity feed (gui_feed); the GUI drops it
+# when the feed is off
+_CAMERA_SETTLE_S = 0.4
 
 # Native fullscreen extends 1px BELOW the monitor on purpose. A borderless
 # window that EXACTLY covers the monitor and holds the foreground is promoted
@@ -394,16 +398,16 @@ class EmbedHost:
         self._np = np
         self._ns = ns
 
-        # Route VTK's error/warning output to STDERR, never the default Win32
-        # popup: an embedded viewer is a child with no window of its own for
-        # dialogs, so a vtkOutputWindow popup interrupts the user (and the GUI
-        # already captures our stderr for the crash tail / log). Best-effort;
-        # older VTK without the stderr display mode just keeps its default.
+        # Never VTK's Win32 output window: an embedded viewer is a child with
+        # no window of its own for dialogs, so a vtkOutputWindow popup
+        # interrupts the user. VTK's logger still prints each warning to
+        # stderr, which the GUI captures for the crash tail / log. One rule
+        # for every process: `app_paths._quiet_vtk` (the stderr display mode
+        # this used to set still opens the window).
         try:
-            import vtk
-            ow = vtk.vtkOutputWindow.GetInstance()
-            if hasattr(ow, "SetDisplayModeToAlwaysStdErr"):
-                ow.SetDisplayModeToAlwaysStdErr()
+            import vtkmodules.vtkCommonCore as _vtk_core
+            import app_paths
+            app_paths._quiet_vtk(_vtk_core)
         except Exception:  # noqa: BLE001
             pass
 
@@ -468,6 +472,12 @@ class EmbedHost:
         self._sent_states = {}
         self._sent_readout = None
         self._sent_listing = None
+        self._cam_seen = None            # camera numbers, last looked at
+        self._cam_t = 0.0                # ...and when they last changed
+        self._cam_sent = None            # the settled camera last reported
+        self._buttons_down = set()       # mouse buttons held: a move is on
+        self._cam_how = None             # what moved the camera since its report
+        self._press_xy = None
         self._dark = None
 
         # native-fullscreen state (Task A). fs_enter_hook(fs_chrome) /
@@ -481,6 +491,8 @@ class EmbedHost:
         self._pending_resize = None
         self.fs_enter_hook = None
         self.fs_exit_hook = None
+        self.home_hook = None            # () -> None: the viewer's opening view
+        self.print_actor = None          # () -> the actor the print is drawn by
         # docked state (Windows): the render window lives INSIDE the panel as a
         # child of the GUI's viewport HWND, drawing GPU-direct -- no readback, no
         # Tk paste. `_dock_parent` outlives a fullscreen trip so exit re-docks.
@@ -654,16 +666,26 @@ class EmbedHost:
         iren.SetEventInformation(x, y, ctrl, shift, chr(0), 0, None)
         ev = m.get("ev")
         if ev == "move":
+            if self._buttons_down and self._press_xy is not None and max(
+                    abs(x - self._press_xy[0]),
+                    abs(y - self._press_xy[1])) > 3:
+                self._cam_how = ("drag", None, time.monotonic())
             iren.MouseMoveEvent()
         elif ev == "press":
+            self._press_xy = (x, y)
+            if self._cam_how is None or self._cam_how[0] != "drag":
+                self._cam_how = ("click", None, time.monotonic())  # ViewCube?
+            self._buttons_down.add(int(m.get("btn", 1)))
             pair = self._BTN_EVENTS.get(int(m.get("btn", 1)))
             if pair:
                 getattr(iren, pair[0])()
         elif ev == "release":
+            self._buttons_down.discard(int(m.get("btn", 1)))
             pair = self._BTN_EVENTS.get(int(m.get("btn", 1)))
             if pair:
                 getattr(iren, pair[1])()
         elif ev == "wheel":
+            self._cam_how = ("wheel", None, time.monotonic())
             if float(m.get("delta", 0)) > 0:
                 iren.MouseWheelForwardEvent()
             else:
@@ -686,6 +708,7 @@ class EmbedHost:
         elif t == "key":
             self._apply_key(m)
         elif t == "btn":
+            self._cam_how = ("button", str(m.get("id", "")), time.monotonic())
             if self.chrome is not None and self.chrome.invoke(m.get("id", "")):
                 self._dirty = True
                 # render NOW in both modes: natively so the click shows, and
@@ -755,6 +778,8 @@ class EmbedHost:
                 self.send({"t": "native_fs", "on": self._native})
         elif t == "dock":
             self._dock(m)
+        elif t == "snap":
+            self._snap(m)
         elif t == "visible":
             self._visible = bool(m.get("on", True))
             if self._visible:
@@ -1205,8 +1230,139 @@ class EmbedHost:
         self._dirty = False
         self._last_frame_t = time.perf_counter()
 
+    def _camera_numbers(self):
+        """The camera as numbers, rounded so a still camera compares equal
+        to itself (gui_capture.camera_numbers' keys)."""
+        try:
+            cam = self.renderer.GetActiveCamera()
+            r = lambda v: [round(float(x), 5) for x in v]   # noqa: E731
+            return {"position": r(cam.GetPosition()),
+                    "focal_point": r(cam.GetFocalPoint()),
+                    "view_up": r(cam.GetViewUp()),
+                    "view_angle": round(float(cam.GetViewAngle()), 4),
+                    "parallel": bool(cam.GetParallelProjection()),
+                    "parallel_scale": round(float(cam.GetParallelScale()), 5)}
+        except Exception:  # noqa: BLE001 -- no scene yet
+            return None
+
+    @staticmethod
+    def _camera_moved(a, b, rel=1e-3):
+        """More than a redraw's jitter apart: a copy of
+        gui_capture.camera_moved, since this process stays free of
+        the GUI modules."""
+        if a is None or b is None:
+            return a is not b
+        if a["parallel"] != b["parallel"]:
+            return True
+        dist = sum((p - f) ** 2 for p, f in zip(a["position"],
+                                                 a["focal_point"])) ** 0.5
+        tol = rel * max(dist, 1e-9)
+        for k in ("position", "focal_point"):
+            if max(abs(x - y) for x, y in zip(a[k], b[k])) > tol:
+                return True
+        if max(abs(x - y) for x, y in zip(a["view_up"], b["view_up"])) > rel:
+            return True
+        if abs(a["view_angle"] - b["view_angle"]) > 0.01:
+            return True
+        scale = max(a["parallel_scale"], 1e-9)
+        return abs(a["parallel_scale"] - b["parallel_scale"]) > rel * scale
+
+    def _camera_settled(self, now):
+        """Report the camera once each move has ended: let go, and still
+        for _CAMERA_SETTLE_S. Reads only."""
+        if self.renderer is None:
+            return
+        nums = self._camera_numbers()
+        if self._camera_moved(nums, self._cam_seen):
+            if not self._camera_moved(self._cam_seen, self._cam_sent):
+                self._cam_move_t0 = time.monotonic()     # a move begins
+            self._cam_seen, self._cam_t = nums, now
+        elif (nums is not None and self._camera_moved(nums, self._cam_sent)
+              and not self._buttons_down
+              and now - self._cam_t >= _CAMERA_SETTLE_S):
+            self._cam_sent = nums
+            # what moved it: a drag, the wheel, a click (the ViewCube), a
+            # sidebar button; "app" when none of those (a refit, fullscreen)
+            how, ctl, t = self._cam_how or ("app", None, 0.0)
+            if t < getattr(self, "_cam_move_t0", 0.0) - 1.0:
+                how, ctl = "app", None   # that act was before this move
+            elif how == "click":
+                how = "view_cube"
+            self._cam_how = None
+            self.send({"t": "camera", **nums, "how": how,
+                       **({"control": ctl} if ctl else {})})
+
+    def _snap(self, m):
+        """Save the picture this viewer shows to m["path"] (a PNG), read
+        back from its own framebuffer, so nothing over the window is in it.
+        Replies "snapped" with the camera it was taken from. m["aim"]
+        (`vtk_helpers.aim_camera`) moves the camera first, as a person's
+        orbit, pan or zoom would (a view-cube face snaps through this
+        viewer's own cube; `home_hook` is its opening view; a target is a
+        point of the print, mapped through `print_actor`), and it stays
+        there. The reply's `looking_at` is the focal point as a point of
+        the print."""
+        ok = False
+        aim = m.get("aim")
+        aimed = None
+        if aim:
+            try:
+                import vtk_helpers
+                try:
+                    import view_cube
+                    cube = view_cube.for_scene(self.renderer)
+                except Exception:  # noqa: BLE001 -- no cube: plain framing
+                    cube = None
+                to_scene, _back = vtk_helpers.print_maps(self._print_actor())
+                aimed = vtk_helpers.aim_camera(
+                    self.renderer, aim, home=self.home_hook, cube=cube,
+                    to_scene=to_scene)
+                self._cam_how = ("app", "aim", time.monotonic())
+                self._dirty = True
+            except Exception as exc:  # noqa: BLE001 -- said in the reply
+                self.send({"t": "snapped", "id": m.get("id"),
+                           "path": m.get("path"), "ok": False,
+                           "error": str(exc)})
+                return
+        try:
+            import vtk
+            self.window.Render()
+            w2i = vtk.vtkWindowToImageFilter()
+            w2i.SetInput(self.window)
+            w2i.ReadFrontBufferOff()
+            w2i.ShouldRerenderOn()
+            w2i.Update()
+            png = vtk.vtkPNGWriter()
+            png.SetFileName(str(m.get("path")))
+            png.SetInputConnection(w2i.GetOutputPort())
+            png.Write()
+            path = str(m.get("path"))
+            ok = os.path.isfile(path) and os.path.getsize(path) > 0
+        except Exception:  # noqa: BLE001 -- the reply still goes
+            ok = False
+        extra = {}
+        try:
+            import vtk_helpers
+            _to, back = vtk_helpers.print_maps(self._print_actor())
+            extra["looking_at"] = [round(v, 5) for v in back(
+                self.renderer.GetActiveCamera().GetFocalPoint())]
+        except Exception:  # noqa: BLE001
+            pass
+        if aimed is not None:
+            extra["aimed"] = aimed
+        self.send({"t": "snapped", "id": m.get("id"), "path": m.get("path"),
+                   "ok": ok, **(self._camera_numbers() or {}), **extra})
+
+    def _print_actor(self):
+        """The actor the viewer draws the print with, or None."""
+        try:
+            return self.print_actor() if self.print_actor else None
+        except Exception:  # noqa: BLE001
+            return None
+
     def _flush(self, frames=True):
         now = time.perf_counter()
+        self._camera_settled(now)
         c = self.chrome
         if c is not None:
             c.refresh_labels()

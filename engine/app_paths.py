@@ -62,13 +62,33 @@ def beside_app(*parts):
     return os.path.join(base, *parts) if parts else base
 
 
+#: An agent's hidden MEWracle (agent/mewracle_hidden.py) sets this to a
+#: folder of its own, so its scratch outputs, prefs, Print History and
+#: presets never mix with the researcher's or with another agent's: what it
+#: saves or applies stays in that folder.
+USER_DATA_ENV = "MEWRACLE_USER_DATA"
+
+
 def user_data_dir():
     """Directory for user-writable app data (presets, scratch outputs, prefs).
 
     Frozen: ``%LOCALAPPDATA%\\MEWracle`` (created on first use), because the
     bundle/extraction dir is read-only. From source: the repo root, one
     folder up -- so PRESETS_DIR / OUTPUTS_DIR / gui_prefs.json land exactly where they
-    always have and a normal run is byte-identical."""
+    always have and a normal run is byte-identical. `USER_DATA_ENV`, when
+    set, names another folder (an agent's hidden MEWracle)."""
+    override = os.environ.get(USER_DATA_ENV)
+    if override:
+        try:
+            os.makedirs(override, exist_ok=True)
+        except OSError:
+            pass
+        return override
+    return default_user_data_dir()
+
+
+def default_user_data_dir():
+    """`user_data_dir` as it is with no override: the researcher's own."""
     if getattr(sys, "frozen", False):
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         path = os.path.join(base, "MEWracle")
@@ -100,9 +120,21 @@ def user_presets_dir():
     Frozen: ``%LOCALAPPDATA%\\MEWracle\\presets``, where they always were.
     From source: ``<checkout>/my_presets``, beside the tracked ``presets/``
     and ignored by git, so a pull can neither refuse over them nor replace
-    them, and each checkout (a worktree, a test run) keeps its own."""
+    them, and each checkout (a worktree, a test run) keeps its own.
+
+    With `USER_DATA_ENV` set (an agent's hidden MEWracle): ``presets`` in
+    that folder, a copy of the researcher's own made when it starts, so a
+    preset it saves or a Calibrate Apply it runs never reaches theirs."""
+    override = os.environ.get(USER_DATA_ENV)
+    if override:
+        return os.path.join(override, "presets")
+    return default_user_presets_dir()
+
+
+def default_user_presets_dir():
+    """`user_presets_dir` as it is with no override: the researcher's own."""
     if getattr(sys, "frozen", False):
-        return os.path.join(user_data_dir(), "presets")
+        return os.path.join(default_user_data_dir(), "presets")
     return os.path.join(_SRC_DIR, SOURCE_USER_PRESETS)
 
 
@@ -126,3 +158,96 @@ def add_program_folders():
 
 
 add_program_folders()
+
+
+# --------------------------------------------------------------------------- #
+# VTK's warnings: to stderr, never a window of their own
+# --------------------------------------------------------------------------- #
+#: the VTK module that holds its output window; every VTK import loads it first
+_VTK_CORE = "vtkmodules.vtkCommonCore"
+
+
+def _quiet_vtk(core):
+    """Never VTK's Win32 output window. That window opens on top of the
+    user's work whenever any thread draws something VTK warns about
+    (loading a preset in the G-code window: "Bad normal" from the tube
+    filter), and nothing in the app asked for it.
+
+    VTK's output window becomes a file window writing to the null device.
+    The warnings still reach stderr (the GUI's log, a worker's output):
+    VTK's own logger prints each one there, whatever the output window.
+    Setting the Win32 window's display mode to "always stderr" is NOT
+    enough: VTK 9.6.2 still opens the window in that mode, and writes to
+    stderr besides (checked on a private desktop, 2026-11-30)."""
+    try:
+        if core.vtkOutputWindow.GetInstance().GetClassName() \
+                == "vtkFileOutputWindow":
+            return
+        quiet = core.vtkFileOutputWindow()
+        quiet.SetFileName(os.devnull)
+        quiet.SetAppend(1)
+        core.vtkOutputWindow.SetInstance(quiet)
+    except Exception:  # noqa: BLE001 -- never let this stop an import
+        pass
+
+
+class _QuietVtkLoader:
+    """A real loader, then `after(module)`."""
+
+    def __init__(self, real, after):
+        self._real, self._after = real, after
+
+    def create_module(self, spec):
+        return self._real.create_module(spec)
+
+    def exec_module(self, module):
+        self._real.exec_module(module)
+        self._after(module)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+class _QuietVtkFinder:
+    """On sys.meta_path: when a process first imports VTK (whichever module,
+    thread or worker does it), its output window is set before anything can
+    warn. Imports nothing itself, so a process that never draws pays
+    nothing; this module stays free of vtk."""
+
+    def find_spec(self, name, path=None, target=None):
+        if name == _VTK_CORE:
+            after = _quiet_vtk
+        elif name == "vtkmodules":
+            # the package puts VTK's own finder first (vtkmodules/__init__,
+            # VTK 9.6): this one goes back in front, for the core module
+            after = self._first_again
+        else:
+            return None
+        for finder in sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            spec = finder.find_spec(name, path, target)
+            if spec is not None and spec.loader is not None:
+                spec.loader = _QuietVtkLoader(spec.loader, after)
+                return spec
+        return None
+
+    def _first_again(self, _module):
+        try:
+            sys.meta_path.remove(self)
+        except ValueError:
+            pass
+        sys.meta_path.insert(0, self)
+
+
+def quiet_vtk_output():
+    """Every process that imports this module: VTK's warnings go to stderr
+    (`_quiet_vtk`), now if VTK is loaded, else as it loads."""
+    if _VTK_CORE in sys.modules:
+        _quiet_vtk(sys.modules[_VTK_CORE])
+        return
+    if not any(isinstance(f, _QuietVtkFinder) for f in sys.meta_path):
+        sys.meta_path.insert(0, _QuietVtkFinder())
+
+
+quiet_vtk_output()

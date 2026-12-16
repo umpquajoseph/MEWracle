@@ -664,7 +664,11 @@ class GcodeEditor(ttk.Frame):
 
     def end_group(self, meta=None, keep=True):
         """Close the group: its steps fold into one (with `meta`), or with
-        `keep` False vanish (Cancel already put the text back)."""
+        `keep` False vanish (Cancel already put the text back). A kept
+        group that moved no line but changed what `meta` carries (a Move
+        by zero, a rename) still gets its step: without one, Undo took it
+        back together with the step before, and Redo brought back only
+        that older one."""
         group = getattr(self, "_group", None)
         self._group = None
         if group is None:
@@ -676,6 +680,8 @@ class GcodeEditor(ttk.Frame):
             self._push_step(lines0, self._lines)
             if meta is not None and len(self._undo) > n:
                 self.attach_meta(meta)
+            elif meta is not None and meta[0] != meta[1]:
+                self.push_meta_step(meta)
         self._redo.clear()
 
     # -- caret ------------------------------------------------------------ #
@@ -857,6 +863,7 @@ class GcodeEditor(ttk.Frame):
         ttk.Label(r0, text="Find").grid(row=0, column=0, sticky="w")
         self._find_entry = ttk.Entry(r0, textvariable=self.find_var, width=12)
         self._find_entry.grid(row=0, column=1, sticky="ew", padx=(6, 4))
+        self._find_entry._mew_view_only = True  # (gui_catalog.display_only)
         prev = ttk.Button(r0, text="Prev", width=5,
                           command=lambda: self.find_step(-1))
         prev.grid(row=0, column=2)
@@ -916,6 +923,7 @@ class GcodeEditor(ttk.Frame):
         ent = ttk.Entry(bar, textvariable=self.goto_var, width=10)
         ent.pack(side="left", padx=(6, 4))
         self._goto_entry = ent
+        ent._mew_view_only = True       # (gui_catalog.display_only)
         ttk.Button(bar, text="Go", width=5,
                    command=self._goto_from_bar).pack(side="left")
         self._goto_msg = tk.StringVar(value="")
@@ -1499,6 +1507,7 @@ class _GcodeEditorMixin:
         self.gce_help_q = tk.StringVar(value="")
         q = ttk.Entry(box, textvariable=self.gce_help_q)
         q.grid(row=1, column=0, sticky="ew", pady=(6, 4))
+        q._mew_view_only = True         # (gui_catalog.display_only)
         add_tip(q, "Type to narrow the list: dwell, arc, temperature…")
         self.gce_help_q.trace_add("write", lambda *_a: self._gce_help_fill())
         tree = ttk.Treeview(box, show="tree", selectmode="browse",

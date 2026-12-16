@@ -54,9 +54,11 @@ class _ViewerMixin:
         srow = ttk.Frame(sim)
         srow.pack(anchor="w", pady=(0, 8))
         ttk.Label(srow, text="Deposition quality:").pack(side="left")
-        ttk.Combobox(srow, textvariable=self.sim_render, state="readonly", width=18,
-                     values=[lbl for lbl, _ in RENDER_CHOICES]).pack(
-            side="left", padx=(6, 0))
+        simq = ttk.Combobox(srow, textvariable=self.sim_render,
+                            state="readonly", width=18,
+                            values=[lbl for lbl, _ in RENDER_CHOICES])
+        simq.pack(side="left", padx=(6, 0))
+        simq._mew_view_only = True      # (gui_catalog.display_only)
         self.play_btn = ttk.Button(sim, text="Open simulation window",
                                    command=self.play_gcode, state="disabled")
         self.play_btn.pack(anchor="w")
@@ -87,9 +89,11 @@ class _ViewerMixin:
         qrow = ttk.Frame(stlf)
         qrow.pack(anchor="w", pady=(0, 8))
         ttk.Label(qrow, text="View quality:").pack(side="left")
-        ttk.Combobox(qrow, textvariable=self.stl_render, state="readonly", width=18,
-                     values=[lbl for lbl, _ in RENDER_CHOICES]).pack(
-            side="left", padx=(6, 0))
+        stlq = ttk.Combobox(qrow, textvariable=self.stl_render,
+                            state="readonly", width=18,
+                            values=[lbl for lbl, _ in RENDER_CHOICES])
+        stlq.pack(side="left", padx=(6, 0))
+        stlq._mew_view_only = True      # (gui_catalog.display_only)
         # its state is kept by _refresh_result_controls
         self.view_btn = ttk.Button(stlf, text="View STL", command=self.view_stl,
                                    state="disabled")

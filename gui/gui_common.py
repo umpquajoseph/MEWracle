@@ -363,6 +363,12 @@ def migrate_user_presets_once():
     if _user_presets_migrated:
         return ""
     _user_presets_migrated = True
+    import app_paths
+    if os.environ.get(app_paths.USER_DATA_ENV):
+        # a hidden MEWracle's presets are a copy of the researcher's, already
+        # moved; from source this move would take files out of the
+        # checkout's tracked presets/ into that copy
+        return ""
     import preset_store
     repo = None if getattr(sys, "frozen", False) else resource_path()
     try:

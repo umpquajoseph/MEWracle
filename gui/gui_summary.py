@@ -32,13 +32,18 @@ The classic (developer) UI never imports this module."""
 
 from gui_common import *
 
+import gui_catalog
 import gui_tips
 
-# Keys that change the picture but never the generated files. The preview's
-# own toggles live in the scaffold key group for persistence, so without this
-# a ticked "Sagging" preview box would read as a changed design.
-_DISPLAY_PREFIXES = ("pv.",)
-_DISPLAY_SUFFIXES = (".color",)
+# A display-only key (`gui_catalog.display_only`) changes the picture but
+# never the generated files. The preview's own toggles live in the scaffold
+# key group for persistence, so without this a ticked "Sagging" preview box
+# would read as a changed design. The exception: "Show collector in viewers"
+# writes the plate's own file beside the STL at Generate, so the last result
+# does not show it until the next one. A preference (`gui_catalog.preference`:
+# what Save stops to ask about) changes neither, so accepting the Before you
+# save list does not make the last result read as out of date.
+_DISPLAY_STILL_SIGNED = ("plate.show",)
 
 # Which preset key groups reach each input mode's output. The Physics page
 # ("calibration" group) and the Machine page ride every run.
@@ -130,8 +135,9 @@ class _SummaryMixin:
             except Exception:  # noqa: BLE001  (a half-built page)
                 return None
             for k, v in part.items():
-                if k.startswith(_DISPLAY_PREFIXES) or \
-                        k.endswith(_DISPLAY_SUFFIXES):
+                if gui_catalog.display_only(k) \
+                        and k not in _DISPLAY_STILL_SIGNED \
+                        or gui_catalog.preference(k):
                     continue
                 # the G-code import page's own fields reach only an import;
                 # a scaffold run never reads them, and vice versa

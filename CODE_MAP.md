@@ -89,6 +89,25 @@ Details in §2.23.
 launchers). `gui/gui_preview.py` and `engine/preview_sag.py` both import the physics/converter modules
 (the touchdown relay; `gcode_to_fibers.sag_depth`).
 
+### Activity feed and catalog (§2.24)
+`gui/gui_catalog.py` (`_CatalogMixin`: MEWracle's catalog, a setting named by its
+persist-map key with its label, unit and place), `gui/gui_feed.py` (`_FeedMixin`:
+every read-only hook that reports what a person does), `gui/gui_feed_gcode.py`
+(`_FeedGcodeMixin`: the G-code window's edits, find bar, Compare, Undo/Redo and
+Parameters cells as commands), `gui/gui_capture.py` (pictures without the screen:
+VTK read-back, PrintWindow, the clicked control's outline) and `engine/feed_log.py`
+(no Tk: the numbered events a client reads). No tests. Details in §2.24.
+
+### Agent link and MCP server (§2.25)
+`agent/mewracle_mcp.py` (the MCP server, stdlib, stdio), `agent/mewracle_hidden.py`
+(a MEWracle with no window on screen, for an agent), `engine/agent_link.py` (the
+loopback link both sides speak), `gui/gui_agent.py` (`_AgentMixin`: the app side)
+with `gui/gui_agent_cmds.py` (the named commands beyond generate, press, undo and
+redo) and `gui/gui_agent_pointer.py` (click / drag on the 3-D picture and the
+drawing surfaces). `agent/` is not in `PROGRAM_FOLDERS`: its scripts are entry points, run by
+path from source and as `MEWracle.exe mcp` / `agent:hidden` frozen
+(`mewracle_gui._WORKERS`). Test: `tests/test_mcp.py`. Details in §2.25.
+
 ### Machine-link page (§2.18)
 `machine/moonraker_link.py` (the stdlib Klipper/Moonraker client + poller + fake-rig harness) and
 `gui/gui_machine_link.py` (the page mixin), with tests `test_moonraker_link.py`,
@@ -2581,7 +2600,9 @@ still asserts the shared ORDER, which is unchanged).
   Generate target, the design's detail in its tooltip (reuses `_summary_geometry`), and the result
   state — Not generated yet / Up to date / Changed since Generate. `_summary_note_run`
   (called first in the shell's `run`) records a signature: `_snapshot_for_kind` of the
-  mode's key groups (`_MODE_GROUPS`) minus display-only `pv.*`/`.color` keys. A
+  mode's key groups (`_MODE_GROUPS`) minus the display-only keys
+  (`gui_catalog.display_only`, less `plate.show`, which writes the plate's file) and
+  the preferences (`gui_catalog.preference`: what Save stops to ask about). A
   result is recognised when `last_gcode`/`last_depo`/`last_stl` change path or mtime
   after the worker exits; a 1 s tick (~1.5 ms) compares. Persists nothing. Probe:
   `.../cottonwood/probe_summary.py`.
@@ -4215,6 +4236,240 @@ unread-move notice, the Save gap) +
 `test_ui_shell.py` (persist parity; `gce.` is a sanctioned modern-only prefix)
 + `test_gcode_gutter.py` + `test_mew_gcode.py` (the engine) +
 `test_gcode_collector.py` (the collector and 4-axis tools).
+
+### 2.24 Activity feed and catalog
+
+What a person does in an open MEWracle, reported as it happens, for a client
+that learns from how MEWracle is used. A client follows it over the MCP
+(§2.25): `follow_activity`, link action `feed`, `_agent_do_feed` in
+`gui/gui_agent.py`. **The event kinds and their fields are written in
+`engine/feed_log.py`'s docstring; what is reported and where each comes from
+is in `gui/gui_feed.py`'s.** In short:
+
+- **Following it.** The first `follow_activity {}` starts the feed
+  (`feed_start`): its first event, `start`, holds the whole state by catalog
+  name, the catalog `{name: {label, unit, where}}` and the features. Each
+  later call passes `since` = the `next` it got, and `session`; it waits up
+  to `wait_s` (at most 30 s, `AGENT_FEED_WAIT_S`) for a new event. A new
+  `session` means the feed started again. `stop` ends it (the reply carries
+  what was not yet read, the `stop` event last), as do `FEED_IDLE_S` (5 min)
+  with no follow (an MCP call still running counts as following) and
+  MEWracle closing. Events are held in memory
+  (`MAX_EVENTS`); a client that falls further behind is told how many it
+  missed (`dropped`). `pictures: false` leaves stills and interface
+  pictures out. A command's id is its own `seq`; `of` points at it.
+- **The catalog** (`gui_catalog`, `catalog_now`): settings are
+  `_persist_map` keys, labelled from the Ctrl+F finder's index
+  (`gui_finder.index`) through each control's Tk variable, with unit and
+  "Page › Card"; labels shared by two settings are made distinct
+  (`unique_labels`). A setting that first appears later (a scaffold added)
+  is announced in a `describe` event. `gce.document` and `gce.subsections`
+  are left out (`CAT_BLOB_KEYS`); the legacy Scaffold designer's `s<n>.*`
+  are not reported. The MCP names things through the same catalog.
+- **Display-only** (`gui_catalog.display_only`): a setting that changes the
+  picture, never the files (`pv.*`, `sw.show_*`, `*.color`, the collector's
+  and the printer model's show/hide, `sim.taylor_cone`). Its catalog entry
+  has `x.display`, `list_settings` rows `display`. The G-code window's strip
+  under its picture is named "G-code window › Display". A control that keeps
+  no setting but only changes the screen (Find, a quality list, a sort
+  order) carries `_mew_view_only`; its `entry` event has `display`.
+- **Preferences** (`gui_catalog.preference`): a setting that is the app's
+  preference or the person's acknowledgement, neither design nor file
+  (`origin.preflight_accepted`, "Save does not ask about", set by "Save,
+  don't ask again" on Before you save). Its catalog entry has
+  `x.preference`, `list_settings` rows `preference`.
+- **Settings** are committed at commit points (field left, list pick,
+  button released, preset load, Generate, a 1 s safety net) and diffed.
+  Each commit names the setting the person touched (`touched`); every other
+  change in it `follows` that one. A click or drag on a drawing surface (a
+  canvas with its own drag binding: an outline, a linear pattern, a
+  mandrel cell; `_feed_drawing`) is a stroke: no `press` command, commit
+  cause `stroke`, and so is a safety-net commit while the drag is held or
+  soon after. A value worked out from another of the same scaffold
+  (`CAT_WORKED_OUT`: Width and Length from a custom outline) follows it.
+  A cell of either Parameters table (`_gcp`, `_gcl`) is not an `entry`.
+  A value typed into a control that keeps no setting (the Fiber target's
+  target, a Calibrate measurement) is an
+  `entry`, named "label @ where" from the Ctrl+F finder's hit
+  (`gui_catalog.control_name`), as `change_settings` takes it back. A row
+  of like cells (a measured diameter per line, marked `_mew_cells` by
+  `gui_calibration._fit_rep_cells`) numbers its cell from 1, left to right,
+  in `cell` and in the name: "Measured fiber Ø (µm) #2 @ …". A view switch
+  from a top-row button carries that button as its `control`.
+- **Generate** is caught at Print History's run hooks
+  (`_history_on_run_start` / `_finish`), with outputs hashed and the status
+  line. Loads (`load_preset`, `switch_collector`, `reproduce_run`,
+  `open_gcode`) are a command and a load commit pointing at it; saves are
+  commands marked `saves_design`. A file save (`_feed_saving`) carries
+  `path` (and `files`) and is pictured as a result is
+  (`_feed_result_stills`): the G-code window builds its design itself, so a
+  save may be the only result a session makes.
+- **The G-code window** (`gui_feed_gcode` docstring): each edit made,
+  changed, switched or removed is a command with its lines or layers and
+  value as args, its result `mew_gcode.chip_label`, and `parts` that follow
+  the edit for its whole life. Undo/Redo, Find, Replace, Replace all and
+  Compare are commands; `GcodeEditor`'s find methods are wrapped on the
+  class at import (`FIND_OBSERVERS`).
+- **Hooks elsewhere**, each read-only and idle while the feed is off:
+  `gui_tips.OBSERVERS` (tooltips, ⓘ popups, glossary dots marked
+  `_glossary_term`); `viewer_embed` reports a settled camera (`camera`) and
+  saves its own frame on `snap`; `gui_embed` forwards those and `hello` /
+  `states` / `native_fs` (`_FEED_EVENTS`). Native menus: every `tk.Menu`
+  entry's command is wrapped at import (`MENU_OBSERVERS`, `MENU_PARENT`).
+- **Bindings** sit on each top-level window's own tag, appended, never
+  "break". Not on `all`: a `<ButtonRelease-1>` there would shadow
+  `gui_curtain`'s generic button bindings. The wheel over an in-process
+  3-D picture is seen through a `FeedWheel` tag put first on its host.
+- **Pictures** go in the session's temp folder (`mewracle-feed-*`:
+  `stills/`, `interface/`) until the next session starts or MEWracle
+  closes; a client copies what it keeps.
+
+**The feed never changes what MEWracle makes**: every hook reads, calls the
+real method first, and writes no Tk variable. **Not seen:** anything inside
+the viewer process beyond its switches, camera and frame.
+
+### 2.25 Agent link and MCP server
+
+How an agent drives MEWracle, in the catalog's names (§2.24), so a step the
+feed reports can be sent back word for word. Two processes. The MCP server
+(`agent/mewracle_mcp.py`, stdlib JSON-RPC over stdio, started by the agent's
+client) talks to a running MEWracle over a loopback TCP link with a token,
+one JSON object per line (`engine/agent_link.py`). The app side is
+`gui/gui_agent.py` (`_AgentMixin`, first in `ModernApp`'s bases), which runs
+every action on Tk's thread. Tools: `read_state`, `change_settings`,
+`run_command`, `capture_view`, `list_features`, `highlight_control`,
+`restart_mewracle`, `follow_activity`. Module docstrings are the contract;
+in short:
+
+- **Window mode** (the default): `mewracle_gui.main` calls
+  `agent_start("window")` after the window is shown (`MEWRACLE_AGENT=0`
+  turns it off); its link file goes in `%LOCALAPPDATA%\MEWracle\agent\`,
+  and a server started without `--hidden` attaches to the newest.
+  `mewracle_gui.py --link-file <path>` writes the link file to `<path>`
+  instead, and `mewracle_mcp.py --link-file <path>` attaches only to that
+  window: a program that starts MEWracle itself never takes another window
+  the researcher has open.
+- **Hidden mode** (`mewracle_mcp.py --hidden`): the server starts
+  `agent/mewracle_hidden.py`, the modern app with no window on screen: off
+  every monitor, override-redirect, disabled, alpha 0, no taskbar button,
+  and `gui_agent.tk_never_activates` (Tk activates the first window it
+  maps; the patch swaps `SetActiveWindow` / `SetForegroundWindow` in
+  tk86t.dll's import table for no-ops). Its user data is its own folder
+  (`app_paths.USER_DATA_ENV`), seeded from the researcher's prefs, Print
+  History (`SEED_FILES`, `SEED_HISTORY`) and own presets
+  (`default_user_presets_dir`, copied to `<data>/presets`):
+  `user_presets_dir` follows the override, so a `save_preset` or
+  Calibrate's Apply there stays in the copy, and the checkout presets move
+  (`migrate_user_presets_once`) is skipped. Its dialogs are answered
+  without showing (`_hook_dialogs`) and every later window is placed
+  off-screen (`hide_toplevels`).
+- **Commands**: generate, press (a control by its label, a menu entry by
+  its path), undo, redo in `gui_agent.py`; the rest in `gui_agent_cmds.py`
+  (`agent_commands()` builds the list): load_preset, switch_collector,
+  reproduce_run, open_gcode, save_gcode / save_stl (to a `path`: a hidden
+  MEWracle's file dialogs answer Cancel), save_preset, select, compare,
+  replace / replace_all, and every G-code window edit by its operation. An
+  edit's args are read back from `gui_feed_gcode.edit_args` into an engine
+  chip (`_agent_edit_dict`), added as one undo step (`_agent_edit`); one
+  that cannot be rebuilt from its args is refused with the reason.
+- **Presses** (`_agent_press`): a menu entry is named by its path, by its
+  tool's name alone when the tool shows its value under it ("Type > Sagging"),
+  or by its own words when only one menu has them. A tool that only opens a
+  menu, the classic layout's switch (`_NOT_DRIVEN`) and an entry of a greyed
+  tool's menu are refused with the reason (the tool's tooltip). A tool whose
+  form is closed has it opened first. A list's row button is named by its
+  row ("probe lines > Use here"); unnamed, one on several rows is refused,
+  listing them (`_agent_row_titles`). `path` and `text` answer the file
+  dialog or name prompt the press opens (`_QUIET["answer"]`); with no
+  prompt, `text` fills the box the press put the caret in (Paste g-code's
+  lines: `_hook_focus` records `focus_set`, which a hidden window never
+  reports, and `_agent_fill` runs the box's own key-release binding). The
+  reply adds `form_opened` (the side panel's place and fields),
+  `gcode_text` when the G-code window's text moved, and `nothing_changed`
+  when nothing a reply shows moved.
+- **Fields with no setting**: change_settings types into a field of the open
+  side panel or an open window by its label (an edit's Time, its g-code box,
+  the script library's Name; `_agent_open_form_controls`, the panel in front
+  first). A Calibrate measurement table's cell is "column #row" or "column
+  #row.reading" (`gui_catalog.table_cell`, `form_tables`; Fusion's two tables
+  qualified "Walls > ..."); list_features lists the columns and row buttons.
+  A closed list takes only its entries: a setting's `choices`
+  (`_agent_choices`, also in read_state) and a read-only dropdown's values.
+- **Arguments** (`mewracle_mcp._checked`): an argument a tool does not take,
+  or of the wrong type, is the tool's error, naming it. Calls on the main
+  connection run one at a time: one sent during a generate waits for it.
+  A hidden MEWracle killed mid-call is reported as closed (`_gone`), and the
+  next call starts a new one.
+- **Waits**: an action that changes the app replies after the app's own
+  debounced jobs and the G-code window's regeneration (`_agent_settle`,
+  `_agent_gce_busy`); edits and G-code window settings first wait for the
+  window to hold its g-code (`_agent_gce_ready`). The feed has its own
+  connection in the server, so a follow that waits never holds up a call.
+- **Pictures**: the 3-D views from the app's renderer; a hidden window is
+  grabbed with `gui_capture.grab_window` (PrintWindow), which the alpha-0
+  layered window keeps painted off every monitor. The window grab cannot
+  see the Simulation's docked viewer or the G-code window's GPU picture, so
+  `_agent_do_capture` pastes each one's own read-back over its rectangle.
+- **Camera** (`capture_view`'s reset, face, fit, camera, target, distance,
+  orbit, zoom, pan): `vtk_helpers.aim_camera` moves any 3-D view's camera
+  before the picture, in the feed's camera names. Each view lends its own
+  parts: its Reset view (`home`: `PreviewPanel.reset_view`,
+  `gcode_player._home_camera`, the STL viewer's opening), its Fit (the
+  G-code window's `_view_fit`, else the cube's re-frame), and its ViewCube
+  (`view_cube.for_scene`), so a face snaps exactly as a click does. A
+  `target` is a point of the print, mapped through the matrix of the actor
+  that draws it (`vtk_helpers.print_maps`; the Simulation shifts the print
+  with the bed). In-process pictures save the camera so a redraw keeps it;
+  the embedded viewers take `aim` with their `snap` message
+  (`viewer_embed.EmbedHost._snap`).
+- **Restart** (`restart_mewracle`, `_agent_do_restart`): the work goes to
+  `autosave/agent_restart.json` in the G-code window autosave's form
+  (`_gw_auto_data`, `_gw_auto_physics`) and comes back through `_gw_restore`
+  without the recovery question. A window relaunches itself as it was
+  started (`_relaunch_argv`, its `--link-file` with it); a hidden one is
+  started again by the server with the same user data.
+- **The frozen build** carries all of it: `MEWracle.exe mcp [options]` is the
+  server and `MEWracle.exe agent:hidden` the hidden MEWracle it starts, both
+  through `mewracle_gui._WORKERS` like the workers (`MEWracle.spec` bundles
+  `agent/`). A windowed exe may start with `sys.stdin` / `sys.stdout` None
+  though it holds the client's pipes: `mewracle_mcp._stdio` opens them.
+- **Protocol** (`mewracle_mcp` docstring): legacy MCP (an `initialize`
+  handshake, 2024-11-05 to 2025-11-25) and modern (2026-07-28: the version in
+  each request's `_meta`, `server/discover`, `resultType` on every result).
+  Every tool has a title and hints and returns `structuredContent`.
+  A `progressToken` gets `notifications/progress` every 3 s from a third
+  connection (`ping`'s `status` and `running`); `notifications/cancelled`
+  sends `cancel` on that connection, naming the call by its connection
+  (`conn`) and id: the app's `_Wait` ends, or runs its `on_cancel` (a
+  generate, and Save STL's subsection build, stop as the app's Cancel stops
+  them), and the server sends no response.
+- **Subsections** (`gui_agent_cmds` docstring): `subsection {args}` adds one,
+  checked as the tool's Done checks it; delete_edit / switch_edit /
+  change_edit with `edit: "subsection"` act on one. Save STL with
+  subsections replies once their STLs are written, listing them.
+- **Clicks and drags** (`gui_agent_pointer` docstring): `click` / `drag
+  {points, surface?, ...}` give a surface's own coordinates (print mm on the
+  G-code window's picture via `vtk_helpers.print_maps`; mm on the Footprint,
+  Wave and Subsection outline drawings; 0..1 on the mandrel cell), map each
+  to its pixel and `event_generate` the mouse's ButtonPress-1 / B1-Motion /
+  ButtonRelease-1 on that widget, so the surface's own bindings run:
+  Measure (`ViewTools.click`), click-to-select (`on_pick`), the Move and
+  Subsection gimbal (`handle` + `by`), `_shape_canvas_*`, `_linear_canvas_*`,
+  `_cell_*`. A point not shown is refused before any event. Replies carry
+  where each point landed, the drawing after, and Measure's distance;
+  `_agent_summary` adds `measure` while Measure is on. The ViewCube is
+  capture_view's `face`; the micrograph scale picker and the datum picker
+  (own process) are not reached.
+
+**An agent's own presses and typed values are not in the feed.** The MCP
+invokes a button and writes a control directly, so the feed reports the
+settings that changed but not the press; the MCP's reply carries it.
+
+**Not driven:** the Machine link page and the Scaffold designer open by name
+but are not exercised; the classic UI's switch is refused. `tests/test_mcp.py`
+covers the protocol, argument checks, and one hidden session end to end
+(choices, menu presses and refusals, Paste g-code's text, a Calibrate table
+cell, cancel).
 
 ---
 

@@ -1373,15 +1373,19 @@ def view(path, gcode_path=None, colors=None, render="exact", embed=None,
     # perspective default zoomed with cam.Dolly(), whose near-clip clamp stopped
     # the fibers growing well before they filled the view. Set orientation BEFORE
     # ResetCamera, which keeps the view direction/up and only slides to fit.
-    cam = renderer.GetActiveCamera()
-    cam.ParallelProjectionOn()
-    cam.SetFocalPoint(0.0, 0.0, 0.0)
-    cam.SetPosition(1.0, -1.0, 0.8)        # direction only; ResetCamera sets distance
-    cam.SetViewUp(0.0, 0.0, 1.0)           # Z up, like CAD
-    renderer.ResetCamera()
-    import vtk_helpers
-    vtk_helpers.apply_preferred_projection(renderer)   # the Settings switch
-    fit_clipping_range(renderer)
+    def home():
+        cam = renderer.GetActiveCamera()
+        cam.ParallelProjectionOn()
+        cam.SetFocalPoint(0.0, 0.0, 0.0)
+        cam.SetPosition(1.0, -1.0, 0.8)    # direction only; ResetCamera sets distance
+        cam.SetViewUp(0.0, 0.0, 1.0)       # Z up, like CAD
+        renderer.ResetCamera()
+        import vtk_helpers
+        vtk_helpers.apply_preferred_projection(renderer)   # the Settings switch
+        fit_clipping_range(renderer)
+    home()
+    if embed is not None:
+        embed.home_hook = home             # an agent's reset
     if embed is not None:
         def _origin_msg(m):                 # the Settings switch, live
             origin_actor.SetVisibility(bool(m.get("on")))

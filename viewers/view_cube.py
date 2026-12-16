@@ -222,6 +222,18 @@ def cube_region(point, half=HALF, edge_frac=EDGE_FRAC):
     return tuple(out)
 
 
+#: scene renderer (its `__this__`) -> weakref to the ViewCube on it, so
+#: code that holds only the renderer (an agent's camera move,
+#: vtk_helpers.aim_camera) snaps through the same cube a click would
+_BY_SCENE = {}
+
+
+def for_scene(renderer):
+    """The ViewCube drawn over `renderer`, or None."""
+    ref = _BY_SCENE.get(getattr(renderer, "__this__", None))
+    return ref() if ref is not None else None
+
+
 def snap_view_up(direction):
     """The view-up to pair with a snap along `direction`.
 
@@ -296,6 +308,8 @@ class ViewCube:
         window.AddRenderer(self.ren)
 
         self._apply_visibility()
+        import weakref
+        _BY_SCENE[getattr(scene_renderer, "__this__", id(scene_renderer))] =             weakref.ref(self)
         # ride the SCENE's StartEvent: it renders first (layer 0), so the cube
         # camera is already in step by the time layer 1 draws. This is also what
         # keeps the viewport honest across resizes without a ConfigureEvent hook.

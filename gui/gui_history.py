@@ -476,6 +476,7 @@ class _HistoryMixin:
                           values=[m[0] for m in _HIST_SORT_MODES],
                           state="readonly", width=16)
         cb.pack(side="left", padx=(4, 0))
+        cb._mew_view_only = True        # (gui_catalog.display_only)
         gui_tips.add_tip(cb, "The order of the saved runs. The column headers "
                              "also sort when clicked.")
         cb.bind("<<ComboboxSelected>>", lambda _e: self._hist_apply_saved_sort())
@@ -520,6 +521,7 @@ class _HistoryMixin:
         tv = ttk.Combobox(ctl, textvariable=self._hist_graph_var,
                           values=labels, state="readonly", width=30)
         tv.pack(side="left", padx=(4, 8))
+        tv._mew_view_only = True        # (gui_catalog.display_only)
         gui_tips.add_tip(tv, "The process value to trend across the runs "
                              "selected above, by date and time.")
         ttk.Button(ctl, text="Graph", command=self._hist_graph_selected).pack(

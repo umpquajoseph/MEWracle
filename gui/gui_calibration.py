@@ -1430,6 +1430,10 @@ class _CalibrationMixin:
                            label, relabel=gui_form.label_text)
             variables.append(var)
             widgets.append(ent)
+        for ent in widgets:
+            # the row, left to right: the feed and the MCP name a cell by
+            # its place in it ("Measured fiber Ø #2", gui_catalog.like_cells)
+            ent._mew_cells = widgets
         return variables, widgets
 
     @staticmethod

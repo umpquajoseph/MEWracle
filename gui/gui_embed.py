@@ -82,6 +82,9 @@ from app_paths import resource_path as _resource_path  # noqa: E402
 HERE = _resource_path()   # the repo root from source, the bundle root frozen
 IS_WINDOWS = os.name == "nt"
 
+# the child's events the activity feed hears (App._feed_viewer_event)
+_FEED_EVENTS = frozenset(("hello", "states", "native_fs", "camera", "snapped"))
+
 # viewport backdrop -- mirrors gui_viewer_shell.viewport_bg (not imported:
 # that module imports vtk at module scope; this one must stay vtk-free)
 _VIEW_BG_DARK = "#1a1c1f"
@@ -934,6 +937,11 @@ class ViewerPanel(ttk.Frame):
         """Start (or restart) the child on `argv`. The panel owns the --embed
         plumbing; callers pass exactly the windowed-viewer argv."""
         self.stop(quiet=True)
+        # what the replaced child last said is not what the new one shows:
+        # kept, it gave a playhead and readout from the previous file until
+        # the new child's first state arrived
+        self._last_state = None
+        self._last_readout = []
         self._docked = self._dock_asked = False
         self.state = "starting"
         self._bar_status.set(subtitle or "starting…")
@@ -1000,6 +1008,15 @@ class ViewerPanel(ttk.Frame):
 
     # -- session events ----------------------------------------------------------#
     def _on_event(self, kind, msg):
+        if kind in _FEED_EVENTS:
+            # the activity feed (gui_feed) reads these; it only
+            # reads, and a fault in it never reaches the viewer
+            fwd = getattr(self.app, "_feed_viewer_event", None)
+            if fwd is not None:
+                try:
+                    fwd(self, kind, msg)
+                except Exception:  # noqa: BLE001
+                    pass
         if kind == "hello":
             self.state = "running"
             self._hello = msg
@@ -1049,6 +1066,7 @@ class ViewerPanel(ttk.Frame):
                     except tk.TclError:
                         pass
         elif kind == "readout":
+            self._last_readout = msg.get("rows") or []   # an agent reads it
             self._set_readout(msg.get("rows") or [], msg.get("status") or "")
         elif kind == "listing":
             self._set_listing(msg.get("data"))
@@ -1337,6 +1355,8 @@ class ViewerPanel(ttk.Frame):
         sw.grid(row=0, column=1, sticky="e")
         name.bind("<Button-1>", lambda _e, sw=sw: sw.invoke())
         self._toggles[cid] = sw
+        # its name, for an agent that sets the switch by it
+        self.__dict__.setdefault("_toggle_names", {})[cid] = spec["toggle"]
         self._rail_inputs.append(sw)
         return r + 1
 

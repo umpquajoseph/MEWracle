@@ -1153,19 +1153,33 @@ class _GcodeWorkMixin:
         (self._gce_redo if redo else self._gce_undo)()
         return "break"
 
-    def _gce_undo(self):
+    def _gce_undo(self, _tries=0):
         """Undo, from the keys, the buttons and the tree. A design change
         that is waiting on typed edits (the notice 'the design changed')
-        is the newest thing the user did and has no step of its own: Undo
-        takes it back first, instead of silently undoing something older."""
-        self._gw_fresh_landed()
-        if getattr(self, "_gce_pending_design", None)                 and getattr(self, "_gce_d_base_state", None) is not None:
-            self._gce_pending_design = None
-            self._gce_d_restore(self._gce_d_base_state)
-            self._gce_notice_hide_if("design-moved")
-            self._gce_set_link_label()
+        has a step of its own (`gui_gcode_design._gce_take_design`), so
+        Undo takes back one of them at a time and Redo brings it back."""
+        if self._gce_d_in_flight(self._gce_undo, _tries):
             return
+        self._gw_fresh_landed()
         super()._gce_undo()
+
+    def _gce_redo(self, _tries=0):
+        if self._gce_d_in_flight(self._gce_redo, _tries):
+            return
+        super()._gce_redo()
+
+    def _gce_d_in_flight(self, press, tries):
+        """A design change still on its way to the text (its 350 ms wait,
+        then its redraw) has no undo step until it lands: Undo pressed then
+        took back the edit before it, and the change stayed. The press
+        waits for it and runs once it has landed (for 30 s at most: a
+        redraw that never ends does not hold Undo for good). True when
+        the press waits."""
+        if tries >= 300 or (getattr(self, "_gce_d_after", None) is None
+                            and getattr(self, "_gce_regen", None) is None):
+            return False
+        self.root.after(100, lambda: press(tries + 1))
+        return True
 
     # ------------------------------------------------------------------ #
     # job stats
@@ -1309,8 +1323,10 @@ class _GcodeWorkMixin:
                                            self.gce.get_text()))
         try:
             st = self._gce_d_state()
-            design = json.dumps({"top": st.get("top"),
-                                 "scaf": st.get("scaf")},
+            # (a scaffold's viewer colour changes the picture only)
+            scaf = [{k: v for k, v in s.items() if k != "color"}
+                    for s in st.get("scaf") or ()]
+            design = json.dumps({"top": st.get("top"), "scaf": scaf},
                                 sort_keys=True, default=str)
         except Exception:  # noqa: BLE001
             design = ""
