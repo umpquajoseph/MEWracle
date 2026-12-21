@@ -1,120 +1,104 @@
 # MEWracle
 
-**Open-source software for designing melt electrowriting (MEW) scaffolds and modelling how they print, on any MEW printer. It is built to be where the field's next advances in scaffold design and physical modelling happen.**
+**Open-source software for designing melt electrowriting (MEW) scaffolds and modeling how they print, on any MEW printer.**
 
-Design a scaffold, and MEWracle writes the G-code and shows you where every fiber will land: how far the jet trails the nozzle, how much each fiber sags between crossings, and how far it fuses into the layer below. Calibrate it on your printer, and those predictions are for your machine.
+Design a scaffold and MEWracle writes its G-code, then shows you where every fiber will land: how far the jet trails the nozzle, how much each fiber sags between crossings, and how far it fuses into the layer below.
+
+**[Download for Windows](https://github.com/umpquajoseph/MEWracle/releases)** · [Get started](#get-started) · [Work with an AI agent](#work-with-an-ai-agent)
 
 ![MEWracle at work: a scaffold designed, regenerated as a circle and moved, then printed fiber by fiber in the simulated printer](assets/readme/demo.gif)
-
-![The Design page: a ten-layer scaffold drawn as 3-D fibers, with looped turns around its edges](assets/readme/design-tubes.webp)
 
 ## From design to print
 
 The app's top row is the workflow, left to right.
 
 1. **Setup.** Describe your printer once: the collector, where G-code zero is, your firmware, and your process settings. Save it as a preset.
-2. **Calibrate.** Print a short test, measure it, and fit the model to your printer and polymer. Optional at first.
+2. **Calibrate.** Print, measure, and fit the model to your printer and polymer. Optional at first.
 3. **Design.** Build the scaffold and press Generate.
 4. **Simulation.** Watch the printhead lay every fiber in 3-D.
-5. **Save or send.** Save the G-code, or send it to the printer over the network. Print History keeps a record of every run.
+5. **Save or send.** Save the G-code, or send it to the printer over the network.
 
-The Home page walks you through these steps, and a guided tour takes two minutes.
+## Design a scaffold
 
-## What people use it for
+Set the footprint, fiber spacing, layer count and layer angles, and the 3-D preview redraws with each change. Generate writes the G-code.
 
-- **Trying a new architecture before spending polymer on it.** Graded pores, wavy fibers, square pores below triangles above, or tubes on a mandrel.
-- **Choosing process settings.** Type the fiber diameter you want, and MEWracle gives the pressure, speed or temperature that makes it.
-- **Working with G-code you already have.** Open it, see how it prints, edit it by hand, or print a new design beside a control you trust.
-- **Meshing a scaffold for simulation.** Export the modelled fibers, or a few pores of them, as an STL.
-- **Keeping a lab record.** Every run's settings are saved, and two runs can be compared side by side.
+![The Design page: a ten-layer scaffold drawn as 3-D fibers, with looped turns around its edges](assets/readme/design-tubes.webp)
 
-Eight demo designs in the presets list show these at work.
-
-## Design
-
-The Design page holds everything. The ribbon holds the tools, the tree on the left lists the print scaffold by scaffold and layer by layer, and the 3-D preview redraws as you change a setting. Set the footprint, fiber spacing, layer count and layer angles.
-
-![An 8 mm scaffold in the middle of the collector, printed at 1.5 times the critical speed, with layers at 0, 60 and 120 degrees set in the Layer angles panel](assets/readme/design.png)
-
-Grade the pore size across a layer, make the fibers wave, or put several scaffolds in one print, side by side or stacked. The footprint can be a rectangle, circle, ellipse, polygon or an outline you draw. Tile a scaffold into an array, or add a small stabilization scaffold beside it so the jet is steady before the scaffold starts.
-
-Switch the collector to a rotating mandrel, and the same page designs tubes. Set the winding angle, pore size, length and layers, and MEWracle writes the 4-axis G-code.
-
-![A tube on a 3 mm mandrel on the Design page](assets/readme/mandrel.png)
-
-The G-code itself is open to you on the same page. Edit any line, insert a dwell, a temperature or a pressure change, stitch in another file, or keep commands you reuse in My library. Compare shows every difference from the plain design and what made it.
+- **Footprints.** Draw your own convex outline, or start from a rectangle, circle, ellipse or polygon.
+- **Patterns.** Grade the pore size across a layer, or make the fibers wave.
+- **Layouts.** Tile a scaffold into an array, put several in one print side by side or stacked, or add a small stabilization scaffold so the jet settles before yours starts.
+- **Tubes.** Switch the collector to a rotating mandrel and set the winding angle, pore size, length and layers. MEWracle writes the 4-axis G-code.
+- **Fiber target.** Type the fiber diameter you want, and MEWracle finds the pressure, speed or temperature that makes it, and marks what your printer cannot reach.
+- **G-code editing.** Edit any line, in MEWracle's output or a file you already have. Insert a dwell, a temperature or a pressure change, stitch in another file, and keep commands you reuse in My library. Compare shows every difference from the plain design and what made it.
 
 ## See how it prints
 
-Every design is modelled before you print it. Each fiber sags between the fibers that hold it up and settles onto the layer below.
+MEW fibers land outside their commanded path due to physics phenomena such as jet lag, fiber fusion, fiber sagging and coiling. Turn on the G-code path to see path and fiber together, or color each fiber by how far it lands from its path.
 
-Turn on the G-code path to compare where the nozzle goes with where the fiber lands. Show deviation colours each fiber by how far it lands from its path.
+![The G-code path in yellow over the modeled fibers in blue: the fibers land inside every turn of the path and dip between crossings](assets/readme/path-vs-fiber.webp)
 
-![The G-code path in yellow over the modelled fibers in blue: the fibers land inside every turn of the path and dip between crossings](assets/readme/path-vs-fiber.webp)
-
-Then play the print back and scrub to any moment. The jet lays every fiber in order, trailing the nozzle as it does on the machine, on a flat collector or a turning mandrel, with your printer drawn around it. After printing, lay a micrograph of the real scaffold over the model to see how they match.
+Play the print back and scrub to any moment. The jet lays every fiber in order, on a flat collector or a turning mandrel, with your printer drawn around it.
 
 ![Simulation of two tubes on one mandrel, each wound at its own angle, with the jet laying the second](assets/readme/sim-mandrel.webp)
 
 ![Simulation of a scaffold of looping fibers, seen through the printhead of the MEWron 0.2](assets/readme/sim-plate.webp)
 
-## The physics you can tune
+*Top: two tubes on one mandrel, each wound at its own angle. Bottom: looping fibers, seen through the printhead of the MEWron 0.2.*
 
-Each of these effects is modelled, and each can be calibrated to your printer and polymer.
+## Tune it to your printer
 
-| Effect | What it depends on |
+MEWracle starts with values measured on the developers' printer. Until you calibrate it on yours, treat every diameter, lag and sag it shows as an example, not a prediction for your machine.
+
+The Calibrate page has a procedure for each effect the model predicts. Each one tells you what to print and what to measure, then fits the model to your measurements. Critical translation speed (CTS) and jet lag can be calibrated on a mandrel as well as a plate.
+
+After a print, lay a micrograph of the real scaffold over the model to see how closely they match.
+
+<details>
+<summary><b>Physics simulated</b></summary>
+
+| Effect | Depends on |
 |---|---|
 | Fiber diameter | Pressure, needle, melt viscosity and print speed |
 | Melt viscosity | Temperature |
-| Critical speed | Your printer and polymer. Below it the fiber coils, and MEWracle draws the coils |
-| Jet lag | Print speed and the nozzle's height. The faster you go above the critical speed, the further the fiber lands behind the nozzle |
+| CTS | User-set, not predicted |
+| Jet lag | Print speed relative to CTS, and nozzle height |
 | Sagging | The gap between the fibers that hold a fiber up |
-| Fusion | How far a fiber sinks into the still-soft fiber beneath it |
+| Fusion | Fiber diameter |
 
-Fiber target works backwards. Type the fiber diameter you want, and it tells you the pressure, speed or temperature that will make it, and marks what your printer cannot reach.
+</details>
 
-## Calibrate to your printer
+## Print and export
 
-The Calibrate page has a procedure for every effect above: critical speed and jet lag, each on a plate or a mandrel, viscosity and how it changes with temperature, sagging and fusion. Each one walks you through a test print, tells you what to measure, and fits the model to your measurements. Apply the result, and from then on every prediction is for your printer and your polymer.
+- **Firmware.** MEWracle writes G-code in Klipper, RepRapFirmware (Duet), Marlin, GRBL or Aerotech syntax, or a flavor you define.
+- **Printer link.** Send the job over the network to a Klipper printer running Moonraker, then watch it move, set temperatures and jog from MEWracle.
+- **STL.** Export the modeled fibers for meshing and simulation: the whole print, or a few pores cut out with a box, circle, sphere or outline.
+- **Presets.** Save a design, a printer setup or your physics values, and share it with a colleague.
 
-## What you can export
+## Keep a lab record
 
-| Export | For |
-|---|---|
-| G-code | Your printer, in Klipper, RepRapFirmware (Duet), Marlin, GRBL or Aerotech syntax, or a flavor you define |
-| STL of the modelled fibers | Meshing and simulation |
-| STL of a subsection | A box, circle, sphere or outline cut from the print, a few pores say |
-| Print History CSV and PDF | Your lab notebook: every setting of a run, with your notes and a picture of the fibers |
-| Presets | Sharing a design, a printer setup or your physics values with a colleague |
+Print History records every Generate. Reproduce an old run, compare two side by side, add notes, or graph one setting across runs. Export a run as a CSV, or as a PDF with a picture of the fibers, for your lab notebook.
 
-![An exported STL of the modelled fibers: each fiber sags between the crossings beneath it](assets/readme/sagging.png)
+## Work with an AI agent
 
-## Records and printers
+MEWracle has an MCP server. MCP is the open standard AI agents use to work inside other software. Claude Desktop, Claude Code, Cursor, VS Code and any other MCP client can connect.
 
-- **Print History** records every Generate. Reproduce an old run, compare two, add notes, or graph one setting across runs.
-- **Printer link** talks to a Klipper printer running Moonraker over the network. Send a job, watch it move, set temperatures and jog.
-- Any other printer runs the saved G-code file as usual.
-- Dark mode is one key away (Ctrl+D).
-
-## AI compatibility
-
-MEWracle has an MCP server. MCP is the open standard AI agents use to work inside other software. Connect your agent to it, and the agent works in MEWracle as you do: it reads what is on screen, changes settings, presses buttons, generates and looks at the 3-D views.
+A connected agent works in MEWracle as you do. It reads the screen, changes settings, presses buttons and looks at the 3-D views. By default it works in the window you have open, so you see every change. With the argument `--hidden`, it gets a MEWracle of its own instead, with no window.
 
 ![Three tubes on one 4 mm mandrel, each wound in its own pattern: an auxetic re-entrant honeycomb, chevron rings with a wave in them, and a diamond helix](assets/readme/ai-scaffold.webp)
 
-*Scaffold generated by Claude Code using the MEWracle MCP*
+*Three tubes on one 4 mm mandrel, designed by Claude Code through MEWracle's MCP server.*
 
-With it, an agent can:
+An agent can:
 
-- **Teach you the software.** Ask how to calibrate your printer, and it walks you through each step, pointing at each control on screen. It can follow what you do in the window and tell you what to try next.
-- **Find what you need.** Describe what you want to make, and it finds the tools and the workflow for it among MEWracle's pages, settings and commands.
-- **Design a scaffold from your prompt.** Describe the scaffold, and it sets every parameter, generates the G-code and checks the result in the Simulation before you print.
-- **Build the features you need.** MEWracle is open source, and the MCP is also a harness for changing it. An agent can edit MEWracle's code, restart MEWracle on the new code with your work kept, and test the change through the same tools.
+- Teach you the software, pointing at each control on screen and following what you do.
+- Find the tools you need when you describe what you want to make.
+- Design a scaffold from your prompt, generate the G-code and check it in the Simulation.
+- Change MEWracle itself, if you run it from the source: edit the code, restart with your work kept, and test the change.
 
 To connect it:
 
-- In your agent's MCP settings, add a local server whose command is the path to your `MEWracle.exe`, with the argument `mcp`. Any agent that speaks MCP works, such as Claude Desktop, Claude Code, Cursor or VS Code. From the source, the command is `agent\mewracle_mcp.py`, run with the Python in `.venv\Scripts`.
-- The agent works in the MEWracle window you have open, so you see every change. Add the argument `--hidden` to give it a MEWracle of its own, with no window.
+- Ask your agent of choice to set it up for you, and give it the link to this page.
+- Or add a local server in your agent's MCP settings. Its command is the path to `MEWracle.exe`, and its argument is `mcp`.
 
 ## Get started
 
@@ -123,7 +107,7 @@ To connect it:
 1. Download the newest zip from [Releases](https://github.com/umpquajoseph/MEWracle/releases).
 2. Unzip it.
 3. Double-click `MEWracle.exe` in the unzipped folder.
-4. Optional: to see the MEWron 0.2 printer in 3-D, copy this repository's `machine_models` folder next to `MEWracle.exe`.
+4. Optional: to see the whole MEWron 0.2 printer, not just its printhead, copy this repository's `machine_models` folder next to `MEWracle.exe`.
 
 **Or get the source (Windows)**
 
@@ -131,16 +115,12 @@ To connect it:
 2. Double-click `Setup.bat` and press Install.
 3. Open MEWracle from the new desktop shortcut.
 
-## Before you rely on a number
-
-MEWracle starts with values measured on the developers' printer. Until you calibrate it on yours, treat every diameter, lag and sag it shows as an example, not a prediction for your machine.
+When MEWracle opens, the Home page lists the steps along the top row, from Setup to Simulation, and ticks each one off as you finish it. Press Take the tour for a two-minute walk along that row. To see what MEWracle can do, open one of the eight demo designs in the presets list.
 
 ## Build on it
 
-MEWracle is open source under the AGPL. Every model above is in the code, to read, question and replace. A new scaffold pattern, a better physical model or support for another printer can go in for everyone who uses it.
+MEWracle is open source. Every model above is in the code, to read, question and replace. A new scaffold pattern, a better physical model or support for another printer can go in for everyone who uses it.
 
-## Cite, licence, contact
-
-- **Cite:** if MEWracle helps your research, please cite it using [CITATION.cff](CITATION.cff). A paper describing it is in preparation.
-- **Licence:** GNU AGPL-3.0, see [LICENSE](LICENSE). Copyright and third-party notices are in [NOTICE](NOTICE).
-- **Bugs and questions:** open an issue on [GitHub Issues](https://github.com/umpquajoseph/MEWracle/issues).
+- **License.** GNU AGPL-3.0, see [LICENSE](LICENSE). Copyright and third-party notices are in [NOTICE](NOTICE).
+- **Cite.** If MEWracle helps your research, please cite it using [CITATION.cff](CITATION.cff). A paper describing it is in preparation.
+- **Bugs and questions.** Open an issue on [GitHub Issues](https://github.com/umpquajoseph/MEWracle/issues).
