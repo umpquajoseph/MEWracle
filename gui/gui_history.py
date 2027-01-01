@@ -33,11 +33,13 @@ import os
 import secrets
 import subprocess
 import threading
+import tkinter.font as tkfont
 
 from gui_common import *
 import gui_fonts
 import gui_form
 import gui_tips
+import gui_units
 import gui_widgets
 
 # The engine degrades gracefully: a missing engine drops the page (the
@@ -72,17 +74,92 @@ def _basename(p):
 def _when(record):
     """A run's date and time as the list shows it, the name a person knows
     it by (the id's random suffix means nothing to them)."""
-    return (record.get("ts", "") or record.get("id", "run")).replace("T", " ")
+    return (record.get("ts", "") or record.get("id", "run")).replace(
+        "T", " ")[:16]
 
 
-# The saved-log "Sort by" dropdown: (label, tree column, reverse?). The Date / time
-# column holds zero-padded ISO-ish strings, so a lexical sort is chronological.
-_HIST_SORT_MODES = (
-    ("Most recent", "when", True),
-    ("Oldest first", "when", False),
-    ("Title (A-Z)", "title", False),
-    ("Result", "result", False),
+def _run_values(record):
+    """The run's size, layers, fiber diameter and speed for the table, as
+    (text, sort value) pairs in the headings' units. Blank where the record
+    does not say, and for a calibration print, whose design fields describe the
+    design that was open."""
+    out = {k: ("", 0.0) for k in ("size", "layers", "fiber", "speed")}
+    if (record.get("source") or record.get("mode")) in ("calibration",
+                                                        "gcode"):
+        return out
+    flat = mew_history._flat_params(record)
+
+    def num(key):
+        try:
+            return float(str(flat.get(key, "")).strip())
+        except ValueError:
+            return None
+    n = gui_units.fmt_number
+    if record.get("collector") == "mandrel":
+        d, length = num("m.diameter"), num("m.length")
+        if d and length:
+            out["size"] = ("Ø%s × %s" % (n(d), n(length)), d * length)
+    else:
+        w, h = num("s.width"), num("s.height")
+        if w and h:
+            out["size"] = ("%s × %s" % (n(w), n(h)), w * h)
+        elif w:
+            out["size"] = (n(w), w)
+    v = num("s.layers")
+    if v is not None:
+        out["layers"] = (n(v), v)
+    for col, key, q, unit in (("fiber", "s.diameter", "fiber_d", "mm"),
+                              ("speed", "s.speed", "speed", "mm/min")):
+        v = num(key)
+        if v is not None:
+            v *= gui_units.factor(q, unit, gui_units.unit(q))
+            out[col] = (n(v), v)
+    return out
+
+
+# The runs table: (column, heading, unit quantity, width, numeric). A numeric
+# column is right-aligned.
+_HIST_COLS = (
+    ("when", "Date", None, 130, False),
+    ("title", "Title", None, 150, False),
+    ("mode", "Made in", None, 150, False),
+    ("result", "Result", None, 80, False),
+    ("size", "Size (mm)", None, 80, True),
+    ("layers", "Layers", None, 60, True),
+    ("fiber", "Fiber", "fiber_d", 90, True),
+    ("speed", "Speed", "speed", 110, True),
 )
+
+# What Compare leaves out: settings that never reach the g-code.
+_GROUP_WORDS = {"scaffold": "Design", "machine": "Printer & collector",
+                "calibration": "Physics", "sweep": "Calibrate"}
+
+
+def _grid_ink(pal):
+    """The plot's grid lines: a step from the plot's own fill toward its text.
+    The page's hairline vanishes on a dark plot."""
+    def rgb(c):
+        return [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(
+        round(a + (b - a) * 0.15) for a, b in
+        zip(rgb(pal.get("field", pal["card"])), rgb(pal["fg"])))
+
+
+def _plot_family():
+    """The app's body face by a name matplotlib can draw, or None. It reads font
+    files, not the faces registered for this process, so it is handed the
+    bundled one."""
+    from matplotlib import font_manager
+    want = tkfont.nametofont("MewBody").actual("family")
+    if any(f.name == want for f in font_manager.fontManager.ttflist):
+        return want
+    for folder in gui_fonts._font_dirs():
+        for at, _dirs, files in os.walk(folder):
+            if "LiberationSans-Regular.ttf" in files:
+                font_manager.fontManager.addfont(
+                    os.path.join(at, "LiberationSans-Regular.ttf"))
+                return "Liberation Sans"
+    return None
 
 
 class _HistoryMixin:
@@ -230,6 +307,9 @@ class _HistoryMixin:
         if hasattr(self, "_hist_tree"):        # tab is built -> refresh it live
             try:
                 self._hist_refresh()
+                # the run just made is the one to look at, whichever was chosen
+                self._hist_tree.selection_set(rec["id"])
+                self._hist_tree.see(rec["id"])
             except Exception:  # noqa: BLE001
                 pass
 
@@ -270,28 +350,21 @@ class _HistoryMixin:
         if zero_was and zero_is and (
                 abs(zero_was[0][0] - zero_is[0][0]) > 1e-9
                 or abs(zero_was[0][1] - zero_is[0][1]) > 1e-9):
-            zero = ("The printer's zero is back where this run had it, at "
-                    "%s (it was at %s). " % (zero_is[1], zero_was[1]))
+            zero = ", printer zero moved from %s to %s" % (zero_was[1],
+                                                           zero_is[1])
         # a calibration print is generated on Calibrate, so go there; any
         # other run is generated from wherever Generate is pressed
         calib = record.get("source") == "calibration"
         if calib:
             try:
-                self._nav_select("calibrate")
+                self._nav_select("calibration")
                 var = getattr(self, "_cal_tab_var", None)
                 if var is not None and record.get("cal_type"):
                     var.set(record["cal_type"])
             except Exception:  # noqa: BLE001 -- the settings are loaded anyway
                 calib = False
-        # which physics the reproduced print uses, as a design load says it
-        cts = getattr(self, "_cal_cts_phrase", None)
-        physics = ("Its physics are on the Physics page (%s). " % cts()
-                   if params.get("calibration") and callable(cts) else "")
-        self.status.set(
-            "Loaded the settings of the run from " + _when(record) + ". "
-            + physics + zero
-            + ("This is its calibration print. " if calib else "")
-            + "Review them, then Generate.")
+        self.status.set("Loaded the settings of the run of " + _when(record)
+                        + zero)
 
     # ------------------------------------------------------------------ #
     # the tab -- a list (broad history <-> saved log) that opens a DETAIL sheet
@@ -300,213 +373,341 @@ class _HistoryMixin:
         """Append the Print-history page to `nb` (no-op if the engine is absent --
         the shell then registers no page). Mounted by gui_shell like Machine link.
 
-        The broad history and the saved log switch via a segmented toggle over two
-        STACKED tree frames -- NOT an inner ttk.Notebook (the modern shell forbids
-        any notebook but its own; test_ui_shell.no_inner_notebooks). Double-click a
-        run (or Preview) to open its detail sheet."""
+        A table of runs beside the selected run's details. The full history and
+        the saved runs are two STACKED tree frames under a segmented toggle, NOT
+        an inner ttk.Notebook (test_ui_shell.no_inner_notebooks)."""
         if not _HAVE_HISTORY:
             return
-        # the page margin every other page uses, and the same head: a title
-        # and the page's one grey intro line
         margin = gui_fonts.PAGE_MARGIN
         page = ttk.Frame(nb, padding=(margin, 8))
         page.columnconfigure(0, weight=1)
-        page.rowconfigure(3, weight=1)
+        page.rowconfigure(2, weight=1)
 
-        ttk.Label(page, text="Print history", style="Title.TLabel").grid(
-            row=0, column=0, sticky="w")
-        gui_form.page_intro(
-            page, "Every Generate is recorded here. Double-click a run for its "
-                  "details and notes.", row=1, wrap=760)
-
-        # top bar: the view toggle on the left -- the same SegmentedBar the
-        # collector toggle is, not a pair of radios -- and the auto-capture
-        # switch on the right. A list's toolbar, not a parameter form.
-        self._hist_view = tk.StringVar(value="history")
-        topbar = gui_form.exempt(ttk.Frame(page),
-                                 "the runs list's toolbar, not a parameter row")
-        topbar.grid(row=2, column=0, sticky="ew")
-        topbar.columnconfigure(0, weight=1)
-        seg = gui_widgets.SegmentedBar(
-            topbar, options=(("history", "History"), ("saved", "Saved runs")),
-            variable=self._hist_view,
-            command=lambda _v=None: self._hist_switch_view())
-        seg.grid(row=0, column=0, sticky="w")
-        gui_tips.add_tip(seg, "History is every run Generate recorded. Saved "
-                              "runs are the ones you kept with Save run…, "
-                              "with a trend graph under them.")
+        head = ttk.Frame(page)
+        head.grid(row=0, column=0, sticky="ew", pady=(0, gui_fonts.SP["m"]))
+        ttk.Label(head, text="Print history", style="Title.TLabel").pack(
+            side="left")
         # auto-capture toggle -- persisted in the store's config.json, so it survives
         # restarts and gates _history_on_run_start without touching the preset map
         self._hist_capture_var = tk.BooleanVar(
             value=self._hist_store().capture_enabled())
-        cap = ttk.Checkbutton(topbar, text="Record every Generate",
+        cap = ttk.Checkbutton(head, text="Record every Generate",
                               variable=self._hist_capture_var,
                               command=self._hist_toggle_capture)
-        cap.grid(row=0, column=1, sticky="e")
-        gui_tips.add_tip(cap, "Record every Generate here as it starts. Off, "
-                              "a run is only recorded with Add a print….")
+        cap.pack(side="right")
+        gui_tips.add_tip(cap, "Runs that are not saved are removed after "
+                              "30 days.")
 
+        # the list's toolbar, over the list it acts on
+        self._hist_view = tk.StringVar(value="history")
+        bar = gui_form.exempt(ttk.Frame(page),
+                              "the runs list's toolbar, not a parameter row")
+        bar.grid(row=1, column=0, sticky="ew")
+        gui_widgets.SegmentedBar(
+            bar, options=(("history", "All runs"), ("saved", "Saved")),
+            variable=self._hist_view,
+            command=lambda _v=None: self._hist_switch_view()).pack(side="left")
+
+        def button(text, cmd, tip=None, side="left", padx=(4, 0)):
+            b = ttk.Button(bar, text=text, command=cmd)
+            b.pack(side=side, padx=padx)
+            if tip:
+                gui_tips.add_tip(b, tip)
+            return b
+        repro = button("Load settings", self._hist_reproduce,
+                       "Set every page to the selected run's settings.",
+                       padx=(12, 0))
+        diff = button("Compare", self._hist_diff,
+                      "List the settings that differ between two selected "
+                      "runs.")
+        promote = button("Save run…", self._hist_promote,
+                         "Keep the selected run, with a title and notes.")
+        delete = button("Delete", self._hist_delete)
+        button("Add print…", self._hist_new_manual,
+               "Record a print that was not generated here.", side="right")
+        # each button waits for a selection it can act on: one run, exactly
+        # two, or any
+        self._hist_sel_btns = ((repro, "one"), (diff, "two"),
+                               (promote, "one"), (delete, "any"))
+
+        split = ttk.Panedwindow(page, orient="horizontal")
+        split.grid(row=2, column=0, sticky="nsew", pady=(8, 8))
         # both tree frames occupy the SAME cell; one is grid_remove()d at a time
-        container = ttk.Frame(page)
-        container.grid(row=3, column=0, sticky="nsew", pady=4)
+        container = ttk.Frame(split)
         container.columnconfigure(0, weight=1)
         container.rowconfigure(0, weight=1)
+        self._hist_sort = {}
         self._hist_tree, self._hist_recmap, self._hist_frame = \
             self._hist_make_tree(container)
         # the SAVED view is split in half vertically: the runs list on top, a
-        # time-series graph panel below (the History view stays a plain full list)
+        # time-series graph panel below (All runs stays a plain full list)
         self._hist_saved_tree, self._hist_saved_recmap, self._hist_saved_frame = \
             self._hist_make_saved_pane(container)
         self._hist_saved_frame.grid_remove()
+        split.add(container, weight=1)
+        split.add(self._hist_build_details(split), weight=0)
 
-        bar = ttk.Frame(page)
-        bar.grid(row=4, column=0, sticky="ew", pady=(4, 8))
-        add = ttk.Button(bar, text="Add a print…", command=self._hist_new_manual)
-        add.pack(side="left")
-        gui_tips.add_tip(add, "Record a print you ran outside the app, with "
-                              "whatever settings you know.")
-        prev = ttk.Button(bar, text="Preview",
-                          command=self._hist_open_detail_selected)
-        prev.pack(side="left", padx=4)
-        gui_tips.add_tip(prev, "Open the selected run's details and notes. "
-                               "Its run sheet exports from there.")
-        repro = ttk.Button(bar, text="Reproduce", command=self._hist_reproduce)
-        repro.pack(side="left", padx=4)
-        gui_tips.add_tip(repro, "Load the selected run's settings back into "
-                                "the app.")
-        diff = ttk.Button(bar, text="Compare two", command=self._hist_diff)
-        diff.pack(side="left", padx=4)
-        gui_tips.add_tip(diff, "Compare the settings of two runs. Hold Ctrl "
-                               "and click to select the second run.")
-        promote = ttk.Button(bar, text="Save run…",
-                             command=self._hist_promote)
-        promote.pack(side="left", padx=4)
-        gui_tips.add_tip(promote, "Keep the selected run under Saved runs, with "
-                                  "a title and a note.")
-        delete = ttk.Button(bar, text="Delete…", command=self._hist_delete)
-        delete.pack(side="left", padx=4)
-        ttk.Button(bar, text="Refresh", command=self._hist_refresh).pack(
-            side="right")
-        # each button waits for a selection it can act on, so a press never
-        # ends in a "select a run" popup: one run, exactly two, or any
-        self._hist_sel_btns = ((prev, "one"), (repro, "one"), (diff, "two"),
-                               (promote, "one"), (delete, "any"))
         for tree in (self._hist_tree, self._hist_saved_tree):
             tree.bind("<<TreeviewSelect>>",
-                      lambda _e: self._hist_sync_buttons(), add="+")
+                      lambda _e: self._hist_selected(), add="+")
 
         self._hist_refresh()
         nb.add(page, text="Print history")
 
     def _hist_switch_view(self):
-        """Raise the History or Saved-log tree per the segmented toggle."""
+        """Raise the full list or the saved one per the segmented toggle."""
         if self._hist_view.get() == "saved":
             self._hist_frame.grid_remove()
             self._hist_saved_frame.grid()
         else:
             self._hist_saved_frame.grid_remove()
             self._hist_frame.grid()
+        self._hist_selected()
+
+    def _hist_selected(self):
         self._hist_sync_buttons()
+        self._hist_show_details()
+        self._hist_graph_later()
 
     def _hist_sync_buttons(self):
         """Grey each toolbar button the visible list's selection cannot feed."""
         n = len(self._hist_selected_records())
+        saved = self._hist_view.get() == "saved"
         ok = {"one": n == 1, "two": n == 2, "any": n >= 1}
         for btn, need in getattr(self, "_hist_sel_btns", ()):
+            on = ok[need] and not (saved and btn is self._hist_sel_btns[2][0])
             try:
-                btn.state(["!disabled"] if ok[need] else ["disabled"])
+                btn.state(["!disabled"] if on else ["disabled"])
             except tk.TclError:
                 pass
 
     def _hist_new_tree(self, parent):
         """Build a scrolled runs Treeview as a child of `parent`; return (tree,
         frame) with the frame UNGRIDDED (the caller places it). Shared by the
-        History view and the Saved-log split pane. Double-click opens the run's
-        detail sheet; the binding resolves the active list via _hist_active."""
+        full list and the saved split pane."""
         frame = ttk.Frame(parent)
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
-        cols = ("when", "mode", "result", "title")
-        tree = ttk.Treeview(frame, columns=cols, show="headings",
-                            selectmode="extended", height=8)
-        for c, head, w in (("when", "Date / time", 160), ("mode", "Made in", 170),
-                           ("result", "Result", 90), ("title", "Title", 260)):
-            # click a header to sort by that column (Date / time gives most-recent
-            # first — the ISO-ish timestamp string sorts chronologically)
-            tree.heading(c, text=head, anchor="w",
-                         command=lambda col=c, t=tree: self._hist_sort_column(t, col))
-            tree.column(c, width=w, anchor="w")
-        sb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree = ttk.Treeview(frame, columns=[c[0] for c in _HIST_COLS],
+                            show="headings", selectmode="extended", height=8)
+        for col, _head, _q, width, numeric in _HIST_COLS:
+            tree.heading(col, anchor="e" if numeric else "w",
+                         command=lambda cc=col, t=tree:
+                         self._hist_sort_column(t, cc))
+            tree.column(col, width=gui_fonts.dpi_px(tree, width),
+                        minwidth=gui_fonts.dpi_px(tree, 48),
+                        anchor="e" if numeric else "w",
+                        stretch=col in ("title", "mode"))
+        sb = gui_widgets.AutoScrollbar(frame, orient="vertical",
+                                       command=tree.yview)
         tree.configure(yscrollcommand=sb.set)
         tree.grid(row=0, column=0, sticky="nsew")
         sb.grid(row=0, column=1, sticky="ns")
-        tree.bind("<Double-1>", lambda _e: self._hist_open_detail_selected())
+        empty = ttk.Label(tree, style="Hint.TLabel", background="")
+        gui_form.mark(empty, "live")
+        tree._mew_empty = empty
+        self._hist_sort[str(tree)] = ("when", True)     # newest first
+        tree.bind("<Button-3>", self._hist_menu)
+        tree.bind("<F5>", lambda _e: self._hist_refresh())
+        tree.bind("<Delete>", lambda _e: self._hist_delete())
+        tree.bind("<Double-1>", self._hist_double)
         return tree, frame
+
+    def _hist_double(self, event):
+        """Double-click a run: its title and notes."""
+        tree, _rm, saved = self._hist_active()
+        if tree.identify_region(event.x, event.y) != "cell":
+            return
+        recs = self._hist_selected_records()
+        if len(recs) == 1:
+            (self._hist_edit if saved else self._hist_promote_dialog)(recs[0])
+
+    def _hist_menu(self, event):
+        """The selection's commands, where the pointer is."""
+        tree, _rm, saved = self._hist_active()
+        row = tree.identify_row(event.y)
+        if row and row not in tree.selection():
+            tree.selection_set(row)
+        recs = self._hist_selected_records()
+        m = tk.Menu(self.root, tearoff=False)
+
+        def item(label, cmd, on=True):
+            m.add_command(label=label, command=cmd,
+                          state="normal" if on else "disabled")
+        one = len(recs) == 1
+        item("Load settings", self._hist_reproduce, one)
+        item("Compare", self._hist_diff, len(recs) == 2)
+        m.add_separator()
+        if saved:
+            item("Edit…", lambda: self._hist_edit(recs[0]), one)
+        else:
+            item("Save run…", self._hist_promote, one)
+        self._hist_export_items(m, recs[0] if one else None)
+        item("Delete", self._hist_delete, bool(recs))
+        m.add_separator()
+        item("Refresh", self._hist_refresh)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def _hist_export_items(self, m, record):
+        """Export CSV, Export PDF and the g-code the run kept, on menu `m`."""
+        def item(label, cmd, on=True):
+            m.add_command(label=label, command=cmd,
+                          state="normal" if on and record else "disabled")
+        item("Export CSV…", lambda: self._hist_export_csv(record))
+        item("Export PDF…" if mew_history.HAS_REPORTLAB
+             else "Export PDF… (needs reportlab)",
+             lambda: self._hist_export_pdf(record),
+             mew_history.HAS_REPORTLAB)
+        kept = mew_history.kept_files(record) if record else []
+        if kept:
+            item("Save g-code…" if len(kept) == 1
+                 else "Save %d g-code files…" % len(kept),
+                 lambda: self._hist_save_kept(record))
 
     def _hist_make_tree(self, container):
         """A (Treeview, recmap, frame) triple gridded into `container` row 0 -- the
-        History view's plain full-height list."""
+        full list."""
         tree, frame = self._hist_new_tree(container)
         frame.grid(row=0, column=0, sticky="nsew")
         return tree, {}, frame
 
     def _hist_make_saved_pane(self, container):
-        """The SAVED-log view: `container`'s cell split in half vertically -- the
+        """The SAVED view: `container`'s cell split in half vertically -- the
         runs list on top, the time-series graph panel below. Returns
         (tree, recmap, frame) matching _hist_make_tree so the view toggle can
-        grid_remove() it exactly like the History frame. The uniform rows force a
-        true 50/50 split regardless of content."""
+        grid_remove() it exactly like the full list's frame."""
         frame = ttk.Frame(container)
         frame.grid(row=0, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1, uniform="hist_half")
         frame.rowconfigure(1, weight=1, uniform="hist_half")
-        # top half: a visible "Sort by" control above the runs list (column headers
-        # are also click-to-sort, but the dropdown makes the option discoverable)
-        top = ttk.Frame(frame)
-        top.grid(row=0, column=0, sticky="nsew")
-        top.columnconfigure(0, weight=1)
-        top.rowconfigure(1, weight=1)
-        sortbar = gui_form.exempt(ttk.Frame(top),
-                                  "the saved list's toolbar, not a parameter row")
-        sortbar.grid(row=0, column=0, sticky="ew", pady=(0, 3))
-        ttk.Label(sortbar, text="Sort by:").pack(side="left")
-        self._hist_sort_choice = tk.StringVar(value=_HIST_SORT_MODES[0][0])
-        cb = ttk.Combobox(sortbar, textvariable=self._hist_sort_choice,
-                          values=[m[0] for m in _HIST_SORT_MODES],
-                          state="readonly", width=16)
-        cb.pack(side="left", padx=(4, 0))
-        cb._mew_view_only = True        # (gui_catalog.display_only)
-        gui_tips.add_tip(cb, "The order of the saved runs. The column headers "
-                             "also sort when clicked.")
-        cb.bind("<<ComboboxSelected>>", lambda _e: self._hist_apply_saved_sort())
-        tree, treeframe = self._hist_new_tree(top)
-        treeframe.grid(row=1, column=0, sticky="nsew")
+        tree, treeframe = self._hist_new_tree(frame)
+        treeframe.grid(row=0, column=0, sticky="nsew")
         self._hist_build_graph_panel(frame).grid(row=1, column=0, sticky="nsew",
-                                                  pady=(6, 0))
+                                                  pady=(8, 0))
         return tree, {}, frame
 
-    def _hist_apply_saved_sort(self):
-        """Order the saved-log tree per the 'Sort by' dropdown (default most-recent).
-        A no-op until the saved pane + its tree exist."""
-        tree = getattr(self, "_hist_saved_tree", None)
-        choice = getattr(self, "_hist_sort_choice", None)
-        if tree is None or choice is None:
+    # ---- the selected run's details ---- #
+    def _hist_build_details(self, parent):
+        """The pane at the right: the selected run's picture, facts, main
+        parameters and notes, and what can be done with that run's record."""
+        pane = ttk.Frame(parent, padding=(12, 0, 0, 0))
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(0, weight=1)
+        scroll = VScrollFrame(pane)
+        scroll.grid(row=0, column=0, sticky="nsew")
+        scroll.body.columnconfigure(0, weight=1)
+        # the pane's width, which its text wraps to
+        self._hist_det_w = gui_fonts.dpi_px(pane, 300)
+        ttk.Frame(scroll.body, width=self._hist_det_w).grid(row=0, column=0)
+        self._hist_det_host = scroll.body
+        self._hist_det_body = None
+        bar = self._hist_det_bar = ttk.Frame(pane)
+        bar.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        self._hist_det_edit = ttk.Button(bar, text="Edit…",
+                                         command=self._hist_edit_selected)
+        exp = self._hist_det_export = ttk.Button(
+            bar, text="Export…", command=self._hist_export_menu)
+        exp.pack(side="left")
+        return pane
+
+    def _hist_edit_selected(self):
+        recs = self._hist_selected_records()
+        if len(recs) == 1:
+            self._hist_edit(recs[0])
+
+    def _hist_export_menu(self):
+        recs = self._hist_selected_records()
+        if len(recs) != 1:
             return
-        _label, col, reverse = next(
-            (m for m in _HIST_SORT_MODES if m[0] == choice.get()),
-            _HIST_SORT_MODES[0])
-        rows = [(tree.set(iid, col), iid) for iid in tree.get_children("")]
-        rows.sort(key=lambda r: r[0], reverse=reverse)
-        for idx, (_v, iid) in enumerate(rows):
-            tree.move(iid, "", idx)
+        m = tk.Menu(self.root, tearoff=False)
+        self._hist_export_items(m, recs[0])
+        b = self._hist_det_export
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    def _hist_show_details(self):
+        host = getattr(self, "_hist_det_host", None)
+        if host is None:
+            return
+        if self._hist_det_body is not None:
+            self._hist_det_body.destroy()
+        body = self._hist_det_body = ttk.Frame(host)
+        body.grid(row=1, column=0, sticky="nsew")
+        recs = self._hist_selected_records()
+        if len(recs) != 1:
+            self._hist_det_bar.grid_remove()
+            ttk.Label(body, style="Hint.TLabel",
+                      text="%d runs selected" % len(recs) if recs
+                      else "No run selected").pack(anchor="w")
+            return
+        record = recs[0]
+        saved = self._hist_active()[2]
+        self._hist_det_bar.grid()
+        if saved:
+            self._hist_det_edit.pack(side="left", padx=(0, 4),
+                                     before=self._hist_det_export)
+        else:
+            self._hist_det_edit.pack_forget()
+        width = self._hist_det_w
+
+        thumb = record.get("thumb")
+        path = os.path.join(self._hist_store().base_dir, thumb) if thumb else None
+        if path and os.path.isfile(path):
+            try:
+                img = tk.PhotoImage(file=path)
+                f = max(1, -(-img.width() // width))
+                im = img.subsample(f, f)
+                lbl = ttk.Label(body, image=im)
+                lbl.image = im
+                lbl.pack(anchor="w", pady=(0, 8))
+            except tk.TclError:             # still being written
+                pass
+        ttk.Label(body, text=record.get("title") or _when(record),
+                  style="Section.TLabel", wraplength=width,
+                  justify="left").pack(anchor="w", pady=(0, 4))
+        wrap = width - gui_fonts.dpi_px(body, 120)
+        lists = []
+        about = gui_widgets.PropertyList(body, (
+            # an untitled run is headed by its date already
+            ("when", "Date", _when(record) if record.get("title") else ""),
+            ("mode", "Made in", mew_history.mode_label(record)),
+            ("result", "Result", mew_history._result(record)),
+            ("oper", "Operator", record.get("operator") or ""),
+            ("tags", "Tags", ", ".join(record.get("tags") or ())),
+            ("build", "Version", record.get("app_version") or ""),
+        ), wrap=wrap)
+        about.pack(anchor="w", fill="x")
+        lists.append(about)
+
+        def heading(text):
+            gui_widgets.section_header(body, text).pack(
+                anchor="w", pady=(12, 2))
+        for section, rows in mew_history.headline_rows(record):
+            heading(section)
+            part = gui_widgets.PropertyList(
+                body, [(label, label, val) for label, val in rows], wrap=wrap)
+            part.pack(anchor="w", fill="x")
+            lists.append(part)
+        body.update_idletasks()
+        names = max(p.grid_bbox(0, 0)[2] for p in lists)
+        for p in lists:                 # one name column down the pane
+            p.columnconfigure(0, minsize=names)
+        if record.get("note"):
+            heading("Notes")
+            ttk.Label(body, text=record["note"], wraplength=width,
+                      justify="left").pack(anchor="w")
 
     # ---- saved-log graph (bottom half of the saved view) ---- #
     def _hist_build_graph_panel(self, parent):
-        """The graph panel: a Process-variable dropdown + Graph button over an
-        embedded time-series figure. Select runs in the list above, choose a
-        variable, press Graph to trend it across those runs by date/time. Degrades to
-        a hint when matplotlib is absent (the runs list stays fully usable)."""
+        """The plot under the saved runs: one process value over time. It
+        follows the table and the drop-down. Without matplotlib a line of text
+        says so and the table still works."""
         outer = ttk.Frame(parent)
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(1, weight=1)
@@ -514,7 +715,7 @@ class _HistoryMixin:
         ctl = gui_form.exempt(ttk.Frame(outer),
                               "the trend graph's toolbar, not a parameter row")
         ctl.grid(row=0, column=0, sticky="ew", padx=4, pady=(0, 4))
-        ttk.Label(ctl, text="Trend variable:").pack(side="left")
+        ttk.Label(ctl, text="Plot").pack(side="left")
         self._hist_graph_vars = mew_history.process_headline_keys()   # [(key,label)]
         labels = [lbl for _k, lbl in self._hist_graph_vars]
         self._hist_graph_var = tk.StringVar(value=labels[0] if labels else "")
@@ -522,76 +723,92 @@ class _HistoryMixin:
                           values=labels, state="readonly", width=30)
         tv.pack(side="left", padx=(4, 8))
         tv._mew_view_only = True        # (gui_catalog.display_only)
-        gui_tips.add_tip(tv, "The process value to trend across the runs "
-                             "selected above, by date and time.")
-        ttk.Button(ctl, text="Graph", command=self._hist_graph_selected).pack(
-            side="left")
+        gui_tips.add_tip(tv, "Plotted over time for the selected runs, or "
+                             "for all of them.")
+        tv.bind("<<ComboboxSelected>>",
+                lambda _e: self._hist_graph_later(), add="+")
 
         self._hist_graph_body = ttk.Frame(outer)
         self._hist_graph_body.grid(row=1, column=0, sticky="nsew")
         self._hist_graph_body.columnconfigure(0, weight=1)
         self._hist_graph_body.rowconfigure(0, weight=1)
         self._hist_graph_canvas = None
-        hint = ("Select runs above, pick a variable, then press Graph."
-                if _HAVE_MPL_TK else
-                "matplotlib is not installed, so graphs are off. Install it "
-                "(pip install matplotlib). The runs list still works.")
+        # a figure is painted in the palette it was drawn with
+        self._hist_graph_body.retheme = self._hist_graph_later
+        gui_widgets.register(self._hist_graph_body)
+        hint = ("" if _HAVE_MPL_TK else
+                "Plots need matplotlib (pip install matplotlib)")
         # the graph's empty state -- a status, so it stays text
         gui_form.mark(ttk.Label(self._hist_graph_body, text=hint,
                                 style="Hint.TLabel", wraplength=520),
                       "live").grid(row=0, column=0)
         return outer
 
+    def _hist_graph_later(self):
+        """Redraw the plot once the clicks that led to it have settled."""
+        if not _HAVE_MPL_TK or not self._hist_active()[2]:
+            return
+        after = getattr(self, "_hist_graph_after", None)
+        if after is not None:
+            self.root.after_cancel(after)
+        self._hist_graph_after = self.root.after(120,
+                                                 self._hist_graph_selected)
+
     def _hist_graph_selected(self):
-        """Draw the chosen Process variable across the SELECTED saved runs, over
-        time. Runs without a numeric value for that variable are skipped (reported in
-        the status line)."""
+        """Draw the chosen value over time, across the selected saved runs, or
+        all of them with fewer than two selected. A run with no number for it
+        is left out, and the plot says how many were."""
+        self._hist_graph_after = None
         if not _HAVE_MPL_TK:
-            self._refuse("matplotlib is not installed. Install it to "
-                "draw graphs (pip install matplotlib).")
             return
         recs = self._hist_selected_records()
-        if not recs:
-            self._refuse("Select one or more saved runs to graph "
-                                "(click, or Ctrl/Shift-click for several).")
-            return
+        if len(recs) < 2:
+            recs = list(self._hist_saved_recmap.values())
         label = self._hist_graph_var.get()
         key = next((k for k, lbl in self._hist_graph_vars if lbl == label), None)
         if key is None:
             return
         pts = mew_history.series_points(recs, key)      # run-identified points
-        series = [(p["t"], p["v"]) for p in pts]
-        try:
-            fig = analysis_plots.history_series_figure(series, label=label)
-        except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not draw the graph: %s.' % exc)
-            return
+        q, unit = mew_history.HEADLINE_UNITS.get(key, (None, ""))
+        if q:
+            scale = gui_units.factor(q, unit, gui_units.shown(q, unit))
+            unit = gui_units.shown(q, unit)
+            for p in pts:
+                p["v"] *= scale
         for w in self._hist_graph_body.winfo_children():
             w.destroy()
+        self._hist_graph_points = pts
+        self._hist_graph_ax = self._hist_graph_annot = None
+        self._hist_graph_canvas = None
+        self._hist_graph_label, self._hist_graph_unit = label, unit
+        if not pts:
+            if recs:
+                gui_form.mark(ttk.Label(
+                    self._hist_graph_body, style="Hint.TLabel",
+                    text="No numbers recorded for this setting"),
+                    "live").grid(row=0, column=0)
+            return
+        pal = gui_widgets.palette()
+        fig = analysis_plots.history_series_figure(
+            [(p["t"], p["v"]) for p in pts], label=label, unit=unit,
+            colours={"ground": pal["bg"], "plot": pal.get("field", pal["card"]),
+                     "text": pal["fg"], "grid": _grid_ink(pal),
+                     "line": pal.get("st_info", pal["select_bg"])},
+            family=_plot_family())
         self._hist_graph_canvas = FigureCanvasTkAgg(fig, master=self._hist_graph_body)
         self._hist_graph_canvas.draw()
-        self._hist_graph_canvas.get_tk_widget().grid(row=0, column=0, sticky="nsew")
+        tkw = self._hist_graph_canvas.get_tk_widget()
+        tkw.configure(highlightthickness=0, bd=0)
+        tkw.grid(row=0, column=0, sticky="nsew")
         # remember what's plotted so a click can name the run under the cursor
-        self._hist_graph_points = pts
-        self._hist_graph_label = label
         self._hist_graph_ax = fig.axes[0] if fig.axes else None
-        self._hist_graph_annot = None
         self._hist_graph_canvas.mpl_connect("button_press_event",
                                             self._hist_graph_click)
-        skipped = len(recs) - len(series)
-        msg = f"Graphed {label} across {len(series)} run(s)."
-        if skipped:
-            msg += (f" {skipped} selected run(s) had no numeric value and were "
-                    "skipped.")
-        if len(series):
-            msg += "  Click a point to identify its run."
-        if hasattr(self, "status"):
-            self.status.set(msg)
 
     def _hist_graph_click(self, event):
         """On a click in the graph, find the nearest plotted point (by pixel
-        distance) and label it with its run — an on-plot callout plus the status
-        line. Clicks far from any point are ignored."""
+        distance) and label it with its run in a callout on the plot. Clicks
+        far from any point are ignored."""
         ax = getattr(self, "_hist_graph_ax", None)
         pts = getattr(self, "_hist_graph_points", None)
         if ax is None or not pts or event.inaxes is not ax:
@@ -606,9 +823,9 @@ class _HistoryMixin:
         if best_i is None or best_d > 40:       # not near enough to a point
             return
         p = pts[best_i]
-        label = getattr(self, "_hist_graph_label", "value")
         when = p["t"].strftime("%Y-%m-%d %H:%M")
         title = p["title"] or p["id"]
+        pal = gui_widgets.palette()
         annot = getattr(self, "_hist_graph_annot", None)
         if annot is not None:
             try:
@@ -616,14 +833,12 @@ class _HistoryMixin:
             except Exception:  # noqa: BLE001
                 pass
         self._hist_graph_annot = ax.annotate(
-            f"{title}\n{when}\n{label}: {p['v']:g}",
+            f"{title}\n{when}\n{p['v']:g} {self._hist_graph_unit}".rstrip(),
             xy=(mdates.date2num(p["t"]), p["v"]), xytext=(10, 12),
             textcoords="offset points", fontsize=8, ha="left", va="bottom",
-            bbox=dict(boxstyle="round", fc="#ffffe0", ec="#999", alpha=0.95),
-            arrowprops=dict(arrowstyle="->", color="#666"))
+            color=pal["fg"], bbox=dict(boxstyle="square,pad=0.4", fc=pal["card"],
+                                       ec=pal.get("border", pal["hairline"])))
         self._hist_graph_canvas.draw_idle()
-        if hasattr(self, "status"):
-            self.status.set(f"{title}  ·  {when}  ·  {label} = {p['v']:g}")
 
     def _hist_refresh(self):
         """Reload both lists from the store (pruning expired unlogged runs first)."""
@@ -631,36 +846,64 @@ class _HistoryMixin:
             return
         store = self._hist_store()
         store.prune()          # drop unlogged runs past the 30-day window on view
-        self._hist_fill(self._hist_tree, self._hist_recmap, store.load_runs())
+        self._hist_fill(self._hist_tree, self._hist_recmap, store.load_runs(),
+                        "No runs recorded" if store.capture_enabled()
+                        else "No runs recorded. Recording is off.")
         self._hist_fill(self._hist_saved_tree, self._hist_saved_recmap,
-                        store.load_saved())
-        self._hist_apply_saved_sort()   # honor the Sort-by dropdown (default recent)
-        self._hist_sync_buttons()       # a refill drops the selection
+                        store.load_saved(), "No saved runs")
+        self._hist_selected()
 
     def _hist_sort_column(self, tree, col):
-        """Sort a runs tree by a clicked column header, toggling asc/desc per column.
-        The 'Date / time' column holds zero-padded ISO-ish strings, so a lexical sort
-        is chronological -- the first click gives most-recent-first."""
-        if not hasattr(self, "_hist_sort_dir"):
-            self._hist_sort_dir = {}
-        key = (id(tree), col)
-        reverse = not self._hist_sort_dir.get(key, False)   # 1st click on date → desc
-        self._hist_sort_dir[key] = reverse
-        rows = [(tree.set(iid, col), iid) for iid in tree.get_children("")]
+        """A click on a heading: sort by it, or turn its order round. Dates
+        and numbers start with the largest, text with A."""
+        was, reverse = self._hist_sort[str(tree)]
+        numeric = next(c[4] for c in _HIST_COLS if c[0] == col)
+        self._hist_sort[str(tree)] = (
+            col, not reverse if col == was else numeric or col == "when")
+        self._hist_apply_sort(tree)
+
+    def _hist_apply_sort(self, tree):
+        col, reverse = self._hist_sort[str(tree)]
+        numeric = next(c[4] for c in _HIST_COLS if c[0] == col)
+        vals = getattr(tree, "_mew_sort", {})
+        rows = [(vals.get(iid, {}).get(col, 0.0) if numeric
+                 else tree.set(iid, col).lower(), iid)
+                for iid in tree.get_children("")]
         rows.sort(key=lambda r: r[0], reverse=reverse)
         for idx, (_v, iid) in enumerate(rows):
             tree.move(iid, "", idx)
+        pal = gui_widgets.palette()
+        for c, head, q, _w, _n in _HIST_COLS:
+            text = "%s (%s)" % (head, gui_units.unit(q)) if q else head
+            tree.heading(c, text=text, image=gui_widgets.chevron_image(
+                tree, "up" if not reverse else "down", pal["hint"])
+                if c == col else "")
 
-    def _hist_fill(self, tree, recmap, records):
+    def _hist_fill(self, tree, recmap, records, empty):
+        keep = [i for i in tree.selection()]
         tree.delete(*tree.get_children())
         recmap.clear()
+        tree._mew_sort = {}
         for r in records:
             rid = r.get("id", "")
-            when = (r.get("ts", "") or "").replace("T", "  ")
-            tree.insert("", "end", iid=rid,
-                        values=(when, mew_history.mode_label(r), mew_history._result(r),
-                                r.get("title", "")))
+            nums = _run_values(r)
+            tree.insert("", "end", iid=rid, values=(
+                _when(r), r.get("title", ""), mew_history.mode_label(r),
+                mew_history._result(r)) + tuple(
+                    nums[c][0] for c in ("size", "layers", "fiber", "speed")))
+            tree._mew_sort[rid] = {c: v[1] for c, v in nums.items()}
             recmap[rid] = r
+        self._hist_apply_sort(tree)
+        keep = [i for i in keep if tree.exists(i)]
+        if not keep:            # the details pane starts on the top row
+            keep = list(tree.get_children()[:1])
+        if keep:
+            tree.selection_set(keep)
+        tree._mew_empty.configure(text=empty)
+        if records:
+            tree._mew_empty.place_forget()
+        else:
+            tree._mew_empty.place(relx=0.5, rely=0.4, anchor="center")
 
     def _hist_active(self):
         """(tree, recmap, is_saved_view) for the visible sub-list."""
@@ -673,190 +916,129 @@ class _HistoryMixin:
         tree, recmap, _saved = self._hist_active()
         return [recmap[i] for i in tree.selection() if i in recmap]
 
-    # ---- detail sheet (double-click / Preview) ---- #
-    def _hist_open_detail_selected(self):
-        recs = self._hist_selected_records()
-        if len(recs) != 1:
-            self._refuse("Select one run to preview.")
-            return
-        _tree, _rm, is_saved = self._hist_active()
-        self._hist_open_detail(recs[0], is_saved)
-
-    def _hist_open_detail(self, record, is_saved):
+    # ---- the dialogs' shared fields ---- #
+    def _hist_form(self, title, record=None, blank=False):
+        """A dialog holding a run's own fields: title, note, tags, operator,
+        result. Returns (window, frame, read) -- `read()` gives the typed
+        values. Rows 0-4 of the frame are taken; the caller adds more."""
+        record = record or {}
         top = tk.Toplevel(self.root)
-        top.title(record.get("title") or "Run of " + _when(record))
+        top.title(title)
         top.transient(self.root)
-        # wide enough for the five action buttons, Close included
-        gui_fonts.size_dialog(top, 680, 640)
-        outer = ttk.Frame(top, padding=10)
-        outer.pack(fill="both", expand=True)
-        outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(0, weight=1)
-
-        scroll = VScrollFrame(outer)
-        scroll.grid(row=0, column=0, sticky="nsew")
-        host = scroll.body                     # VScrollFrame's inner content frame
-        host.columnconfigure(0, weight=1)
-
-        # preview at the TOP -- only when the run generated a scaffold thumbnail
-        thumb = record.get("thumb")
-        path = os.path.join(self._hist_store().base_dir, thumb) if thumb else None
-        if path and os.path.isfile(path):
-            try:
-                img = tk.PhotoImage(file=path)
-                f = max(1, img.width() // 240)
-                im = img.subsample(f, f)
-                lbl = ttk.Label(host, image=im)
-                lbl.image = im         # ref on the widget -> multiple detail sheets
-                lbl.grid(row=0, column=0, pady=(0, 8))   # don't blank each other
-            except Exception:  # noqa: BLE001
-                pass
-
-        meta = "   ·   ".join(x for x in (
-            (record.get("ts", "") or "").replace("T", "  "),
-            mew_history.mode_label(record), mew_history._result(record),
-            ("op: " + record["operator"]) if record.get("operator") else "",
-            ("build " + record["app_version"]) if record.get("app_version") else "",
-        ) if x)
-        ttk.Label(host, text=meta, foreground="#777").grid(
-            row=1, column=0, sticky="w")
-        if record.get("tags"):
-            ttk.Label(host, text="tags: " + ", ".join(record["tags"]),
-                      foreground="#777").grid(row=2, column=0, sticky="w")
-
-        # headline parameters
-        r = 3
-        for section, rows in mew_history.headline_rows(record):
-            ttk.Label(host, text=section, font=("", 10, "bold")).grid(
-                row=r, column=0, sticky="w", pady=(10, 2))
-            r += 1
-            grid = ttk.Frame(host)
-            grid.grid(row=r, column=0, sticky="ew")
-            grid.columnconfigure(1, weight=1)
-            for i, (label, val) in enumerate(rows):
-                ttk.Label(grid, text=label, foreground="#555").grid(
-                    row=i, column=0, sticky="w", padx=(8, 16))
-                ttk.Label(grid, text=val).grid(row=i, column=1, sticky="w")
-            r += 1
-
-        ttk.Label(host, text="Notes", font=("", 10, "bold")).grid(
-            row=r, column=0, sticky="w", pady=(10, 2))
-        r += 1
-        ttk.Label(host, text=record.get("note") or "(no notes)",
-                  foreground="#555" if record.get("note") else "#999",
-                  wraplength=500, justify="left").grid(row=r, column=0, sticky="w",
-                                                       padx=(8, 0))
-
-        # action bar (bottom of the dialog)
-        bar = ttk.Frame(outer)
-        bar.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        ttk.Button(bar, text="Edit",
-                   command=lambda: (top.destroy(),
-                                    self._hist_edit(record, is_saved))).pack(
-            side="left")
-        ttk.Button(bar, text="Reproduce",
-                   command=lambda: (top.destroy(),
-                                    self.reproduce_run(record))
-                   ).pack(side="left", padx=4)
-        kept = mew_history.kept_files(record) if is_saved else []
-        if kept:
-            ttk.Button(bar, text=("Save g-code…" if len(kept) == 1 else
-                                  "Save its %d g-code files…" % len(kept)),
-                       command=lambda: self._hist_save_kept(record)).pack(
-                side="left", padx=4)
-        ttk.Button(bar, text="Export CSV…",
-                   command=lambda: self._hist_export_csv(record)).pack(
-            side="left", padx=4)
-        pdf_state = "normal" if mew_history.HAS_REPORTLAB else "disabled"
-        pdf_btn = ttk.Button(bar, text="Export PDF…", state=pdf_state,
-                             command=lambda: self._hist_export_pdf(record))
-        pdf_btn.pack(side="left", padx=4)
-        if not mew_history.HAS_REPORTLAB:
-            self._hist_tip(pdf_btn, "PDF run sheets are not available in "
-                                    "this build. Export CSV… writes the same "
-                                    "values.")
-        ttk.Button(bar, text="Close", command=top.destroy).pack(side="right")
-
-    # ---- edit (notes + headline values) ---- #
-    def _hist_edit(self, record, is_saved):
-        if not is_saved:
-            # a yes opens the Save-to-log dialog, which can still be
-            # cancelled, so "Don't ask again" skips only the explanation
-            text = ("Edits live on the SAVED log, so the auto-recorded "
-                    "history stays a faithful record.\n\nSave this run to "
-                    "the log now so you can edit its notes and headline "
-                    "values?")
-            ask = getattr(self, "_gw_dialog", None)     # the modern App's
-            if gui_prefs.is_hidden("history-edit-save-first"):
-                yes = True
-            elif callable(ask):
-                yes = ask("Edit run", text,
-                          [("yes", "Save to the log…"), ("no", "Cancel")],
-                          default=0, cancel="no",
-                          dont_ask="history-edit-save-first",
-                          remember=("yes",)) == "yes"
-            else:
-                yes = messagebox.askyesno("Edit run", text)
-            if not yes:
-                return
-            self._hist_promote_dialog(record)     # promote, then user re-opens to edit
-            return
-        # `record` is the saved entry itself (from the saved-log tree)
-        top = tk.Toplevel(self.root)
-        top.title("Edit " + (record.get("title") or "the run of " + _when(record)))
-        top.transient(self.root)
-        frm = ttk.Frame(top, padding=10)
+        top.resizable(False, False)
+        frm = ttk.Frame(top, padding=14)
         frm.pack(fill="both", expand=True)
         frm.columnconfigure(1, weight=1)
 
-        ttk.Label(frm, text="Title").grid(row=0, column=0, sticky="w")
-        title = ttk.Entry(frm)
-        title.insert(0, record.get("title", ""))
-        title.grid(row=0, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Note").grid(row=1, column=0, sticky="nw")
-        note = tk.Text(frm, width=46, height=4)
-        note.insert("1.0", record.get("note", ""))
+        def entry(row, label, value):
+            ttk.Label(frm, text=label).grid(row=row, column=0, sticky="w",
+                                            padx=(0, 12))
+            e = ttk.Entry(frm, width=48)
+            e.insert(0, value)
+            e.grid(row=row, column=1, sticky="ew", pady=2)
+            return e
+        ent = {"title": entry(0, "Title", record.get("title", ""))}
+        ttk.Label(frm, text="Notes").grid(row=1, column=0, sticky="nw",
+                                          padx=(0, 12), pady=(4, 0))
+        note = gui_widgets.note_box(frm, record.get("note", ""))
         note.grid(row=1, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Tags (comma-separated)").grid(row=2, column=0, sticky="w")
-        tags = ttk.Entry(frm)
-        tags.insert(0, ", ".join(record.get("tags", [])))
-        tags.grid(row=2, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Operator").grid(row=3, column=0, sticky="w")
-        oper = ttk.Entry(frm)
-        oper.insert(0, record.get("operator", ""))
-        oper.grid(row=3, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Result").grid(row=4, column=0, sticky="w")
-        result = ttk.Entry(frm)
-        result.insert(0, mew_history._result(record))
-        result.grid(row=4, column=1, sticky="ew", pady=2)
+        ent["tags"] = entry(2, "Tags", ", ".join(record.get("tags", ())))
+        gui_tips.add_tip(ent["tags"], "Separate tags with commas.")
+        ent["operator"] = entry(3, "Operator", record.get("operator", ""))
+        ent["result"] = entry(4, "Result", "" if blank
+                              else mew_history._result(record))
 
-        ttk.Label(frm, text="Headline parameters", font=("", 10, "bold")).grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(10, 2))
-        flat = mew_history._flat_params(record)
-        entries = {}    # key -> (Entry widget)
-        row = 6
-        for _section, keys in mew_history.HEADLINE_SECTIONS:
-            for key, label in keys:
-                # show a captured value, OR a manual field (env.humidity) even when
-                # this run never captured one -- so humidity can be typed on any run
-                if key not in flat and key not in mew_history.MANUAL_HEADLINE_KEYS:
-                    continue
-                ttk.Label(frm, text=label, foreground="#555").grid(
-                    row=row, column=0, sticky="w", padx=(8, 0))
-                e = ttk.Entry(frm)
-                e.insert(0, str(flat.get(key, "")))
-                e.grid(row=row, column=1, sticky="ew", pady=1)
+        def read():
+            out = {k: e.get().strip() for k, e in ent.items()}
+            out["note"] = note.get("1.0", "end").strip()
+            out["tags"] = [t.strip() for t in out["tags"].split(",")
+                           if t.strip()]
+            return out
+        ent["title"].focus_set()
+        top.bind("<Escape>", lambda _e: top.destroy())
+        return top, frm, read
+
+    def _hist_form_buttons(self, top, verb, command):
+        """The dialog's last row: `verb` and Cancel, at the right."""
+        row = ttk.Frame(top, padding=(14, 0, 14, 14))
+        row.pack(fill="x")
+        ttk.Button(row, text="Cancel", command=top.destroy).pack(side="right")
+        ttk.Button(row, text=verb, command=command,
+                   style="Default.TButton").pack(side="right", padx=(0, 6))
+        self._hist_place(top)
+
+    def _hist_place(self, top):
+        """Over the app window, not wherever Windows puts a new one."""
+        top.update_idletasks()
+        x = self.root.winfo_rootx() + max(
+            0, (self.root.winfo_width() - top.winfo_reqwidth()) // 2)
+        y = self.root.winfo_rooty() + max(
+            0, (self.root.winfo_height() - top.winfo_reqheight()) // 3)
+        top.geometry("+%d+%d" % (x, y))
+
+    def _hist_param_fields(self, parent, value, skip=lambda _k: False):
+        """The run sheet's parameters as entries, one column of rows per
+        section, side by side. {key: entry}."""
+        entries = {}
+        col = 0
+        for section, keys in mew_history.HEADLINE_SECTIONS:
+            keys = [(k, lab) for k, lab in keys if not skip(k)]
+            if not keys:
+                continue
+            box = ttk.Frame(parent)
+            box.grid(row=0, column=col, sticky="n",
+                     padx=(0 if not col else 24, 0))
+            gui_widgets.section_header(box, section).grid(
+                row=0, column=0, columnspan=2, sticky="w", pady=(0, 2))
+            for r, (key, label) in enumerate(keys, start=1):
+                q, unit = mew_history.HEADLINE_UNITS.get(key, (None, ""))
+                stored = str(value(key))
+                shown = stored
+                if q:               # the unit every other page shows it in
+                    shown = gui_units.num(q, stored, unit)
+                    unit = gui_units.shown(q, unit)
+                ttk.Label(box, text="%s (%s)" % (label, unit) if unit
+                          else label).grid(row=r, column=0, sticky="w",
+                                           padx=(0, 12))
+                e = ttk.Entry(box, width=14)
+                e.insert(0, shown)
+                e._mew_was = (shown, stored)
+                e.grid(row=r, column=1, sticky="ew", pady=1)
                 entries[key] = e
-                row += 1
+            col += 1
+        return entries
+
+    @staticmethod
+    def _hist_param_text(key, entry):
+        """What a field holds, in the unit the run is stored in. A field that
+        was not touched keeps the stored text to the last digit."""
+        shown, stored = entry._mew_was
+        text = entry.get().strip()
+        if text == shown.strip():
+            return stored.strip()
+        q, unit = mew_history.HEADLINE_UNITS.get(key, (None, ""))
+        return gui_units.convert_text(text, q, gui_units.shown(q, unit), unit,
+                                      store=True) if q else text
+
+    # ---- edit a saved run ---- #
+    def _hist_edit(self, record):
+        """`record` is the saved entry itself (from the saved-log tree). Only a
+        saved run is edited: the full history stays what was recorded."""
+        top, frm, got = self._hist_form("Edit run", record)
+        flat = mew_history._flat_params(record)
+        box = ttk.Frame(frm)
+        box.grid(row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        # a captured value, OR a manual field (env.humidity) even when this run
+        # never captured one -- so humidity can be typed on any run
+        entries = self._hist_param_fields(
+            box, lambda k: flat.get(k, ""),
+            skip=lambda k: k not in flat
+            and k not in mew_history.MANUAL_HEADLINE_KEYS)
 
         def _save():
-            record["title"] = title.get().strip()
-            record["note"] = note.get("1.0", "end").strip()
-            record["tags"] = [t.strip() for t in tags.get().split(",") if t.strip()]
-            record["operator"] = oper.get().strip()
-            record["result"] = result.get().strip()
+            record.update(got())
             for key, e in entries.items():
-                val = e.get().strip()
+                val = self._hist_param_text(key, e)
                 # a manual key absent from the record is only added once it's given a
                 # value -- an untouched blank humidity stays absent (default blank)
                 mew_history.set_param(
@@ -866,13 +1048,8 @@ class _HistoryMixin:
             self._hist_store().update_saved(record)
             top.destroy()
             self._hist_refresh()
-            self.status.set("Updated the saved run from " + _when(record) + ".")
-
-        btns = ttk.Frame(frm)
-        btns.grid(row=row, column=0, columnspan=2, sticky="e", pady=(10, 0))
-        ttk.Button(btns, text="Save", command=_save).pack(side="right")
-        ttk.Button(btns, text="Cancel", command=top.destroy).pack(
-            side="right", padx=6)
+            self.status.set("Updated the run of " + _when(record))
+        self._hist_form_buttons(top, "Save", _save)
 
     # ---- auto-capture toggle ---- #
     def _hist_toggle_capture(self):
@@ -906,7 +1083,8 @@ class _HistoryMixin:
             grouped[dest][key] = val
         return grouped
 
-    def _hist_create_manual(self, flat, title="", mode="manual", result="", note=""):
+    def _hist_create_manual(self, flat, title="", mode="manual", result="",
+                            note="", tags=(), operator=""):
         """Build + append a manual run record from a flat headline dict (blank values
         dropped), then refresh and select it. Factored out of the dialog so it can be
         tested without driving a Toplevel. Returns the record."""
@@ -914,6 +1092,10 @@ class _HistoryMixin:
         rec = mew_history.new_manual_record(
             params=self._hist_group_params(flat), title=title, mode=mode,
             result=result, note=note)
+        if tags:
+            rec["tags"] = list(tags)
+        if operator:
+            rec["operator"] = operator
         self._hist_store().append(rec)
         # manual rows are unlogged -> show them under the History view, then select
         if getattr(self, "_hist_view", None) is not None:
@@ -926,64 +1108,27 @@ class _HistoryMixin:
         return rec
 
     def _hist_new_manual(self):
-        """A dialog to manually log a print done outside the app. EVERY field is
+        """A dialog to record a print done outside the app. EVERY field is
         optional -- leaving a parameter blank simply omits it from the record, so
         nothing breaks; an all-blank entry still records a timestamped run."""
-        top = tk.Toplevel(self.root)
-        top.title("Add a print")
-        top.transient(self.root)
-        frm = ttk.Frame(top, padding=10)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
-
-        ttk.Label(frm, text="Log a print you ran outside the app. Every field is "
-                  "optional. Fill in only what you know.",
-                  foreground="#666", wraplength=430).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-
-        ttk.Label(frm, text="Title").grid(row=1, column=0, sticky="w")
-        title = ttk.Entry(frm, width=40)
-        title.grid(row=1, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Mode").grid(row=2, column=0, sticky="w")
-        mode = ttk.Entry(frm, width=40)
-        mode.insert(0, "manual")
-        mode.grid(row=2, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Result").grid(row=3, column=0, sticky="w")
-        result = ttk.Entry(frm, width=40)
-        result.grid(row=3, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Note").grid(row=4, column=0, sticky="nw")
-        note = tk.Text(frm, width=40, height=3)
-        note.grid(row=4, column=1, sticky="ew", pady=2)
-
-        ttk.Label(frm, text="Headline parameters", font=("", 10, "bold")).grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(10, 2))
-        entries = {}
-        row = 6
-        for section, keys in mew_history.HEADLINE_SECTIONS:
-            ttk.Label(frm, text=section, foreground="#777").grid(
-                row=row, column=0, columnspan=2, sticky="w", pady=(6, 1))
-            row += 1
-            for key, label in keys:
-                ttk.Label(frm, text=label, foreground="#555").grid(
-                    row=row, column=0, sticky="w", padx=(8, 0))
-                e = ttk.Entry(frm, width=40)
-                e.grid(row=row, column=1, sticky="ew", pady=1)
-                entries[key] = e
-                row += 1
+        top, frm, got = self._hist_form("Add print", blank=True)
+        ttk.Label(frm, text="Made in").grid(row=5, column=0, sticky="w",
+                                            padx=(0, 12))
+        mode = ttk.Entry(frm, width=48)
+        mode.grid(row=5, column=1, sticky="ew", pady=2)
+        box = ttk.Frame(frm)
+        box.grid(row=6, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        entries = self._hist_param_fields(box, lambda _k: "")
 
         def _ok():
-            flat = {k: e.get().strip() for k, e in entries.items() if e.get().strip()}
+            v = got()
             rec = self._hist_create_manual(
-                flat, title=title.get(), mode=mode.get(),
-                result=result.get(), note=note.get("1.0", "end"))
+                {k: self._hist_param_text(k, e) for k, e in entries.items()},
+                title=v["title"], mode=mode.get(), result=v["result"],
+                note=v["note"], tags=v["tags"], operator=v["operator"])
             top.destroy()
-            self.status.set("Logged manual print " + rec["id"] + ".")
-
-        btns = ttk.Frame(frm)
-        btns.grid(row=row, column=0, columnspan=2, sticky="e", pady=(10, 0))
-        ttk.Button(btns, text="Add to log", command=_ok).pack(side="right")
-        ttk.Button(btns, text="Cancel", command=top.destroy).pack(
-            side="right", padx=6)
+            self.status.set("Added the print of " + _when(rec))
+        self._hist_form_buttons(top, "Add", _ok)
 
     # ---- list-bar actions ---- #
     def _hist_zero_now(self):
@@ -1002,68 +1147,109 @@ class _HistoryMixin:
     def _hist_reproduce(self):
         recs = self._hist_selected_records()
         if len(recs) != 1:
-            self._refuse("Select exactly one run to reproduce.")
+            self._refuse("Not loaded: select one run")
             return
         self.reproduce_run(recs[0])
 
     def _hist_diff(self):
         recs = self._hist_selected_records()
         if len(recs) != 2:
-            self._refuse("Select exactly two runs to compare (Ctrl-click the second).")
+            self._refuse("Not compared: select two runs")
             return
         self._hist_show_diff(recs[0], recs[1])
 
-    def _hist_show_diff(self, a, b):
+    def _hist_diff_rows(self, a, b):
+        """[(page, setting, value in a, value in b)] for the settings that
+        differ. Left out: display settings, scaffolds the run did not have, and
+        the Scaffold designer's copy of a setting the G-code window keeps."""
+        import gui_catalog
+        pmap = {}
+        for r in (a, b):
+            pmap.update((r.get("params") or {}).get("scaffold") or {})
+        # the last scaffold either run printed
+        last = 1
+        for r in (a, b):
+            try:
+                last = max(last, int((r["params"]["scaffold"]).get(
+                    "gce.count", 1)))
+            except (KeyError, TypeError, ValueError):
+                pass
         d = mew_history.diff_runs(a, b)
+        rows = [(g, k, va, vb) for g, k, va, vb in d["changed"]]
+        rows += [(g, k, "", vb) for g, k, vb in d["added"]]
+        rows += [(g, k, va, "") for g, k, va in d["removed"]]
+        out = []
+        for group, key, va, vb in rows:
+            slot = gui_catalog._GCE_SLOT.match(key)
+            if gui_catalog.display_only(key) or gui_catalog.preference(key) \
+                    or gui_catalog.designer_copy(key, pmap) \
+                    or slot and int(slot.group(1)) > last:
+                continue
+            info = {}
+            try:
+                info = self.catalog_label(key)
+            except Exception:  # noqa: BLE001 -- the key still says which
+                pass
+            name = info.get("label") or key
+            if slot and last > 1 and "caffold" not in name:
+                name = "Scaffold %s, %s" % (slot.group(1), name)
+            if info.get("unit"):
+                name += " (%s)" % info["unit"]
+            out.append((_GROUP_WORDS.get(group, group), name,
+                        self._hist_word(va), self._hist_word(vb)))
+        order = list(_GROUP_WORDS.values())
+        out.sort(key=lambda r: order.index(r[0]) if r[0] in order else 9)
+        return out
+
+    @staticmethod
+    def _hist_word(v):
+        if isinstance(v, bool) or v in ("True", "False"):
+            return "On" if str(v) == "True" else "Off"
+        return mew_history._fmt(v) if str(v).strip() else "–"
+
+    def _hist_show_diff(self, a, b):
+        a, b = sorted((a, b), key=lambda r: r.get("ts", ""))
+        rows = self._hist_diff_rows(a, b)
         top = tk.Toplevel(self.root)
-        top.title("Compare runs: " + _when(a) + "  →  " + _when(b))
-        cols = ("group", "param", "a", "b")
-        tv = ttk.Treeview(top, columns=cols, show="headings", height=18)
-        for c, head, w in (("group", "Group", 120), ("param", "Parameter", 200),
-                           ("a", _when(a), 150), ("b", _when(b), 150)):
+        top.title("Compare runs")
+        top.transient(self.root)
+        top.bind("<Escape>", lambda _e: top.destroy())
+        body = ttk.Frame(top, padding=14)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        n = len(rows)
+        ttk.Label(body, text="%d setting%s differ%s" % (
+            n, "" if n == 1 else "s", "s" if n == 1 else "") if n
+            else "No settings differ").grid(row=0, column=0, sticky="w",
+                                            pady=(0, 6))
+        tv = ttk.Treeview(body, columns=("page", "name", "a", "b"),
+                          show="headings", height=max(4, min(18, n)))
+        for c, head, w in (("page", "Page", 130), ("name", "Setting", 280),
+                           ("a", a.get("title") or _when(a), 150),
+                           ("b", b.get("title") or _when(b), 150)):
             tv.heading(c, text=head, anchor="w")
-            tv.column(c, width=w, anchor="w")
-        tv.pack(fill="both", expand=True, padx=8, pady=8)
-        for g, k, va, vb in d["changed"]:
-            tv.insert("", "end", values=(g, k, va, vb))
-        for g, k, vb in d["added"]:
-            tv.insert("", "end", values=(g, k, "—", vb))
-        for g, k, va in d["removed"]:
-            tv.insert("", "end", values=(g, k, va, "—"))
-        if not (d["changed"] or d["added"] or d["removed"]):
-            tv.insert("", "end", values=("", "(identical parameters)", "", ""))
+            tv.column(c, width=gui_fonts.dpi_px(tv, w), anchor="w")
+        sb = gui_widgets.AutoScrollbar(body, orient="vertical",
+                                       command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.grid(row=1, column=0, sticky="nsew")
+        sb.grid(row=1, column=1, sticky="ns")
+        for r in rows:
+            tv.insert("", "end", values=r)
+        ttk.Button(body, text="Close", command=top.destroy).grid(
+            row=2, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        self._hist_place(top)
 
     def _hist_promote(self):
         recs = self._hist_selected_records()
         if len(recs) != 1:
-            self._refuse("Select exactly one run to save.")
+            self._refuse("Not saved: select one run")
             return
         self._hist_promote_dialog(recs[0])
 
     def _hist_promote_dialog(self, record):
-        top = tk.Toplevel(self.root)
-        top.title("Save run")
-        top.transient(self.root)
-        frm = ttk.Frame(top, padding=10)
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
-        ttk.Label(frm, text="Title").grid(row=0, column=0, sticky="w")
-        title = ttk.Entry(frm, width=44)
-        title.insert(0, record.get("title", ""))
-        title.grid(row=0, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Note").grid(row=1, column=0, sticky="nw")
-        note = tk.Text(frm, width=44, height=4)
-        note.grid(row=1, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Tags (comma-separated)").grid(row=2, column=0, sticky="w")
-        tags = ttk.Entry(frm, width=44)
-        tags.grid(row=2, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Operator").grid(row=3, column=0, sticky="w")
-        oper = ttk.Entry(frm, width=44)
-        oper.grid(row=3, column=1, sticky="ew", pady=2)
-        ttk.Label(frm, text="Result").grid(row=4, column=0, sticky="w")
-        result = ttk.Entry(frm, width=44)
-        result.insert(0, mew_history._result(record))
-        result.grid(row=4, column=1, sticky="ew", pady=2)
+        top, frm, got = self._hist_form("Save run", record)
         keep = tk.BooleanVar(value=False)
         abs_gco = getattr(self, "_hist_abs_gcode", {}).get(record.get("id"))
         if isinstance(abs_gco, (list, tuple)):
@@ -1077,7 +1263,7 @@ class _HistoryMixin:
                 abs_gco = None
             text = "Keep a copy of the g-code"
         cb = ttk.Checkbutton(frm, variable=keep, text=text)
-        cb.grid(row=5, column=1, sticky="w", pady=2)
+        cb.grid(row=5, column=1, sticky="w", pady=(4, 0))
         if not abs_gco:
             cb.configure(state="disabled")     # g-code no longer on disk
 
@@ -1097,22 +1283,17 @@ class _HistoryMixin:
                             fh.write(text)
                     except OSError:
                         src = abs_gco
+            v = got()
             self._hist_store().promote(
-                record["id"], note=note.get("1.0", "end").strip(),
-                tags=[t.strip() for t in tags.get().split(",") if t.strip()],
-                operator=oper.get().strip(), gcode_src=src,
-                title=title.get().strip(), result=result.get().strip(),
+                record["id"], note=v["note"], tags=v["tags"],
+                operator=v["operator"], gcode_src=src, title=v["title"],
+                result=v["result"],
                 saved_ts=datetime.datetime.now().isoformat(timespec="seconds"))
             top.destroy()
             self._hist_refresh()
-            self.status.set("Saved the run from " + _when(record)
-                            + " to Saved runs.")
+            self.status.set("Saved the run of " + _when(record))
 
-        btns = ttk.Frame(frm)
-        btns.grid(row=6, column=0, columnspan=2, sticky="e", pady=(8, 0))
-        ttk.Button(btns, text="Save", command=_ok).pack(side="right")
-        ttk.Button(btns, text="Cancel", command=top.destroy).pack(
-            side="right", padx=6)
+        self._hist_form_buttons(top, "Save", _ok)
 
     def _hist_save_kept(self, record):
         """Give back what a saved run kept: its one g-code file, or every
@@ -1122,8 +1303,8 @@ class _HistoryMixin:
                 for rel in mew_history.kept_files(record)]
         kept = [p for p in kept if os.path.isfile(p)]
         if not kept:
-            self._refuse("Not saved: the kept g-code is no longer in the "
-                         "history folder.")
+            self._refuse("Not saved: the kept g-code is missing from the "
+                         "history folder")
             return
         if len(kept) == 1:
             dest = filedialog.asksaveasfilename(
@@ -1144,11 +1325,10 @@ class _HistoryMixin:
             for src, dest in pairs:
                 shutil.copy2(src, dest)
         except OSError as exc:
-            self._refuse("Not saved: %s. Pick another folder and save "
-                         "again." % exc)
+            self._refuse("Not saved: %s" % exc)
             return
         self.status.set("Saved " + ", ".join(os.path.basename(d)
-                                             for _s, d in pairs) + ".")
+                                             for _s, d in pairs))
 
     def _hist_export_csv(self, record):
         dest = filedialog.asksaveasfilename(
@@ -1161,9 +1341,9 @@ class _HistoryMixin:
         try:
             mew_history.export_run_csv(record, dest)
         except OSError as exc:  # noqa: BLE001
-            self._refuse('Not exported: %s. Pick another folder and export again.' % exc)
+            self._refuse("Not exported: %s" % exc)
             return
-        self.status.set("Exported " + os.path.basename(dest) + ".")
+        self.status.set("Exported " + os.path.basename(dest))
 
     def _hist_export_pdf(self, record):
         dest = filedialog.asksaveasfilename(
@@ -1179,9 +1359,9 @@ class _HistoryMixin:
         try:
             mew_history.build_run_sheet_pdf(record, dest, thumb_path=thumb_abs)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Not exported: %s. Pick another folder and export again.' % exc)
+            self._refuse("Not exported: %s" % exc)
             return
-        self.status.set("Exported " + os.path.basename(dest) + ".")
+        self.status.set("Exported " + os.path.basename(dest))
 
     def _hist_delete(self):
         """Delete the selected runs from whichever list is showing: the saved log
@@ -1189,11 +1369,12 @@ class _HistoryMixin:
         _tree, _rm, is_saved = self._hist_active()
         recs = self._hist_selected_records()
         if not recs:
-            self._refuse("Select one or more runs to delete.")
+            self._refuse("Not deleted: no run selected")
             return
-        noun = ("saved entr" + ("y" if len(recs) == 1 else "ies")) if is_saved \
-            else ("history run" + ("" if len(recs) == 1 else "s"))
-        if not messagebox.askyesno("Delete", f"Remove {len(recs)} {noun}?"):
+        what = ("the run of " + _when(recs[0]) if len(recs) == 1
+                else "%d runs" % len(recs))
+        text = "Delete %s%s?" % (what, " from Saved runs" if is_saved else "")
+        if not self._confirm("Delete runs", text, "Delete"):
             return
         store = self._hist_store()
         for r in recs:
@@ -1202,22 +1383,3 @@ class _HistoryMixin:
             else:
                 store.delete_run(r.get("id"))
         self._hist_refresh()
-
-    def _hist_tip(self, widget, text):
-        """A tiny hover tooltip (used for the greyed PDF button)."""
-        def _enter(_e):
-            self._hist_tip_win = tw = tk.Toplevel(widget)
-            tw.wm_overrideredirect(True)
-            x = widget.winfo_rootx() + 10
-            y = widget.winfo_rooty() + widget.winfo_height() + 2
-            tw.wm_geometry(f"+{x}+{y}")
-            tk.Label(tw, text=text, background="#ffffe0", relief="solid",
-                     borderwidth=1, padx=4, pady=2).pack()
-
-        def _leave(_e):
-            tw = getattr(self, "_hist_tip_win", None)
-            if tw is not None:
-                tw.destroy()
-                self._hist_tip_win = None
-        widget.bind("<Enter>", _enter)
-        widget.bind("<Leave>", _leave)

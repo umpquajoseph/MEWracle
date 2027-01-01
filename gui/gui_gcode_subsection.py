@@ -14,6 +14,8 @@ from tkinter import ttk, messagebox, filedialog
 
 import numpy as np
 
+import gui_form
+
 #: the shapes, as (stored value, label shown). The drawn one is named as the
 #: Footprint tool names it.
 _SHAPES = (("box", "Box"), ("circle", "Circle"), ("sphere", "Sphere"),
@@ -122,12 +124,8 @@ class _GcodeSubsectionMixin:
             group = ribbon_group(container, "Section")
             self._subsection_tools.append(self._gce_tool(
                 group, "change", "subsection", "Subsection",
-                "Mark a small region of the print, a few pores say, as a box, "
-                "circle, sphere or outline; while you place it, the picture "
-                "shows it in colour over the greyed print. Save STL as… then "
-                "writes each region as its own STL instead "
-                "of the whole scaffold: a file small enough to mesh or "
-                "simulate. The g-code, and so the print, is not changed.",
+                "Mark a small region to save as its own STL, small enough to"
+                " mesh or simulate. The g-code does not change.",
                 command=lambda: self._subsection_open()))
         self._gce_design_refresh()
 
@@ -446,7 +444,7 @@ class _GcodeSubsectionMixin:
         def row(label, key, value, choices=None):
             r = draft["nrow"]
             draft["nrow"] += 1
-            lab = ttk.Label(body, text=label)
+            lab = ttk.Label(body, text=gui_form.label_text(label))
             lab.grid(row=r, column=0, sticky="w", padx=(0, 8))
             v = tk.StringVar(value=str(value))
             w = (ttk.Combobox(body, textvariable=v, values=choices, state="readonly", width=22)
@@ -464,10 +462,12 @@ class _GcodeSubsectionMixin:
         if draft["snap_on"]:
             shown = self._subsection_to_surface(draft["R"], shown)
         for i, axis in enumerate("XYZ"):
-            row("Center %s (mm)" % axis, "c" + axis, "%.6g" % float(shown[i]))
+            row("Center %s (mm)" % axis, "c" + axis,
+                "%.6g" % round(float(shown[i]), 4))
         self._subsection_centre_labels()
         for i, axis in enumerate("XYZ"):
-            row("Size %s (mm)" % axis, "s" + axis, "%.6g" % float(section["size"][i]))
+            row("Size %s (mm)" % axis, "s" + axis,
+                "%.6g" % round(float(section["size"][i]), 4))
         # the custom outline: shown only while that shape is chosen
         editor = draft["editor"] = ttk.LabelFrame(body, text="Custom outline")
         editor.grid(row=draft["nrow"], column=0, columnspan=2, sticky="ew", pady=(6, 4))
@@ -484,13 +484,13 @@ class _GcodeSubsectionMixin:
             cb.grid(row=draft["nrow"], column=0, columnspan=2, sticky="w", pady=2)
             draft["nrow"] += 1
             from gui_tips import add_tip
-            add_tip(cb, "Lay the section's footprint on the mandrel's surface instead of "
-                        "leaving it a flat box through the tube. Its X runs along the mandrel and "
-                        "its Y round it, in millimeters of arc. The center is then placed "
-                        "along the mandrel, round it and by its lift off the surface: dragging "
-                        "X and Y slides it over the surface, and only Z lifts it off.")
+            add_tip(cb, "Follow the mandrel's surface instead of cutting a "
+                        "flat box through the tube. X then runs along the "
+                        "mandrel, Y round it in millimeters of arc, and Z "
+                        "lifts off the surface.")
             snap.trace_add("write", lambda *_a: self._subsection_snap_toggled())
-        row("Height selection", "z_mode", section.get("z_mode", "height"), ("height", "layers"))
+        row("Cut height by", "z_mode", section.get("z_mode", "height").capitalize(),
+            ("Height", "Layers"))
         layers = self._subsection_layers()
         labels = ["%d (%s, layer %d)" % (
                     i + 1,
@@ -513,10 +513,8 @@ class _GcodeSubsectionMixin:
         row("Drag handles", "drag_mode", "Move", ("Move", "Resize"))
         draft["status"] = ttk.Label(host, text="", wraplength=300, justify="left")
         draft["status"].grid(row=3, column=0, sticky="w", pady=(4, 0))
-        buttons = ttk.Frame(host)
-        buttons.grid(row=4, column=0, sticky="w", pady=8)
-        ttk.Button(buttons, text="Done", command=self._subsection_done).pack(side="left")
-        ttk.Button(buttons, text="Cancel", command=self._subsection_close).pack(side="left", padx=5)
+        self._gce_host_button("Done", self._subsection_done, commit=True)
+        self._gce_host_button("Cancel", self._subsection_close)
         self._gce_host_keys(host, self._subsection_done, self._subsection_close)
         self._render_shape_table(ov)
         ov["shape_polygon"].trace_add("write", lambda *_a: self._subsection_outline_changed())
@@ -562,7 +560,8 @@ class _GcodeSubsectionMixin:
         for axis, free, snapped in (("X", "Center X (mm)", "Along mandrel (mm)"),
                                     ("Y", "Center Y (mm)", "Around mandrel (mm arc)"),
                                     ("Z", "Center Z (mm)", "Lift (mm)")):
-            d["rows"]["c" + axis][0].configure(text=snapped if d.get("snap_on") else free)
+            d["rows"]["c" + axis][0].configure(
+                text=gui_form.label_text(snapped if d.get("snap_on") else free))
 
     def _subsection_centre_xyz(self):
         """The centre the form describes, in the rod's frame."""
@@ -654,7 +653,7 @@ class _GcodeSubsectionMixin:
             return
         v, rows = d["vars"], d["rows"]
         shape = self._subsection_shape()
-        layered = v["z_mode"].get() == "layers"
+        layered = v["z_mode"].get() == "Layers"
         was, d["syncing"] = d["syncing"], True
         try:
             if shape == "sphere":
@@ -682,10 +681,10 @@ class _GcodeSubsectionMixin:
             for key in ("reference", "pores_x", "pores_y"):
                 enable(key, shape == "box")
             d["pores_btn"].configure(state="normal" if shape == "box" else "disabled")
-            rows["sX"][0].configure(text="Diameter (mm)" if shape in ("circle", "sphere")
-                                    else "Size X (mm)")
-            rows["sZ"][0].configure(text="Height (mm)" if shape in ("circle", "outline")
-                                    else "Size Z (mm)")
+            rows["sX"][0].configure(text=gui_form.label_text(
+                "Diameter (mm)" if shape in ("circle", "sphere") else "Size X (mm)"))
+            rows["sZ"][0].configure(text=gui_form.label_text(
+                "Height (mm)" if shape in ("circle", "outline") else "Size Z (mm)"))
             if shape == "outline":
                 d["editor"].grid()
             else:
@@ -826,7 +825,7 @@ class _GcodeSubsectionMixin:
         s.update(name=v["name"].get().strip(), shape=shape,
                  center=list(self._subsection_centre_xyz()),
                  size=[self._subsection_number("s" + x, "Size " + x, positive=True) for x in "XYZ"],
-                 rotation=self._subsection_number("rotation", "Rotation"), z_mode=v["z_mode"].get())
+                 rotation=self._subsection_number("rotation", "Rotation"), z_mode=v["z_mode"].get().lower())
         if d.get("snap") is not None:
             s["snap_surface"] = bool(d["snap"].get())
         try:
@@ -1083,7 +1082,7 @@ class _GcodeSubsectionMixin:
             draft["rendered"] = None
         self._subsection_render()
         if getattr(self, "_sub_empty", False) and panel is not None:
-            panel.set_status("No fiber lies inside the subsection.", error=True)
+            panel.set_status("No fiber inside the subsection", error=True)
 
     def _gce_pv_clip(self, shown, meta):
         """Only the fibres inside the enabled subsections, each cut at the
@@ -1462,11 +1461,11 @@ class _GcodeSubsectionMixin:
             return
         depo = getattr(self, "last_depo", None)
         if not depo or not os.path.isfile(depo):
-            self._refuse("Generate the full design before exporting its subsections.")
+            self._refuse("Not exported: no result has been generated")
             return
         stale = self._gw_stale_reason()
         if stale:
-            self._refuse(stale["text"] + " Generate it again before export.")
+            self._refuse("Not exported: the result is out of date")
             return
         folder = filedialog.askdirectory(title="Choose a folder for subsection STLs")
         if not folder:
@@ -1475,15 +1474,17 @@ class _GcodeSubsectionMixin:
         for section in sections:
             name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", section["name"]).strip(" .")
             if not name:
-                self._refuse("Choose a name that can be used as a file name.")
+                self._refuse("Not exported: not a valid file name")
                 return
             names.append(name + ".stl")
         if len({x.casefold() for x in names}) != len(names):
-            self._refuse("Subsection names must produce different file names.")
+            self._refuse("Not exported: two subsections would have the same file name")
             return
         outputs = [os.path.join(folder, name) for name in names]
         existing = [os.path.basename(p) for p in outputs if os.path.exists(p)]
-        if existing and not messagebox.askyesno("Replace files?", "Replace these files?\n" + "\n".join(existing)):
+        if existing and not self._confirm(
+                "Export subsections", "These files already exist:\n\n"
+                + "\n".join(existing), "Replace"):
             return
         from gui_common import HERE, IS_WINDOWS, WORKER_PIPE_UTF8, worker_cmd
         try:
@@ -1559,9 +1560,9 @@ class _GcodeSubsectionMixin:
             self.run_btn.configure(state="normal")
             self.cancel_btn.configure(state="disabled")
             if self.cancelled:
-                self.status.set("Subsection export cancelled.")
+                self.status.set("Subsection export cancelled")
             elif result.get("error"):
-                self.status.set("Subsection export failed.")
+                self.status.set("Subsection export failed")
                 self._refuse("Not exported: %s" % result["error"])
             else:
                 self.status.set("Saved %d subsection STL%s." % (len(outputs), "s" if len(outputs) != 1 else ""))

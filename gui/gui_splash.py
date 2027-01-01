@@ -35,6 +35,8 @@ ACCENT = "#2f6fd6"
 BORDER = "#d9dce1"
 TRACK = "#e9edf2"           # gui_modern_theme.LIGHT["active"]
 
+SIZE = (560, 372)           # at 100 %
+
 PUMP_S = 0.05               # import-phase redraw cadence
 # Roughly how many modules the GUI's imports add (719 in sys.modules after
 # `import mewracle_gui`, minus the ~80 a bare tkinter start has).
@@ -85,18 +87,33 @@ class BootSplash:
         self.win.configure(bg=CARD, highlightthickness=1,
                            highlightbackground=BORDER)
         scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
-        w, h = int(420 * scale), int(280 * scale)
+        px = lambda v: int(round(v * scale))
+        w, h = px(SIZE[0]), px(SIZE[1])
         family = "Segoe UI" if sys.platform.startswith("win") else "Helvetica"
 
-        self._logo = self._load_logo(scale)
+        def text(parent, size, fg=HINT, weight="normal", **kw):
+            return tk.Label(parent, bg=CARD, fg=fg, borderwidth=0,
+                            font=(family, size, weight), **kw)
+
+        # a scaffold, then the name over what is loading
+        self._art = self._load_picture("splash", scale)
+        tk.Label(self.win, image=self._art or "", bg=CARD, borderwidth=0).pack(
+            pady=(px(14), 0), fill="both", expand=True)
+        row = tk.Frame(self.win, bg=CARD)
+        row.pack(fill="x", padx=px(24), pady=(px(8), 0))
+        self._logo = self._load_picture("logo", scale)
         if self._logo is not None:
-            tk.Label(self.win, image=self._logo, bg=CARD).pack(
-                pady=(int(28 * scale), int(6 * scale)))
-        tk.Label(self.win, text=title, bg=CARD, fg=FG,
-                 font=(family, 20, "bold")).pack()
-        self._status = tk.StringVar(value="Loading components…")
-        tk.Label(self.win, textvariable=self._status, bg=CARD, fg=HINT,
-                 font=(family, 10)).pack(pady=(int(4 * scale), 0))
+            tk.Label(row, image=self._logo, bg=CARD, borderwidth=0).pack(
+                side="left", padx=(0, px(12)))
+        names = tk.Frame(row, bg=CARD)
+        names.pack(side="left")
+        text(names, 18, FG, "bold", text=title).pack(anchor="w")
+        text(names, 9, text="Design and simulation for melt "
+                            "electrowriting").pack(anchor="w")
+        text(row, 9, text=self._version()).pack(side="right", anchor="s")
+        self._status = tk.StringVar(value="Loading modules…")
+        text(self.win, 9, textvariable=self._status).pack(
+            anchor="w", padx=px(24), pady=(px(14), px(12)))
         self._bar_h = max(3, int(4 * scale))
         self._bar = tk.Canvas(self.win, height=self._bar_h, bg=TRACK,
                               highlightthickness=0, bd=0)
@@ -113,17 +130,31 @@ class BootSplash:
         sys.meta_path.insert(0, self._pump)
 
     @staticmethod
-    def _load_logo(scale):
-        """The scaffold icon (256 px), halved on a 100-125% display. Looked up
-        the way mewracle_gui._set_window_icon does: this file's Logo/ folder,
-        or the bundled copy when frozen."""
-        here = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
-        png = here / "Logo" / "mewracle_scaffold_icon_v4.png"
+    def _here():
+        """The repo root, or the bundle when frozen."""
+        return Path(getattr(sys, "_MEIPASS",
+                            Path(__file__).resolve().parents[1]))
+
+    def _load_picture(self, name, scale):
+        """assets/home/<name>_<percent>.png for this display, or None. One per
+        scale, since Tk can only drop pixels."""
+        pct = 200 if scale >= 1.75 else 150 if scale >= 1.3 else 100
         try:
-            img = tk.PhotoImage(file=str(png))
+            return tk.PhotoImage(master=self.root, file=str(
+                self._here() / "assets" / "home" / ("%s_%d.png"
+                                                    % (name, pct))))
         except (tk.TclError, OSError):
             return None
-        return img if scale >= 1.5 else img.subsample(2)
+
+    def _version(self):
+        """"Version 1.1.0-beta" of a release. From source there is only a git
+        hash, which costs a process to ask for: About shows it."""
+        try:
+            v = (self._here() / "mewracle_build_version.txt").read_text(
+                encoding="utf-8").strip()
+        except OSError:
+            v = ""
+        return "Version " + v.split(" (")[0] if v else "Development build"
 
     def _set_bar(self, frac):
         self._frac = max(self._frac, min(1.0, frac))    # never moves back

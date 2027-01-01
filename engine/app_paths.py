@@ -42,8 +42,7 @@ def resource_path(*parts):
     """Absolute path to a bundled, read-only asset (icon, printhead STL, ...).
 
     Frozen: rooted at ``sys._MEIPASS``. From source: the repo root, one
-    folder up -- identical to the old ``os.path.join(HERE, *parts)`` the call sites
-    used, so nothing changes when run normally. With no parts, returns the base."""
+    folder up. With no parts, returns the base."""
     base = getattr(sys, "_MEIPASS", None) or _SRC_DIR
     return os.path.join(base, *parts) if parts else base
 
@@ -171,14 +170,14 @@ def _quiet_vtk(core):
     """Never VTK's Win32 output window. That window opens on top of the
     user's work whenever any thread draws something VTK warns about
     (loading a preset in the G-code window: "Bad normal" from the tube
-    filter), and nothing in the app asked for it.
+    filter).
 
     VTK's output window becomes a file window writing to the null device.
     The warnings still reach stderr (the GUI's log, a worker's output):
     VTK's own logger prints each one there, whatever the output window.
     Setting the Win32 window's display mode to "always stderr" is NOT
     enough: VTK 9.6.2 still opens the window in that mode, and writes to
-    stderr besides (checked on a private desktop, 2026-11-30)."""
+    stderr besides (checked on a private desktop)."""
     try:
         if core.vtkOutputWindow.GetInstance().GetClassName() \
                 == "vtkFileOutputWindow":

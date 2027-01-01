@@ -54,16 +54,18 @@ from tkinter import filedialog, ttk
 
 from gui_common import VScrollFrame
 
+import gui_fonts
 import gui_prefs
 import gui_tips
 import gui_units
 import gui_widgets
+from gui_help import CloseMark
 
 # which preset kinds get a default-preset row, in reading order. The eight
 # Calibration tabs keep theirs in their own Presets cards: eight more rows
 # would bury the three that decide what the app opens with.
 _DEFAULT_KINDS = (("machine", "Printer"), ("calibration", "Physics"),
-                  ("scaffold", "Scaffold"))
+                  ("scaffold", "Design"))
 _NONE = "None"
 
 
@@ -123,7 +125,6 @@ class _SettingsMixin:
                                           ("quality", "Quality"))))
     SETTINGS_W = 680
     SETTINGS_H = 940
-    _SETTINGS_WRAP = 620
 
     def open_settings(self, _event=None, section=None):
         """Open the window on `section` (an id from SETTINGS_SECTIONS), or on
@@ -146,9 +147,9 @@ class _SettingsMixin:
 
         head = ttk.Frame(outer, padding=(14, 10, 14, 8))
         head.grid(row=0, column=0, sticky="ew")
-        ttk.Label(head, text="Settings", font="MewSection").pack(side="left")
-        ttk.Label(head, text="Esc closes", style="Hint.TLabel").pack(
-            side="right")
+        ttk.Label(head, text="Settings", style="Title.TLabel").pack(
+            side="left")
+        CloseMark(head, self.close_settings).pack(side="right")
 
         # the sections as one joined bar along the top, as the Scaffold
         # designer's axis-mode toggle is; the scope each belongs to is named
@@ -186,37 +187,31 @@ class _SettingsMixin:
             boxes.card(boxes.shown).lift()
 
     def _settings_place(self):
-        """Put the window under the gear, as tall as its section needs (up to
-        what the main window has room for), right edges together."""
+        """Dock the panel to the window's right edge, between the top and bottom
+        rows. The place is relative, so it follows a resize."""
         outer = self._settings_frame
         self.root.update_idletasks()
-        gear = self._settings_btn
-        x = gear.winfo_rootx() - self.root.winfo_rootx() + gear.winfo_width()
-        y = gear.winfo_rooty() - self.root.winfo_rooty() + gear.winfo_height()
-        top = self.root.winfo_height()
-        legacy = getattr(self, "_legacy_on", False)
-        # down to the bottom row's edge, not over it: the panel ran on top of
-        # Generate's row and the status line, which kept showing through
-        floor = top
-        bar = getattr(self, "_shell_bar", None)
-        try:
-            if bar is not None and bar.winfo_ismapped():
-                floor = bar.master.winfo_rooty() - self.root.winfo_rooty()
-        except tk.TclError:
-            pass
-        room = max(300, top - 24 if legacy else floor - y - 16)
-        # the rows above and below the scrolled body, plus its own padding
-        fixed = sum(w.winfo_reqheight() for w in outer.grid_slaves()
-                    if w is not self._settings_scroll)
-        want = fixed + self._settings_scroll.body.winfo_reqheight() + 16
-        h = int(min(room, self.SETTINGS_H, max(220, want)))
-        if legacy:
+        if getattr(self, "_legacy_on", False):
             # the sidebar's foot: beside it, bottom-aligned
+            gear = self._settings_btn
+            x = gear.winfo_rootx() - self.root.winfo_rootx() \
+                + gear.winfo_width()
+            # the rows above and below the scrolled body, plus its own padding
+            fixed = sum(w.winfo_reqheight() for w in outer.grid_slaves()
+                        if w is not self._settings_scroll)
+            want = fixed + self._settings_scroll.body.winfo_reqheight() + 16
+            h = int(min(max(300, self.root.winfo_height() - 24),
+                        self.SETTINGS_H, max(220, want)))
             outer.place(x=x + 8, rely=1.0, y=-8, anchor="sw",
                         width=self.SETTINGS_W, height=h)
-        else:
-            outer.place(x=x, y=y + 8, anchor="ne", width=self.SETTINGS_W,
-                        height=h)
+            return
+        y = self.nb.winfo_rooty() - self.root.winfo_rooty()
+        below = self.root.winfo_height() - y - self.nb.winfo_height()
+        # wider with the display's scaling, but never most of a small window
+        wide = min(gui_fonts.dpi_px(self.root, self.SETTINGS_W),
+                   max(self.SETTINGS_W, int(0.6 * self.root.winfo_width())))
+        outer.place(relx=1.0, y=y, anchor="ne", width=wide,
+                    relheight=1.0, height=-(y + below))
 
     def _settings_have_design(self):
         """The This-design sections need the CAD page's panel builders."""
@@ -230,7 +225,7 @@ class _SettingsMixin:
         self._settings_last = sid
         self._settings_var.set(sid)
         self._settings_scope.set("Saved with the design" if sid in
-                                 self._DESIGN_KEYS else "Applies to the app")
+                                 self._DESIGN_KEYS else "")
         body = self._settings_scroll.body
         for w in body.winfo_children() + self._settings_footer.winfo_children():
             w.destroy()
@@ -273,15 +268,10 @@ class _SettingsMixin:
         self._settings_traces = []
 
     def _settings_heading(self, body, r, title):
-        ttk.Label(body, text=title.upper(), style="Hint.TLabel").grid(
-            row=r, column=0, columnspan=3, sticky="w", pady=(10, 2))
+        ttk.Label(body, text=title, style="Section.TLabel").grid(
+            row=r, column=0, columnspan=3, sticky="w",
+            pady=(18 if r else 4, 4))
         return r + 1
-
-    def _settings_hint(self, parent, text, **grid):
-        lab = ttk.Label(parent, text=text, style="Hint.TLabel",
-                        wraplength=self._SETTINGS_WRAP, justify="left")
-        lab.grid(sticky="w", **grid)
-        return lab
 
     # -- General (App) ------------------------------------------------------- #
     def _settings_build_general(self, host):
@@ -297,43 +287,41 @@ class _SettingsMixin:
         import vtk_helpers
         self._settings_persp = tk.BooleanVar(
             value=vtk_helpers.prefer_perspective())
-        ttk.Checkbutton(body, text="Perspective view",
-                        variable=self._settings_persp,
-                        command=self._settings_toggle_perspective).grid(
-            row=r, column=0, columnspan=3, sticky="w", pady=2); r += 1
-        self._settings_hint(
-            body, "The 3-D views (the design preview, the simulation and the "
-                  "viewer) show depth. Off, they are orthographic: parallel "
-                  "fibers stay parallel.", row=r, column=0, columnspan=3,
-            pady=(0, 2)); r += 1
+        cb = ttk.Checkbutton(body, text="Perspective view",
+                             variable=self._settings_persp,
+                             command=self._settings_toggle_perspective)
+        cb.grid(row=r, column=0, columnspan=3, sticky="w", pady=2); r += 1
+        gui_tips.add_tip(cb, "The 3D views (the design preview, the "
+                             "simulation and the viewer) show depth. Off, "
+                             "they are orthographic: parallel fibers stay "
+                             "parallel.")
         self._settings_origin = tk.BooleanVar(
             value=vtk_helpers.prefer_origin())
-        ttk.Checkbutton(body, text="Show G-code zero",
-                        variable=self._settings_origin,
-                        command=self._settings_toggle_origin).grid(
-            row=r, column=0, columnspan=3, sticky="w", pady=2); r += 1
-        self._settings_hint(
-            body, "Draws g-code zero as X, Y and Z lines (red, green, blue) "
-                  "in the design preview, the simulation and the viewer.",
-            row=r, column=0, columnspan=3, pady=(0, 2)); r += 1
+        cb = ttk.Checkbutton(body, text="Show G-code zero",
+                             variable=self._settings_origin,
+                             command=self._settings_toggle_origin)
+        cb.grid(row=r, column=0, columnspan=3, sticky="w", pady=2); r += 1
+        gui_tips.add_tip(cb, "Draws g-code zero as X, Y and Z lines (red, "
+                             "green, blue) in the design preview, the "
+                             "simulation and the viewer.")
 
         # -- display units --
         r = self._settings_heading(body, r, "Display units")
-        for q in gui_units.QUANTITIES:
-            ttk.Label(body, text=gui_units.LABELS[q]).grid(
-                row=r, column=0, sticky="w", pady=2)
+        t = ttk.Frame(body)
+        t.grid(row=r, column=0, columnspan=3, sticky="w"); r += 1
+        t.columnconfigure(0, minsize=gui_fonts.dpi_px(t, 130))
+        for i, q in enumerate(gui_units.QUANTITIES):
+            lab = ttk.Label(t, text=gui_units.LABELS[q])
+            lab.grid(row=i, column=0, sticky="w", pady=2)
+            gui_tips.add_tip(lab, "The unit fields and readouts show. "
+                                  "Presets and g-code keep their own.")
             var = tk.StringVar(value=gui_units.unit(q))
-            cb = ttk.Combobox(body, textvariable=var, state="readonly",
+            cb = ttk.Combobox(t, textvariable=var, state="readonly",
                               values=list(gui_units.QUANTITIES[q]), width=10)
-            cb.grid(row=r, column=1, sticky="w", padx=(8, 0))
+            cb.grid(row=i, column=1, sticky="w", padx=(8, 0), pady=2)
             cb._mew_view_only = True    # (gui_catalog.display_only)
             cb.bind("<<ComboboxSelected>>",
                     lambda _e, q=q, v=var: self._settings_set_unit(q, v.get()))
-            r += 1
-        self._settings_hint(
-            body, "What the fields and readouts show. Presets and g-code "
-                  "keep their own units.", row=r, column=0, columnspan=3,
-            pady=(2, 0)); r += 1
 
         # -- default presets --
         r = self._settings_heading(body, r, "Default presets")
@@ -341,13 +329,16 @@ class _SettingsMixin:
 
         # -- files --
         r = self._settings_heading(body, r, "Files")
-        ttk.Label(body, text="Save-as folder").grid(
-            row=r, column=0, columnspan=3, sticky="w", pady=2); r += 1
         # its own full-width row: sharing the preset rows' columns squeezed
         # the path box to a stub beside two wide buttons
-        self._settings_dir = tk.StringVar(value=gui_prefs.get("save_dir", ""))
+        self._settings_dir = tk.StringVar()
+        self._settings_dir_show()
         row = ttk.Frame(body)
         row.grid(row=r, column=0, columnspan=3, sticky="ew"); r += 1
+        lab = ttk.Label(row, text="Save-as folder")
+        lab.pack(side="left", padx=(0, 12))
+        gui_tips.add_tip(lab, "Where Save STL as…, Save g-code as… and the "
+                              "other exports open.")
         ttk.Button(row, text="Clear",
                    command=self._settings_clear_dir).pack(side="right")
         ttk.Button(row, text="Browse…",
@@ -355,10 +346,6 @@ class _SettingsMixin:
                                                         padx=(4, 4))
         ttk.Entry(row, textvariable=self._settings_dir,
                   state="readonly").pack(side="left", fill="x", expand=True)
-        self._settings_hint(
-            body, "Where Save STL as…, Save g-code as… and the other exports "
-                  "open. Blank opens the last folder used.", row=r, column=0,
-            columnspan=3, pady=(2, 0)); r += 1
 
         # -- messages: every "Don't show again" comes back from here --
         r = self._settings_heading(body, r, "Messages")
@@ -372,11 +359,10 @@ class _SettingsMixin:
         ttk.Label(row, textvariable=self._settings_hidden_var,
                   style="Hint.TLabel").pack(side="left", padx=(8, 0))
         self._settings_hidden_sync()
-        self._settings_hint(
-            body, "Brings back every message you chose “Don't show "
-                  "again” or “Don't ask again” on, and the "
-                  "note after your first Generate.", row=r, column=0,
-            columnspan=3, pady=(2, 0)); r += 1
+        gui_tips.add_tip(
+            self._settings_hidden_btn,
+            "Brings back every message you chose “Don't show again” or "
+            "“Don't ask again” on, and the note after your first Generate.")
 
     # -- This design: the shared frame --------------------------------------- #
     def _settings_lend(self, box):
@@ -396,10 +382,6 @@ class _SettingsMixin:
 
     # -- This design: G-code output ------------------------------------------ #
     def _settings_build_output(self, host):
-        self._settings_hint(
-            host, "How the g-code and the STL are written. These belong to the "
-                  "design and are saved with its presets.", row=0, column=0,
-            pady=(0, 6))
         box = ttk.Frame(host)
         box.grid(row=1, column=0, sticky="ew")
         box.columnconfigure(0, weight=1)
@@ -411,31 +393,24 @@ class _SettingsMixin:
 
     # -- This design: Quality ------------------------------------------------ #
     def _settings_build_quality(self, host):
-        self._settings_hint(
-            host, "Two separate sets of knobs. The live preview is the picture "
-                  "on the Design pages; the STL and simulation are what "
-                  "Generate builds. Neither changes the other.", row=0,
-            column=0, pady=(0, 6))
         # LIVE PREVIEW: the picture's own knobs (gui_preview `pv_*`)
-        ttk.Label(host, text="Live preview", font="MewSection").grid(
-            row=1, column=0, sticky="w", pady=(6, 0))
-        self._settings_hint(
-            host, "How the picture on the Design pages is built. Never "
-                  "changes the STL, the g-code or the simulation.", row=2,
-            column=0, pady=(0, 4))
+        lab = ttk.Label(host, text="Live preview", style="Section.TLabel")
+        lab.grid(row=1, column=0, sticky="w", pady=(4, 4))
+        gui_tips.add_tip(lab, "The picture on Design. These never change the "
+                              "STL, the g-code or the simulation.")
         pv = ttk.Frame(host)
         pv.grid(row=3, column=0, sticky="ew")
         self._settings_preview_rows(pv)
         gui_widgets.hairline(host, row=4, column=0, sticky="ew", pady=10)
 
         # STL & SIMULATION: the designer's Quality card
-        ttk.Label(host, text="STL & simulation", font="MewSection").grid(
-            row=5, column=0, sticky="w")
-        self._settings_hint(
-            host, "What Generate builds, what Save exports and what the "
-                  "simulation plays. Never changes the preview, except "
-                  "through “Preview at export quality”.", row=6, column=0,
-            pady=(0, 4))
+        lab = ttk.Label(host, text="STL and simulation",
+                        style="Section.TLabel")
+        lab.grid(row=5, column=0, sticky="w", pady=(0, 4))
+        gui_tips.add_tip(lab, "What Generate builds, Save exports and the "
+                              "simulation plays. These never change the "
+                              "live preview, except through “Preview at "
+                              "export quality”.")
         box = ttk.Frame(host)
         box.grid(row=7, column=0, sticky="ew")
         box.columnconfigure(0, weight=1)
@@ -579,8 +554,8 @@ class _SettingsMixin:
     def _settings_default_text(self, section):
         have = gui_prefs.get("design_defaults", {}) or {}
         mine = [k for k in self._DESIGN_KEYS[section] if k in have]
-        return ("Using your defaults." if mine
-                else "Using the defaults.")
+        return ("Using your defaults" if mine
+                else "Using the shipped values")
 
     def _settings_make_default(self, section):
         saved = dict(gui_prefs.get("design_defaults", {}) or {})
@@ -591,7 +566,7 @@ class _SettingsMixin:
                 self._field_defaults[k] = var.get()
         gui_prefs.update(design_defaults=saved)
         self._settings_default_note.set("Saved. New designs start from these.")
-        self.status.set("These settings are now what a new design starts from.")
+        self.status.set("Saved as the defaults for new designs")
 
     def _settings_reset_default(self, section):
         saved = gui_prefs.get("design_defaults", {}) or {}
@@ -603,7 +578,7 @@ class _SettingsMixin:
                 self._design_default_write(k, var, shipped[k])
         self._settings_sync_labels()
         self._settings_show(section)
-        self.status.set("Settings put back to your defaults.")
+        self.status.set("Settings reset to your defaults")
 
     def _settings_sync_labels(self):
         """Comboboxes show a label while the var holds the engine token."""
@@ -657,8 +632,7 @@ class _SettingsMixin:
                     fn(on)
                 except tk.TclError:
                     pass
-        self.status.set("The 3-D views are now in %s." % (
-            "perspective" if on else "orthographic"))
+        self.status.set("3D views: %s projection" % ("perspective" if on else "orthographic"))
 
     def _settings_toggle_origin(self):
         import gui_preview
@@ -674,8 +648,7 @@ class _SettingsMixin:
                     fn(on)
                 except tk.TclError:
                     pass
-        self.status.set("G-code zero is %s in the 3-D views." % (
-            "shown" if on else "hidden"))
+        self.status.set("G-code zero %s in 3D views" % ("shown" if on else "hidden"))
 
     # -- display units ------------------------------------------------------ #
     def _settings_set_unit(self, quantity, u):
@@ -686,50 +659,68 @@ class _SettingsMixin:
             fn = getattr(self, name, None)
             if fn is not None:
                 fn()
-        self.status.set(f"{gui_units.LABELS[quantity]} now shows in {u}.")
+        self.status.set(f"{gui_units.LABELS[quantity]} shown in {u}")
 
     # -- default presets ---------------------------------------------------- #
-    def _settings_default_rows(self):
-        """[(kind, mode, label)] for every default this panel offers. A
-        per-axis kind gets one row per collector mode it keeps a pointer
-        for; the others one row with mode None."""
-        rows = []
-        stores = getattr(self, "_pstores", {})
-        for kind, name in _DEFAULT_KINDS:
-            st = stores.get(kind)
-            if not st:
-                continue
-            modes = list(st["ptr_keys"])
-            if modes == [None]:
-                rows.append((kind, None, name))
-                continue
-            import gui_presets
-            for mode in modes:
-                rows.append((kind, mode, "%s, %s" % (
-                    name, gui_presets.AXIS_SHORT.get(mode, mode))))
-        return rows
-
     def _settings_defaults(self, body, r):
+        """What opens at startup: a printer and a design for each collector, and
+        one physics."""
+        import gui_presets
         self._settings_default_vars = {}
-        for kind, mode, label in self._settings_default_rows():
-            st = self._pstores[kind]
-            names = [p["name"] for p in st["presets"]]
+        stores = getattr(self, "_pstores", {})
+        kinds = [(k, n) for k, n in _DEFAULT_KINDS if stores.get(k)]
+        per = [(k, n) for k, n in kinds
+               if list(stores[k]["ptr_keys"]) != [None]]
+        t = ttk.Frame(body)
+        t.grid(row=r, column=0, columnspan=3, sticky="ew")
+        t.columnconfigure(0, minsize=gui_fonts.dpi_px(t, 130))
+        for c in range(1, len(per) + 1):
+            t.columnconfigure(c, weight=1, uniform="default")
+
+        def box(row, col, kind, mode):
+            st = stores[kind]
             var = tk.StringVar(value=st["defaults"].get(mode) or _NONE)
-            ttk.Label(body, text=label).grid(
-                row=r, column=0, sticky="w", pady=2)
-            cb = ttk.Combobox(body, textvariable=var, state="readonly",
-                              values=[_NONE] + names, width=24)
-            cb.grid(row=r, column=1, columnspan=2, sticky="ew", padx=(8, 0))
+            cb = ttk.Combobox(t, textvariable=var, state="readonly",
+                              values=[_NONE] + [p["name"]
+                                                for p in st["presets"]])
+            cb.grid(row=row, column=col, sticky="ew", padx=(8, 0), pady=2)
             cb.bind("<<ComboboxSelected>>",
-                    lambda _e, k=kind, m=mode, v=var:
-                    self._settings_set_default(k, m, v.get()))
+                    lambda _e: self._settings_set_default(kind, mode,
+                                                          var.get()))
+            # its name is the row's and the column's together
+            cb._finder_label = "Default %s" % dict(kinds)[kind].lower() + (
+                ", %s" % gui_presets.AXIS_SHORT.get(mode, mode)
+                if mode else "")
             self._settings_default_vars[(kind, mode)] = var
-            r += 1
-        self._settings_hint(
-            body, "The Plate defaults and the Physics default load at "
-                  "startup. The Mandrel ones load when you switch the "
-                  "collector to Mandrel.", row=r, column=0,
-            columnspan=3, pady=(2, 0))
+        k = 0
+        if per:
+            for c, (_kind, name) in enumerate(per, start=1):
+                ttk.Label(t, text=name, style="Hint.TLabel").grid(
+                    row=0, column=c, sticky="w", padx=(8, 0))
+            modes = []
+            for kind, _n in per:
+                modes += [m for m in stores[kind]["ptr_keys"]
+                          if m not in modes]
+            for mode in modes:
+                k += 1
+                lab = ttk.Label(t, text=gui_presets.AXIS_SHORT.get(mode,
+                                                                   mode))
+                lab.grid(row=k, column=0, sticky="w", pady=2)
+                gui_tips.add_tip(
+                    lab, "Loads when the app starts."
+                    if mode == gui_presets.BOOT_AXIS_MODE else
+                    "Loads when you switch the collector to it.")
+                for c, (kind, _n) in enumerate(per, start=1):
+                    if mode in stores[kind]["ptr_keys"]:
+                        box(k, c, kind, mode)
+        for kind, name in kinds:
+            if (kind, name) in per:
+                continue
+            k += 1
+            lab = ttk.Label(t, text=name)
+            lab.grid(row=k, column=0, sticky="w", pady=2)
+            gui_tips.add_tip(lab, "Loads when the app starts.")
+            box(k, 1, kind, None)
         return r + 1
 
     def _settings_set_default(self, kind, mode, name):
@@ -747,19 +738,24 @@ class _SettingsMixin:
         self._commit_presets(kind, idx, status)
 
     # -- files --------------------------------------------------------------- #
+    def _settings_dir_show(self):
+        """The folder, or what Save as does without one."""
+        self._settings_dir.set(gui_prefs.get("save_dir", "")
+                               or "The last folder used")
+
     def _settings_pick_dir(self):
-        start = self._settings_dir.get() or None
+        start = gui_prefs.get("save_dir", "") or None
         d = filedialog.askdirectory(parent=self.root, initialdir=start,
                                     title="Default Save-as folder")
         if d:
-            self._settings_dir.set(d)
             gui_prefs.update(save_dir=d)
-            self.status.set(f"Save-as dialogs now open in {d}.")
+            self._settings_dir_show()
+            self.status.set(f"Save dialogs open in {d}")
 
     def _settings_clear_dir(self):
-        self._settings_dir.set("")
         gui_prefs.update(save_dir="")
-        self.status.set("Save-as dialogs open in the last folder used.")
+        self._settings_dir_show()
+        self.status.set("Save dialogs open in the last folder used")
 
     # -- messages ------------------------------------------------------------ #
     def _settings_hidden_sync(self):
@@ -771,4 +767,4 @@ class _SettingsMixin:
     def _settings_show_hidden(self):
         gui_prefs.reset_hidden()
         self._settings_hidden_sync()
-        self.status.set("Every hidden message shows again.")
+        self.status.set("Hidden messages restored")

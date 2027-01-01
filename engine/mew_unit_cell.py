@@ -4,25 +4,25 @@ Pure geometry and graph theory: stdlib only, no numpy, no VTK, no Tk, and NO
 g-code strings. It resolves a cell family + a requested cell size onto a mandrel
 circumference, tiles it on the unwrapped (length x circumference) plane, and
 returns ONE continuous polyline a jet can lay without stopping, which
-`scaffold_gcode.generate_mandrel_cell_gcode` turns into X/A/Z. The legacy McColl
+`scaffold_gcode.generate_mandrel_cell_gcode` turns into X/A/Z. The legacy [S58]
 diamond helix is NOT here: it stays `scaffold_gcode`'s byte-identical "zigzag".
 
 WHERE EACH DEFINITION COMES FROM -- two primary sources, read as PDFs with the
-figures rasterised: McCosker 2022 (Adv. Mater. Technol. 7, 2200259, Table 1,
-Sec. 2.1, 4, Fig. 1) and Devlin 2024 (ibid. 9, 2400419, Fig. 2B):
-  "reentrant"    McCosker Fig. 1 "Auxetic" + Table 1 row 2; Devlin T02. Only
+figures rasterised: [S61] (Adv. Mater. Technol. 7, 2200259, Table 1,
+Sec. 2.1, 4, Fig. 1) and [S38] (ibid. 9, 2400419, Fig. 2B):
+  "reentrant"    [S61] Fig. 1 "Auxetic" + Table 1 row 2; [S38] T02. Only
                  the TOPOLOGY comes from the figure -- struts of length h in
                  columns W/2 apart, alternate columns staggered by H/2, four
                  ribs per cell each from the TOP of a strut DOWN to the
                  neighbour's BOTTOM. W = 2*l*cos(theta), H = 2*(h - l*sin(theta))
                  are textbook relations IMPOSED here; the panel is schematic.
-  "brick-closed" McCosker "Closed Cell" straight-radial; Devlin T04. Complete
+  "brick-closed" [S61] "Closed Cell" straight-radial; [S38] T04. Complete
                  rings every W, complete longitudinals every H.
-  "brick-open"   McCosker "Open Cell" straight-radial; Devlin T03. Same rings;
+  "brick-open"   [S61] "Open Cell" straight-radial; [S38] T03. Same rings;
                  each band's longitudinals are offset by H/2 and stop at a ring.
-  "chevron"      Devlin T06 = McCosker's "wavy radial fibres": rings become a
+  "chevron"      [S38] T06 = [S61]'s "wavy radial fibres": rings become a
                  TRIANGLE wave of half-period H/2 with the longitudinals on its
-                 extremes. Devlin's staggered T05 is not built.
+                 extremes. [S38]'s staggered T05 is not built.
 
 The brick families instead take `amplitude` > 0 as a SINUSOID with the
 longitudinal nodes on the ZERO CROSSINGS, so the node set and topology stay
@@ -33,7 +33,7 @@ papers draw, and `params["axial_overhang"]` carries A.
 
 WHY THE ROUTE RETRACES INSTEAD OF RESTARTING: a MEW jet never stops, so a G0
 inside a layer is a dragged fibre and a graph with odd-degree nodes cannot be
-printed by restarting the pattern. Retracing is what McCosker did (Sec. 2.1) and
+printed by restarting the pattern. Retracing is what [S61] did (Sec. 2.1) and
 WHAT to retrace is a mechanical choice (`_RETRACE_PENALTY`); their second
 criterion, constant mandrel rotation, is only a tie-break in the Euler walk and
 is REPORTED as `TubeCellDesign.reversals`, never optimised.
@@ -45,7 +45,7 @@ import re
 from dataclasses import dataclass, field
 
 #: The cell families this module builds. "zigzag" is NOT here: the legacy
-#: McColl diamond helix stays `scaffold_gcode.MANDREL_STRATEGIES` and is
+#: [S58] diamond helix stays `scaffold_gcode.MANDREL_STRATEGIES` and is
 #: untouched by any of this.
 #: "custom" is the ONE family whose geometry is not defined here: it is drawn by
 #: the user and arrives as a `parse_cell_graph` string. It tiles and routes
@@ -54,10 +54,10 @@ from dataclasses import dataclass, field
 MANDREL_FAMILIES = ("reentrant", "brick-closed", "brick-open", "chevron",
                     "custom")
 
-#: Devlin's tubular cases (Sec. 2.3, 5). "scale" applies ONE factor to both cell
+#: [S38]'s tubular cases (Sec. 2.3, 5). "scale" applies ONE factor to both cell
 #: dimensions, so the aspect ratio survives and the tube LENGTH moves; "fit" sets
 #: the circumferential dimension from the circumference and the axial one from
-#: the request, so the length is exact and the aspect ratio distorts. Devlin's
+#: the request, so the length is exact and the aspect ratio distorts. [S38]'s
 #: third option, "no change", is absent on purpose: a tube has no edge in v, so
 #: leaving the cell at its requested height makes the last cell around the
 #: mandrel a different height from the other n_around - 1 -- a seam defect.
@@ -72,11 +72,8 @@ WAVE_CHORDS_PER_PERIOD = 16
 
 #: Largest chord sagitta a sinusoidal ring may be drawn with, in MILLIMETRES --
 #: a quarter of a 20 um fibre, so the sampling error stays inside the fibre.
-#: A FIXED 16 chords was the defect it fixes: that sagitta is 0.0192*A whatever
-#: A is, so the largest amplitude the guard admits was drawn 18.85 um off the
-#: true sinusoid (a whole fibre diameter) where a 0.2 mm wave was drawn to
-#: 3.8 um. The count now follows A: 16 chords to A = 0.26 mm, 32 at A = 1.0 mm,
-#: 36 at A = 1.05 mm.
+#: The chord count follows the amplitude A, since a fixed count's sagitta grows
+#: with it: 16 chords to A = 0.26 mm, 32 at A = 1.0 mm, 36 at A = 1.05 mm.
 #:
 #: A module constant rather than a fibre-diameter argument because the geometry
 #: is resolved before any fibre exists -- `design_tube_cells` has no
@@ -95,7 +92,7 @@ MAX_ODD_NODES = 1600
 MAX_CELLS = 50000
 
 #: Cost multiplier for RETRACING a member, by role. Circumferential members
-#: are free to double (McCosker Sec. 2.1: doubled struts are "non-load-bearing
+#: are free to double ([S61] Sec. 2.1: doubled struts are "non-load-bearing
 #: in the tensile regime"); load-bearing ones are not. See the module
 #: docstring for why a plain minimum-LENGTH postman gets the auxetic wrong.
 _AXIAL_PENALTY = 1000.0
@@ -186,7 +183,7 @@ def tube_cell_members(design):
 
 def tube_cell_retraced(design):
     """The members the route lays TWICE, in the same shape as
-    `tube_cell_members`. For the re-entrant family this is McCosker's doubled
+    `tube_cell_members`. For the re-entrant family this is [S61]'s doubled
     struts; for the closed brick it is alternate end-ring segments."""
     all_members = tube_cell_members(design)
     return [all_members[i] for i in sorted(set(design._retraced))]
@@ -195,7 +192,7 @@ def tube_cell_retraced(design):
 # --------------------------------------------------------------------------- #
 # Re-entrant kinematics -- DERIVED HERE, not ported
 # --------------------------------------------------------------------------- #
-# McCosker's Table 1 gives the auxetic cell as two strains "at which the unit cell
+# [S61]'s Table 1 gives the auxetic cell as two strains "at which the unit cell
 # is completely unfolded", but the equations behind them are their Figure S1,
 # which is NOT held. What follows is DERIVED from the geometry read off Figure 1,
 # on three assumptions: rigid ribs with free hinges, rigid struts parallel to v,
@@ -222,7 +219,7 @@ def reentrant_strains(cell_w, cell_h, rib_angle_deg):
 def reentrant_from_strains(eps_longitudinal, eps_radial, cell_h):
     """The inverse of `reentrant_strains`: -> (cell_w, rib_angle_deg).
 
-    This is McCosker's Table 1 input route -- the user asks for the strains at
+    This is [S61]'s Table 1 input route -- the user asks for the strains at
     which the cell is completely unfolded and the cell size follows.
     """
     eps_u = float(eps_longitudinal)
@@ -317,7 +314,7 @@ def _node_key(u, v, period_v):
 # Family tilers -- each returns a list of _Member on the unwrapped plane
 # --------------------------------------------------------------------------- #
 def _reentrant_members(w, h_cell, n_axial, n_around, rib_angle_deg):
-    """McCosker Fig. 1 "Auxetic" / Devlin Fig. 2B T02.
+    """[S61] Fig. 1 "Auxetic" / [S38] Fig. 2B T02.
 
     Strut columns every W/2 along the axis, alternate columns staggered by H/2
     around the circumference; each rib runs from the TOP end of a strut DOWN
@@ -428,11 +425,11 @@ def _ring_polyline(u_k, v0, v1, h_cell, amplitude, wave):
 
 
 def _brick_members(w, h_cell, n_axial, n_around, staggered, amplitude, wave):
-    """McCosker Fig. 1 "Closed Cell"/"Open Cell"; Devlin Fig. 2B T04/T03.
+    """[S61] Fig. 1 "Closed Cell"/"Open Cell"; [S38] Fig. 2B T04/T03.
 
     Complete rings every W along the axis. Longitudinals span one axial band
     each; `staggered` offsets every other band by H/2 so a longitudinal does
-    NOT continue across a ring, which is the brick wall of Devlin T03.
+    NOT continue across a ring, which is the brick wall of [S38] T03.
 
     The circumferential node levels of ring k are the union of the levels of
     the bands on either side of it, so a staggered ring is cut into 2*n_around
@@ -484,7 +481,7 @@ def _brick_members(w, h_cell, n_axial, n_around, staggered, amplitude, wave):
 #
 # ROLES ARE THE RETRACE PRICE, NOT A DECORATION. `_RETRACE_PENALTY` is 1.0 for
 # "ring" and 1000 for "long", so an edge marked `:free` is one the postman may
-# double cheaply (McCosker's doubled struts, "non-load-bearing in the tensile
+# double cheaply ([S61]'s doubled struts, "non-load-bearing in the tensile
 # regime") and a plain edge is one it will double only if nothing else closes
 # the walk. The DEFAULT IS LOAD-BEARING: doubling a structural member without
 # being asked is the silent failure, so it costs 1000 unless the drawing says
@@ -1103,7 +1100,7 @@ def _eulerize(members, adj, n_nodes):
             if step is None:
                 raise UnitCellError(
                     "the tiled graph is disconnected: no path between two "
-                    "odd-degree nodes, so no single continuous fibre can "
+                    "odd-degree nodes, so no single continuous fiber can "
                     "cover it")
             node, mi = step
             extra.append(mi)
@@ -1118,7 +1115,7 @@ def _hierholzer(members, instances, n_nodes, start):
     """Euler circuit over `instances` (member indices, with duplicates).
 
     The unused-edge pick prefers to keep the mandrel turning the same way --
-    McCosker Sec. 2.1 criterion 2 -- by taking, where one exists, an edge whose
+    [S61] Sec. 2.1 criterion 2 -- by taking, where one exists, an edge whose
     signed dv matches the sign of the edge we arrived on. That is a tie-break
     inside an otherwise standard Hierholzer, not an optimisation: the reversal
     count it happens to reach is REPORTED, never asserted.
@@ -1168,7 +1165,7 @@ def _hierholzer(members, instances, n_nodes, start):
     if len(circuit) != len(instances):
         raise UnitCellError(
             "the tiled graph is not connected: an Euler circuit covered %d of "
-            "%d traversals, so the pattern cannot be printed as one fibre"
+            "%d traversals, so the pattern cannot be printed as one fiber"
             % (len(circuit), len(instances)))
     return circuit
 
@@ -1247,13 +1244,13 @@ def resolve_cell_size(mandrel_diameter, target_length, cell_w, cell_h,
     pinned_around = _pinned_count("n_around", n_around)
     pinned_axial = _pinned_count("n_axial", n_axial)
 
-    # ROUND, in both places. Devlin's Fig. 1A is the closest worked comparator
+    # ROUND, in both places. [S38]'s Fig. 1A is the closest worked comparator
     # held -- a 3 mm mandrel (period_v = 9.42478 mm), a 0.950 mm / 950 um cell,
     # a 4.0 mm request -- and n_axial reproduces their scaled 4.284 mm / 856.8 um /
     # 0.3670 mm^2 / 3.427 mm only at n_axial = 5, i.e. under ceil(): round() over
     # a 0.8568 mm resolved cell gives 4, as it does for their fitted p = 800 um.
     # n_around does NOT follow: round(9.9209) and ceil(9.9208) are both 10 where
-    # Devlin resolves 11, so that one is not a rounding difference at all and
+    # [S38] resolves 11, so that one is not a rounding difference at all and
     # stays UNEXPLAINED without their Supporting Information C, which is not held.
     n_a = (pinned_around if pinned_around is not None
            else int(round(period_v / req_h)))
@@ -1297,7 +1294,7 @@ def design_tube_cells(family, mandrel_diameter, target_length, cell_w, cell_h,
     family: one of `MANDREL_FAMILIES`.
     mandrel_diameter: mm. `cell_w`/`cell_h` are the REQUESTED cell size on the
       unwrapped plane -- `cell_w` along the axis, `cell_h` as arc length around
-      the circumference (McCosker Sec. 4's "longitudinal spacing" and "radial
+      the circumference ([S61] Sec. 4's "longitudinal spacing" and "radial
       spacing"; their homogeneous prints used 2 mm and 4.18 mm on an 8 mm
       mandrel, which is 6 cells around).
     target_length: mm, a REQUEST -- an integer number of cells has to fit.

@@ -29,14 +29,14 @@ so. The TANGENCY CAP is not applied while fitting: the fit must invert exactly
 the function the published inversion did, and the cap lives downstream (§12.5).
 
 THE CONTROLS, which travel with the method. Eq 5 is identically zero at 0 and
-90 deg, so a row at either is a NULL CHECK and is never fitted (Neuhaus's own
+90 deg, so a row at either is a NULL CHECK and is never fitted ([S73]'s own
 prints read 1.3 and 1.9 um; a large value means the measurement). The mean
 measured spacing `(wide+narrow)/2` must land on the programmed spacing -- hers
 agree to 0.2-0.3%, and a few percent means the micrograph scale is wrong.
 `wide < narrow` is REFUSED rather than fitted: it flips the deviation's sign and
 would fit a mirror-image rig.
 
-NOT PORTED: `measure_deviation.py`'s image half assumes Neuhaus's stitched
+NOT PORTED: `measure_deviation.py`'s image half assumes [S73]'s stitched
 unrolled scan at 302.5 px/mm, so measuring stays the viewer's measure tool.
 COMPARATOR: her published inversion."""
 from __future__ import annotations
@@ -51,7 +51,7 @@ from mew_physics import Calibration, MEWModel
 
 #: A row at or beyond this many degrees from 0 or 90 carries shape information;
 #: closer than this Eq 5 is too flat to fit and the row is treated as a null
-#: check instead. Neuhaus's own sweep steps in 10 deg, so this excludes exactly
+#: check instead. [S73]'s own sweep steps in 10 deg, so this excludes exactly
 #: her 0 and 90 rows.
 NULL_TOL_DEG = 2.0
 
@@ -99,7 +99,7 @@ class LagFit:
 
     What a calibration KEEPS is mandrel-only: the pair
     `mandrel_lag_axial` / `mandrel_lag_circ` and the speed it was fitted at,
-    `mandrel_lag_speed`. `A` is reported, on Hrynevich's scale, but NOT written
+    `mandrel_lag_speed`. `A` is reported, on [S3]'s scale, but NOT written
     to `Calibration.lag_amplitude`: flat prints read that constant, and a
     mandrel calibration must not move them. A rotary lay recovers the same
     amplitude from the pair and its speed (`mandrel_calibration`).
@@ -138,10 +138,10 @@ def _lag_reference(gap, speed, cts, calibration=None):
 
 
 def _seed(rows, radius, S, gap):
-    """A starting `(R_ax, R_cir)` sized to THIS rig, not to Neuhaus's.
+    """A starting `(R_ax, R_cir)` sized to THIS rig, not to [S73]'s.
 
     A fixed seed is fine when the rig resembles the one the seed came from and
-    useless otherwise: on r = 1.5, H = 3.5 the true radii are ~6x Neuhaus's, and
+    useless otherwise: on r = 1.5, H = 3.5 the true radii are ~6x [S73]'s, and
     starting there sent the log-space fit out of range. So scan `R_ax` on a log
     grid against the single measured angle nearest 45 deg -- where the deviation
     curve peaks and is most sensitive -- holding the anisotropy at the
@@ -265,7 +265,7 @@ def fit_radii(rows, *, radius, gap, speed, cts, spacing_mm=None,
 
         WHAT THE BOUND BUYS, measured both ways. On a curve that IS
         the model's shape it buys nothing: bounded and unbounded agree to the
-        last digit on Neuhaus's three-angle subset (0.9107 / 0.6935, RMS 1.63
+        last digit on [S73]'s three-angle subset (0.9107 / 0.6935, RMS 1.63
         um). What it buys is on a curve that is NOT -- a mis-transcribed row,
         the likeliest input error here, since the deviation table is read off a
         micrograph by hand. Given one angle's deviation swapped for its
@@ -330,53 +330,44 @@ def fit_radii(rows, *, radius, gap, speed, cts, spacing_mm=None,
         meas_spacing = float(np.mean([r.spacing_mm for r in rows]))
         scale_pct = 100.0 * (meas_spacing / float(spacing_mm) - 1.0)
 
-    notes = ["S held at its geometric value %.3f mm (r + %.2f*H), not fitted: "
-             "S and the amplitude are partly degenerate (+/-20%% over a "
-             "plausible S range on Neuhaus's data), and separating them needs a "
-             "speed sweep this procedure does not ask for."
-             % (S, support_frac)]
+    notes = ["support S held at %.3f mm (r + %.2f × gap), not fitted: one "
+             "speed cannot separate it from the lags (about ±20%% on "
+             "Neuhaus's data)" % (S, support_frac)]
     if ratio_pinned:
-        notes.append("the fitted anisotropy has run to its physical ceiling "
-                     "(R_cir = R_ax). A cylinder curves away circumferentially "
-                     "and not axially, so R_cir is always the smaller: this "
-                     "means the measured curve is not the model's shape, not "
-                     "that the rig is isotropic.")
+        notes.append("the two lags came out equal, the limit of the fit. On a "
+                     "cylinder the circumferential lag is always the smaller, "
+                     "so the measured gaps do not follow the model")
     if len(angles) > 2 and rms > 0.15 * float(np.mean(np.abs(meas_um))):
-        notes.append("RMS is %.0f%% of the mean measured deviation: the curve's "
-                     "SHAPE is not being reproduced, and no amplitude can fix "
-                     "that. Check the winding angles, and which gap was read as "
-                     "the wide one, before trusting A."
+        notes.append("RMS is %.0f%% of the mean measured deviation, so the gaps do "
+                     "not follow the model. Check the winding angles, and "
+                     "which gap was read as the wide one"
                      % (100.0 * rms / float(np.mean(np.abs(meas_um)))))
     if len(angles) < 3:
-        notes.append("only %d fit angle(s) for two parameters: the fit is "
-                     "exactly determined, so the RMS is 0 by construction and "
-                     "says nothing about the fit's quality. Three angles is the "
-                     "procedure's minimum." % len(angles))
+        notes.append("only %d winding angle(s) for two lags, so the RMS is 0 "
+                     "whatever the readings. Three angles or more test the fit" % len(angles))
     if not any(abs(a - 45.0) <= 15.0 for a in angles):
-        notes.append("no angle within 15 deg of 45: the deviation curve peaks "
-                     "there, so the fit is leaning on its flanks.")
+        notes.append("no winding angle within 15° of 45°, where the effect is "
+                     "largest")
     if nulls:
         worst = max(abs(d) for _a, d in nulls)
-        notes.append("null check at %s deg: worst |D| = %.1f um (Eq 5 is "
-                     "identically 0 there, so this is the measurement's own "
-                     "noise floor)."
+        notes.append("check band at %s°: up to %.1f µm between gaps that should "
+                     "match, which is the measurement's own error"
                      % ("/".join("%.0f" % a for a, _d in nulls), worst))
     else:
-        notes.append("no row at 0 or 90 deg, so the null check did not run.")
+        notes.append("no band at 0° or 90° to show the measurement's own error")
     if scale_pct is None:
-        notes.append("no intended spacing given, so the scale check did not "
-                     "run; A inherits any micrograph scale error.")
+        notes.append("no programmed spacing given, so the image scale was not "
+                     "checked")
     elif abs(scale_pct) > 2.0:
-        notes.append("SCALE CHECK: measured spacing is %+.1f%% off the "
-                     "programmed spacing. Above ~2%% suspect the micrograph "
-                     "scale before the model; every absolute number here "
-                     "inherits it." % scale_pct)
+        notes.append("measured spacing is %+.1f%% off the programmed spacing. "
+                     "Above 2%% the image scale is likely wrong, and the lags "
+                     "carry the same error" % scale_pct)
     else:
-        notes.append("scale check: measured spacing %+.2f%% vs programmed."
+        notes.append("measured spacing is %+.2f%% off the programmed spacing"
                      % scale_pct)
     if eps <= 1.0:
-        notes.append("speed is at or below CTS (eps = %.2f), where the lag law "
-                     "floors to zero: A is not meaningful from this print."
+        notes.append("the print speed is at or below the CTS (speed ratio %.2f), "
+                     "where there is no lag to measure"
                      % eps)
 
     return LagFit(
@@ -493,12 +484,12 @@ def predict_radii(*, radius, gap, speed, cts, calibration=None, model=None):
 def summarise(fit: LagFit) -> str:
     """One block of plain text for a GUI result strip or a log."""
     lines = [
-        "R_ax = %.4f mm, R_cir = %.4f mm, ratio = %.4f" % (fit.R_ax, fit.R_cir,
-                                                           fit.ratio),
-        "lag amplitude A = %.4f  (= R_ax / %.4f mm, the law's unit-amplitude "
-        "lag at eps = %.2f; Hrynevich's own A = 2.8629)"
+        "Axial lag %.4f mm, circumferential lag %.4f mm, ratio %.4f"
+        % (fit.R_ax, fit.R_cir, fit.ratio),
+        "Lag amplitude A = %.4f (axial lag over %.4f mm, the law's lag at A = 1 "
+        "and speed ratio %.2f). Hrynevich's A is 2.8629"
         % (fit.A, fit.lag_ref_mm, fit.eps),
-        "RMS %.2f um over %d angle(s)" % (fit.rms_um, fit.n_fit),
+        "RMS %.2f µm over %d winding angles" % (fit.rms_um, fit.n_fit),
     ]
-    lines += [" - " + n for n in fit.notes]
+    lines += [n[:1].upper() + n[1:] + "." for n in fit.notes]
     return "\n".join(lines)

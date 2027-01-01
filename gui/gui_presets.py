@@ -64,6 +64,7 @@ kind -- that is an absent mode, not a parity gap."""
 from gui_common import *
 import gui_prefs
 import preset_store
+import gui_fonts
 import gui_form
 import gui_tips
 import gui_units
@@ -142,9 +143,9 @@ MACHINE_PRESET_COL_LABELS = {
     "origin.gcode_flavor_custom": "Saved flavor (carried copy)",
     "origin.strip_comments_on_save": "Strip comments",
     "origin.layer_markers": "Mark each layer",
-    "origin.gcode_start": "Start of print",
-    "origin.gcode_end": "End of print",
-    "origin.omit_start_end": "Leave out start and end",
+    "origin.gcode_start": "G-code header",
+    "origin.gcode_end": "G-code footer",
+    "origin.omit_start_end": "Leave out header and footer",
     "origin.gcode_rules": "Automatic commands",
     "origin.preflight_accepted": "Save does not ask about",
     "origin.feed_time_base": "Feed time unit",
@@ -312,21 +313,31 @@ class _PresetsMixin(_RevertMixin):
         parent.columnconfigure(0, weight=1)
         parent.rowconfigure(1, weight=1)   # the grid takes the stretch
         # the card's one intro line, through the shared row builder
-        if repeat_ok or not _in_module_card(parent):
+        if blurb and (repeat_ok or not _in_module_card(parent)):
             gui_form.Form(parent).intro(blurb, wrap=560)
 
         tablef = ttk.Frame(parent)
         tablef.grid(row=1, column=0, sticky="nsew", **pad)
         self._build_preset_table(tablef, kind)
+        if kind in ("machine", "calibration") and _in_module_card(parent):
+            every = tk.BooleanVar(value=False)
+            self.__dict__.setdefault("_preset_every_column", {})[kind] = every
+            tick = gui_form.mark(ttk.Checkbutton(
+                tablef, text="Show every setting", variable=every,
+                command=lambda: self._preset_show_columns(kind)), "check")
+            tick.grid(row=2, column=0, sticky="w",
+                      pady=(gui_fonts.SP["s"], 0))
+            gui_tips.add_tip(tick, "Off, the table shows only the settings "
+                                   "that differ between your presets.")
 
         btns = ttk.Frame(parent)
         btns.grid(row=1, column=1, sticky="n", **pad)
         load = ttk.Button(btns, text="Load selected", width=20,
-                          command=lambda: self._preset_load(kind))
+                          command=lambda: self._preset_load_asked(kind))
         load.pack(fill="x", pady=2)
         gui_tips.add_tip(load, "Load the selected preset. Double-clicking its "
                                "row does the same.")
-        ttk.Separator(btns, orient="horizontal").pack(fill="x", pady=6)
+        gui_form.divider(btns).pack(fill="x", pady=6)
         ttk.Button(btns, text="Save current as new…", width=20,
                    command=lambda: self._preset_save_new(kind)).pack(
             fill="x", pady=2)
@@ -345,7 +356,7 @@ class _PresetsMixin(_RevertMixin):
         gui_tips.add_tip(reset, "Put a preset that came with MEWracle back "
                                 "the way it shipped, or bring back the ones "
                                 "you deleted.")
-        ttk.Separator(btns, orient="horizontal").pack(fill="x", pady=6)
+        gui_form.divider(btns).pack(fill="x", pady=6)
         # share a single preset in/out as its own file
         # named from the data folder down, so a calibration tab's subfolder
         # reads "presets\calibration\cts" rather than a bare "cts"
@@ -360,19 +371,23 @@ class _PresetsMixin(_RevertMixin):
         gui_tips.add_tip(exp, "Save the selected preset as a file to share. "
                               "Each preset is already its own file in the "
                               "“%s” folder." % folder)
-        ttk.Separator(btns, orient="horizontal").pack(fill="x", pady=6)
+        gui_form.divider(btns).pack(fill="x", pady=6)
         # Marks the selected preset as a default; clearing it (re-pressing on the
         # current default) restores "no default = blank boot". For "scaffold" and
         # "machine" it first ASKS which collector the default is for, so 3-axis
         # and 4-axis work each boot a machine that can print the design.
-        ttk.Button(btns, text="Set as default", width=20,
-                   command=lambda: self._preset_set_default(kind)).pack(
-            fill="x", pady=2)
+        dflt = ttk.Button(btns, text="Set as default", width=20,
+                          command=lambda: self._preset_set_default(kind))
+        dflt.pack(fill="x", pady=2)
+        gui_tips.add_tip(dflt, "The default loads every time MEWracle starts. "
+                               "Press it again on the same preset for none.")
 
-        # pre-select the first preset so the buttons + parameter preview are
-        # immediately meaningful (selecting never loads -- only the buttons do)
-        self._refresh_preset_list(
-            kind, select=0 if self._pstores[kind]["presets"] else None)
+        # pre-select a row so the buttons are meaningful: the loaded preset's,
+        # else the first. Selecting never loads; only the buttons do.
+        have = self._pstores[kind]["presets"]
+        cur = (self._preset_name_index(kind, self._preset_current(kind) or "")
+               if have else None)
+        self._refresh_preset_list(kind, select=(cur or 0) if have else None)
 
     # -- the preset grid ---------------------------------------------------- #
     def _preset_flat_keys(self, kind):
@@ -471,7 +486,7 @@ class _PresetsMixin(_RevertMixin):
         """Double-click handler: load the selected preset, then return "break" so
         the Treeview's own double-click (expand/collapse) doesn't also fire."""
         if self._selected_preset_index(kind) is not None:
-            self._preset_load(kind)
+            self._preset_load_asked(kind)
         return "break"
 
     @staticmethod
@@ -551,6 +566,45 @@ class _PresetsMixin(_RevertMixin):
         except (tk.TclError, RuntimeError):
             pass
 
+    def _preset_show_columns(self, kind):
+        """The Setup tables open on the settings their presets DIFFER in; the
+        tick under the table shows the rest. A setting is compared only between
+        presets that hold it. With no difference, every column shows."""
+        st = self._pstores.get(kind)
+        every = getattr(self, "_preset_every_column", {}).get(kind)
+        if st is None or st["table"] is None or every is None:
+            return
+        tree = st["table"]
+        keys = list(tree["columns"])
+        saved = [p.get("data", {}) for p in st["presets"]]
+        differ = [k for k in keys
+                  if len({self._fmt_cell(d[k]) for d in saved if k in d}) > 1]
+        few = bool(differ) and not every.get()
+        tree.configure(displaycolumns=differ if few else keys)
+        tree.xview_moveto(0)
+
+    @staticmethod
+    def _fit_names(tree):
+        """Widen the flat grid's columns to their longest name and value, up to
+        a limit that keeps the first values in view. Never narrows one."""
+        import tkinter.font as tkfont
+        try:
+            spec = ttk.Style(tree).lookup("Treeview", "font")
+            font = tkfont.Font(root=tree, font=spec or "TkDefaultFont")
+            need = max([font.measure(tree.item(i, "text"))
+                        for i in tree.get_children()] or [0]) + 40
+            if need > int(tree.column("#0", "width")):
+                tree.column("#0", width=min(need, gui_fonts.dpi_px(tree, 340)))
+            rows = [tree.item(i, "values") for i in tree.get_children()]
+            for n, key in enumerate(tree["columns"]):
+                need = max([font.measure(str(r[n])) for r in rows
+                            if n < len(r)] or [0]) + 18
+                if need > int(tree.column(key, "width")):
+                    tree.column(key, width=min(
+                        need, gui_fonts.dpi_px(tree, 200)))
+        except (tk.TclError, RuntimeError):
+            pass
+
     def _refresh_preset_table(self, kind):
         """Rebuild the kind's comparison grid from its store, and rebuild the
         iid<->preset-index maps that make the grid the selection surface. The
@@ -562,6 +616,11 @@ class _PresetsMixin(_RevertMixin):
         if st is None or st["table"] is None:
             return
         tree = st["table"]
+        fill = getattr(tree, "fill_presets", None)
+        if fill is not None:        # the Design page's own (gui_preset_tiles)
+            st["row_index"], st["parent_iid"] = fill(st)
+            st["iid_name"] = {}
+            return
         # carry the user's expand/collapse state across the rebuild, keyed by
         # (case-insensitive) preset name so it survives index shifts from add or
         # delete. Presets NOT in the set come up collapsed, so a fresh grid and
@@ -587,11 +646,15 @@ class _PresetsMixin(_RevertMixin):
                             and not isinstance(raw, bool):
                         q, canon, shown = units[k]
                         raw = gui_units.convert_text(str(raw), q, canon, shown)
+                    elif k.endswith("_stl") and raw:
+                        # the file's name: a cell is too narrow for its folder
+                        raw = str(raw).replace("\\", "/").rsplit("/", 1)[-1]
                     vals.append(self._fmt_cell(raw))
-                iid = tree.insert("", "end", text=text, values=vals,
-                                  tags=("preset",))
+                iid = tree.insert("", "end", text=text, values=vals)
                 st["row_index"][iid] = pi
                 st["parent_iid"][pi] = iid
+            self._fit_names(tree)
+            self._preset_show_columns(kind)
             return
         for pi, p in enumerate(st["presets"]):
             data = p.get("data", {})
@@ -602,11 +665,13 @@ class _PresetsMixin(_RevertMixin):
             n = 1 if tube else self._preset_scaffold_count(data)
             text = p["name"]
             if tube:
-                text += "   · 4-axis mandrel"
+                text += "  (mandrel)"
             text += self._default_badge(kind, p["name"])
+            # the shading sets a preset's row off from its scaffolds' rows; a
+            # list of names has no such rows
             parent = tree.insert("", "end", text=text,
                                  open=(p["name"].lower() in open_names),
-                                 tags=("preset",))
+                                 tags=("preset",) if tree["columns"] else ())
             st["row_index"][parent] = pi
             st["parent_iid"][pi] = parent
             st["iid_name"][parent] = p["name"].lower()
@@ -1110,9 +1175,7 @@ class _PresetsMixin(_RevertMixin):
 
     def _preset_data_for_kind(self, kind):
         """What a SAVED preset of `kind` holds: its snapshot, and for a design
-        the Physics page it was made with too. Reported: a design saved,
-        closed and reopened came back exact while its CTS was back at the
-        default, so the same preset printed a different scaffold. The g-code
+        the Physics page it was made with too. The g-code
         depends on the physics (a speed given as a multiple of CTS, the
         physics-driven fiber diameter), so a design without them cannot
         reproduce its print. Only a save writes this key: the History
@@ -1151,7 +1214,7 @@ class _PresetsMixin(_RevertMixin):
 
     @staticmethod
     def _migrate_saved_choices(data):
-        """A closed-list setting saved by its key (or, before 2026-11-13,
+        """A closed-list setting saved by its key (or, in an older preset,
         by its label in any wording) as its var holds it
         (`gui_saved_choices.from_saved`). The LAST step, so the renames
         before it have run. An unreadable value is left as it is; the load
@@ -1174,6 +1237,9 @@ class _PresetsMixin(_RevertMixin):
         when the preset omits it. That makes loading deterministic -- a value never
         carries over from the previously-loaded preset. Then re-sync that kind's
         show/hide toggles."""
+        self._preset_note_current(kind, next(
+            (p["name"] for p in self._pstores.get(kind, {}).get("presets", ())
+             if p.get("data") is data), None))
         data = self._migrate_preset_data(data)
         if kind == "machine" and "origin.gcode_rules" not in data:
             import mew_gcode
@@ -1275,7 +1341,7 @@ class _PresetsMixin(_RevertMixin):
         # the loaded values ARE the kind's baseline: the ↺ marks measure edits from here
         self._revert_rebaseline(keys)
         if unreadable:
-            self._preset_say("Loaded with a problem: " + " ".join(unreadable))
+            self._preset_say("Loaded, except: " + " ".join(unreadable))
 
     def _apply_saved_preset(self, kind, data):
         """`_apply_preset_for_kind` for a SAVED preset (Load, the startup
@@ -1290,13 +1356,71 @@ class _PresetsMixin(_RevertMixin):
         return self._apply_preset_for_kind(kind, data)
 
     def _zero_design_tail(self, kind):
-        """" It was saved with its zero at ..." when the design just loaded had
-        its Start X/Y moved onto this printer's zero, else ""."""
+        """". <Its Start X/Y moved ...>" when the design just loaded had its
+        Start X/Y moved onto this printer's zero, else ""."""
         note = getattr(self, "_zero_design_note", None)
         if kind != "scaffold" or not callable(note):
             return ""
         said = note()
-        return " " + said if said else ""
+        return ". " + said if said else ""
+
+    # -- which preset the page holds ----------------------------------------- #
+    #: persist keys that change without anybody editing the page: the collector
+    #: switch sets the rotary stage, and Save's own question records its answer
+    _PRESET_NOT_EDITS = frozenset({"rotary.on", "rotary.kind",
+                                   "origin.preflight_accepted"})
+
+    def _preset_note_current(self, kind, name):
+        """Record the preset `kind`'s fields came from (None: from no preset,
+        such as a Print History entry or another design's own physics)."""
+        self.__dict__.setdefault("_preset_current_name", {})[kind] = name
+        self._preset_bar_dirty(kind)
+        # the table's row follows: Update and Delete act on the selected row
+        st = getattr(self, "_pstores", {}).get(kind)
+        if name and st and st["table"] is not None:
+            iid = st["parent_iid"].get(self._preset_name_index(kind, name))
+            if iid and st["table"].exists(iid):
+                st["table"].selection_set(iid)
+                st["table"].focus(iid)
+                st["table"].see(iid)
+
+    def _preset_current(self, kind):
+        """The loaded preset's name, or None."""
+        return getattr(self, "_preset_current_name", {}).get(kind)
+
+    def _preset_edited_keys(self, kind):
+        """The keys of `kind` that differ from the preset it was loaded from."""
+        base = self._rv()["base"]
+        if not base:
+            return []
+        pmap = self._persist_map()
+        out = []
+        for k in self._keys_for_kind(kind):
+            if k in self._PRESET_NOT_EDITS or k not in base or k not in pmap:
+                continue
+            if not self._revert_same_as_base(pmap[k], base[k]):
+                out.append(k)
+        return out
+
+    def _preset_bar_dirty(self, kind=None):
+        for k, bar in getattr(self, "_preset_bars", {}).items():
+            if kind is None or k == kind:
+                bar.schedule()
+
+    def _preset_select(self, kind, name):
+        """Select `name`'s row in the preset table, which every button reads."""
+        idx = self._preset_name_index(kind, name)
+        if idx is not None:
+            self._refresh_preset_list(kind, select=idx)
+
+    def _preset_ask_discard(self, have, want, n):
+        """Loading over unsaved edits: ask, naming both presets."""
+        return self._confirm(
+            "Load preset",
+            "“%s” has %s. Loading “%s” discards %s."
+            % (have, "1 unsaved change" if n == 1
+               else "%d unsaved changes" % n, want,
+               "it" if n == 1 else "them"), "Load")
 
     # -- mutators (shared tail + the eight buttons, all kind-aware) --------- #
     def _commit_presets(self, kind, select, status):
@@ -1311,10 +1435,10 @@ class _PresetsMixin(_RevertMixin):
         st = self._pstores[kind]
         if not self._write_pointer({key: st["defaults"][mode]
                                     for mode, key in st["ptr_keys"].items()}):
-            self._preset_say("Not saved: could not write %s. Check that the "
-                             "folder can be written to." % PRESETS_PATH)
+            self._preset_say("Not saved: could not write %s" % PRESETS_PATH)
             return
         self._refresh_preset_list(kind, select=select)
+        self._preset_bar_dirty(kind)
         self.status.set(status)
 
     def _preset_say(self, text):
@@ -1328,24 +1452,64 @@ class _PresetsMixin(_RevertMixin):
 
     def _preset_file_error(self, kind):
         """Report a failed preset-file write (shared by the mutators)."""
-        self._preset_say("Not saved: could not write the preset file in %s. "
-                         "Check that the folder can be written to."
+        self._preset_say("Not saved: could not write to %s"
                          % self._pstores[kind]["dir"])
 
     def _preset_kept_physics(self, preset):
-        """" It keeps the Physics page with it (CTS ...)." after a design is
+        """" with its physics (CTS ...)" after a design is
         saved with its physics, else ""."""
         phrase = getattr(self, "_cal_cts_phrase", None)
         if self.DESIGN_PHYSICS_KEY not in preset.get("data", {})                 or not callable(phrase):
             return ""
-        return (" It keeps the Physics page with it (%s), so it prints the "
-                "same next time." % phrase())
+        return " with its physics (%s)" % phrase()
+
+    def _preset_load_asked(self, kind):
+        """Load the selected row. On a Setup page with unsaved edits, ask
+        first, as the bar above it does (`gui_sections.PresetBar`)."""
+        idx = self._selected_preset_index(kind)
+        if idx is not None and kind in getattr(self, "_preset_bars", {}):
+            have = self._preset_current(kind)
+            n = len(self._preset_edited_keys(kind))
+            want = self._pstores[kind]["presets"][idx]["name"]
+            if have and n and not self._preset_ask_discard(have, want, n):
+                return False
+        return self._preset_load(kind)
+
+    def _preset_default_printer(self, mode):
+        """The default printer preset of collector `mode`, or None."""
+        st = getattr(self, "_pstores", {}).get("machine")
+        if not st or not self._is_per_axis(st):
+            return None
+        name = st["defaults"].get(mode)
+        idx = self._preset_name_index("machine", name) if name else None
+        return None if idx is None else st["presets"][idx]
+
+    def _preset_printer_edits(self, mode):
+        """How many unsaved printer changes loading collector `mode`'s default
+        printer would replace."""
+        if self._preset_default_printer(mode) is None \
+                or not self._preset_current("machine"):
+            return 0
+        return len(self._preset_edited_keys("machine"))
+
+    def _preset_printer_ok(self, mode):
+        """True when collector `mode`'s default printer may be loaded: the
+        printer page has no unsaved changes, or the answer is to discard them.
+        Ask BEFORE changing anything, so Cancel changes nothing. It asks only
+        in the app a person drives."""
+        asks = getattr(self, "_gw_interactive", None)
+        if not callable(asks) or not asks():
+            return True
+        n = self._preset_printer_edits(mode)
+        return not n or self._preset_ask_discard(
+            self._preset_current("machine"),
+            self._preset_default_printer(mode)["name"], n)
 
     def _preset_load(self, kind):
         st = self._pstores[kind]
         idx = self._selected_preset_index(kind)
         if idx is None:
-            self._preset_say("Pick a preset from the list first.")
+            self._preset_say("Not loaded: no preset selected")
             return
         preset = st["presets"][idx]
         # a design kept the physics it was made with: when the Physics page
@@ -1354,20 +1518,36 @@ class _PresetsMixin(_RevertMixin):
         choose = getattr(self, "_cal_design_choice", None)
         choice = choose(preset) if kind == "scaffold" and callable(choose)             else None
         if choice == "cancel":
-            self.status.set("Nothing loaded.")
+            self.status.set("Load cancelled")
             return False
+        # a design for another collector brings that collector's default
+        # printer, loaded first: the design's Start X/Y move onto its zero
+        # (`_zero_design_loaded`)
+        printer = None
+        if kind == "scaffold":
+            mode = str(preset["data"].get("s.collector") or "plate")
+            if mode in AXIS_SHORT and mode != self.s_collector.get():
+                if not self._preset_printer_ok(mode):
+                    self.status.set("Load cancelled")
+                    return False
+                printer = self._preset_default_printer(mode)
+                self.s_collector.set(mode)
+                if printer is not None:
+                    self._apply_saved_preset("machine", printer["data"])
         self._apply_saved_preset(kind, preset["data"])
         if choice == "design":
             self._apply_preset_for_kind(
                 "calibration", preset["data"][self.DESIGN_PHYSICS_KEY])
         note = getattr(self, "_cal_design_note", None)
-        tail = (" " + note(preset["data"], choice))             if kind == "scaffold" and callable(note) else ""
-        self.status.set(f"Loaded {st['noun']} “{preset['name']}”."
-                        f"{self._zero_design_tail(kind)}{tail}")
+        tail = note(preset["data"], choice)             if kind == "scaffold" and callable(note) else ""
+        if printer is not None:
+            tail = " with printer “%s”%s" % (printer["name"], tail)
+        self.status.set(f"Loaded {st['noun']} “{preset['name']}”"
+                        f"{tail}{self._zero_design_tail(kind)}")
         return True
 
     def _default_badge(self, kind, name):
-        """The "★ default" tag appended to a preset's row, or "" if it is nobody's
+        """The "(default)" tag appended to a preset's row, or "" if it is nobody's
         default. An axis-aware kind NAMES the mode, and names both when one preset
         is the default for each -- an unlabelled star on two rows of the same grid
         would say nothing about which one boots."""
@@ -1377,8 +1557,8 @@ class _PresetsMixin(_RevertMixin):
         if not hit:
             return ""
         if not self._is_per_axis(st):
-            return "   ★ default"
-        return "   ★ default: " + " + ".join(
+            return "  (default)"
+        return "  (default, %s)" % ", ".join(
             AXIS_SHORT[m] for m, _sfx, _label in AXIS_MODES if m in hit)
 
     def _ask_axis_mode(self, noun):
@@ -1392,7 +1572,7 @@ class _PresetsMixin(_RevertMixin):
         top.resizable(False, False)
         outer = ttk.Frame(top, padding=12)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text=f"Set as default {noun} for:",
+        ttk.Label(outer, text=f"Set as default {noun} for",
                   style="Section.TLabel").pack(anchor="w")
         # "the 3-axis pair" read as jargon: say what loads, and when
         ttk.Label(outer, wraplength=430, justify="left", text=(
@@ -1432,27 +1612,26 @@ class _PresetsMixin(_RevertMixin):
         st = self._pstores[kind]
         idx = self._selected_preset_index(kind)
         if idx is None:
-            self._preset_say("Pick the preset to set as default first.")
+            self._preset_say("Default not set: no preset selected")
             return
         if self._is_per_axis(st):
             mode = self._ask_axis_mode(st["noun"])
             if mode is None:                       # cancelled -- change nothing
                 return
-            where = f" for {AXIS_SHORT[mode]} work"
             when = (" on startup" if mode == BOOT_AXIS_MODE
-                    else " when you switch the Collector to a mandrel")
+                    else " when the collector is switched to a mandrel")
         else:
-            mode, where, when = None, "", " on startup"
+            mode, when = None, " on startup"
         name = st["presets"][idx]["name"]
         current = st["defaults"].get(mode)
         if current and name.lower() == current.lower():
             st["defaults"][mode] = None
             self._commit_presets(
-                kind, idx, f"“{name}” is no longer the default{where}.")
+                kind, idx, f"“{name}” no longer loads{when}")
         else:
             st["defaults"][mode] = name
             self._commit_presets(
-                kind, idx, f"“{name}” will load automatically{when}.")
+                kind, idx, f"“{name}” loads{when}")
 
     def _apply_default_preset(self):
         """Boot-time hook: load each kind's default preset (if set) into the form.
@@ -1492,12 +1671,12 @@ class _PresetsMixin(_RevertMixin):
                 # it prints with, and let the window ask once it is up
                 # (`_gw_boot_physics`) when they are not its own
                 self._boot_design_preset = preset
-                tail = " " + note(preset["data"], None)
+                tail = note(preset["data"], None)
             zero = self._zero_design_tail(kind)
             if kind == "scaffold":
                 self._boot_zero_note = zero     # `_gw_boot_physics` restates it
             self.status.set(
-                f"Loaded default {st['noun']} “{preset['name']}”.{zero}{tail}")
+                f"Loaded {st['noun']} “{preset['name']}”{tail}{zero}")
         # the user's own This-design defaults go on last, so they are what a
         # new design starts from (gui_settings._apply_design_defaults)
         apply_mine = getattr(self, "_apply_design_defaults", None)
@@ -1557,10 +1736,9 @@ class _PresetsMixin(_RevertMixin):
             # Said ONCE, where the click was: beside Setup's switch when that
             # is the page showing, else on the status line (Design's Collector
             # tool, the Scaffold designer). Both at once read as two events.
-            names = ", ".join(f"“{n}”" for n in dict.fromkeys(loaded))
-            said = "Loaded the %s printer and design: %s.%s" % (
-                AXIS_SHORT[mode].lower(), names,
-                getattr(self, "_axis_zero_note", ""))
+            names = " and ".join(f"“{n}”" for n in dict.fromkeys(loaded))
+            said = "Loaded %s%s" % (names,
+                                    getattr(self, "_axis_zero_note", ""))
             note = getattr(self, "_collector_loaded_note", None)
             label = getattr(self, "_collector_loaded_label", None)
             on_setup = False
@@ -1582,20 +1760,18 @@ class _PresetsMixin(_RevertMixin):
         st = self._pstores[kind]
         import gui_widgets      # the app's own prompt, not Tk's stock one
         name = gui_widgets.ask_string(
-            self.root, "Save preset", "Name for this preset:")
+            self.root, "Save preset", "Name for this preset")
         if name is None:
             return
         name = name.strip()
         if not name:
-            self._preset_say("A preset needs a name.")
+            self._preset_say("Not saved: the name is blank")
             return
         existing = self._preset_name_index(kind, name)
         if existing is not None:
             # overwriting an existing name replaces its data in place (keeps its file)
-            if not messagebox.askyesno(
-                    "Overwrite preset",
-                    f"A preset named “{name}” already exists. "
-                    "Overwrite it with the current settings?"):
+            if not self._confirm(
+                    "Save preset", f"“{name}” already exists.", "Replace"):
                 return
             # keep the stored name (its original casing) and its file; replace
             # only the data
@@ -1609,14 +1785,11 @@ class _PresetsMixin(_RevertMixin):
             self._preset_file_error(kind)
             return
         self._revert_rebaseline(self._keys_for_kind(kind))
+        self._preset_note_current(kind, st["presets"][target]["name"])
         # saving never changes the startup default; only "Set as default" does
-        said = ("" if kind not in ("machine", "calibration")
-                or self._is_startup_default(kind, st["presets"][target]["name"])
-                else "“Set as default” makes it load at every start.")
         self._commit_presets(
-            kind, target, f"Saved {st['noun']} “{name}”."
-            + self._preset_kept_physics(st["presets"][target])
-            + (" " + said if said else ""))
+            kind, target, f"Saved {st['noun']} “{name}”"
+            + self._preset_kept_physics(st["presets"][target]))
 
     def _is_startup_default(self, kind, name):
         """True when `name` is the preset that loads at startup now (for a
@@ -1642,45 +1815,48 @@ class _PresetsMixin(_RevertMixin):
         data = self._pstores[kind]["presets"][idx].get("data")
         return isinstance(data, dict) and bool(data.get("_example"))
 
-    def _preset_update(self, kind):
+    def _preset_update(self, kind, ask=True):
+        """Save the page over the selected preset. `ask` is for the table,
+        where the lit row need not be the preset that is loaded."""
         st = self._pstores[kind]
         idx = self._selected_preset_index(kind)
         if idx is None:
-            self._preset_say("Pick the preset to update first.")
+            self._preset_say("Not updated: no preset selected")
             return
         name = st["presets"][idx]["name"]
-        if not messagebox.askyesno(
+        if ask and not self._confirm(
                 "Update preset",
-                f"Replace the settings stored in “{name}” with the "
-                "current inputs?"):
+                f"Replace the settings in “{name}” with the current ones?",
+                "Update"):
             return
         st["presets"][idx]["data"] = self._preset_data_for_kind(kind)
         if not self._write_preset_file(kind, st["presets"][idx]):
             self._preset_file_error(kind)
             return
         self._revert_rebaseline(self._keys_for_kind(kind))
-        self._commit_presets(kind, idx, f"Updated {st['noun']} “{name}”."
+        self._preset_note_current(kind, name)
+        self._commit_presets(kind, idx, f"Saved {st['noun']} “{name}”"
                              + self._preset_kept_physics(st["presets"][idx]))
 
     def _preset_rename(self, kind):
         st = self._pstores[kind]
         idx = self._selected_preset_index(kind)
         if idx is None:
-            self._preset_say("Pick the preset to rename first.")
+            self._preset_say("Not renamed: no preset selected")
             return
         old = st["presets"][idx]["name"]
         import gui_widgets
         name = gui_widgets.ask_string(
-            self.root, "Rename preset", "New name:", initialvalue=old)
+            self.root, "Rename preset", "New name", initialvalue=old)
         if name is None:
             return
         name = name.strip()
         if not name:
-            self._preset_say("A preset needs a name.")
+            self._preset_say("Not saved: the name is blank")
             return
         clash = self._preset_name_index(kind, name)
         if clash is not None and clash != idx:
-            self._preset_say(f"Another preset is already named “{name}”.")
+            self._preset_say(f"Not renamed: “{name}” already exists")
             return
         # keep the default pointer(s) attached if we just renamed a default --
         # every mode, since one preset can be the default for both
@@ -1696,17 +1872,18 @@ class _PresetsMixin(_RevertMixin):
         if not self._write_preset_file(kind, st["presets"][idx]):
             self._preset_file_error(kind)
             return
-        self._commit_presets(kind, idx, f"Renamed {st['noun']} to “{name}”.")
+        if self._preset_current(kind) == old:
+            self._preset_note_current(kind, name)
+        self._commit_presets(kind, idx, f"Renamed {st['noun']} to “{name}”")
 
     def _preset_delete(self, kind):
         st = self._pstores[kind]
         idx = self._selected_preset_index(kind)
         if idx is None:
-            self._preset_say("Pick the preset to delete first.")
+            self._preset_say("Not deleted: no preset selected")
             return
         name = st["presets"][idx]["name"]
-        if not messagebox.askyesno("Delete preset",
-                                   f"Delete preset “{name}”?"):
+        if not self._confirm("Delete preset", f"Delete “{name}”?", "Delete"):
             return
         # a deleted preset can't stay the default, in any mode
         for mode, d in st["defaults"].items():
@@ -1714,8 +1891,10 @@ class _PresetsMixin(_RevertMixin):
                 st["defaults"][mode] = None
         self._delete_preset_file(kind, st["presets"][idx])
         del st["presets"][idx]
+        if self._preset_current(kind) == name:
+            self._preset_note_current(kind, None)
         self._commit_presets(kind, min(idx, len(st["presets"]) - 1),
-                             f"Deleted {st['noun']} “{name}”.")
+                             f"Deleted {st['noun']} “{name}”")
 
     def _preset_reset(self, kind):
         """"Reset to shipped": the selected preset, when it is the user's edit
@@ -1728,10 +1907,10 @@ class _PresetsMixin(_RevertMixin):
         preset = st["presets"][idx] if idx is not None else None
         if preset is not None and preset.get("_src") == "user"                 and preset.get("_ships"):
             name = preset["name"]
-            if not messagebox.askyesno(
+            if not self._confirm(
                     "Reset to shipped",
-                    f"Put “{name}” back to the version that came with "
-                    "MEWracle? Your changes to it will be lost."):
+                    f"Reset “{name}” to the shipped version? Your changes "
+                    "to it are lost.", "Reset"):
                 return
             try:
                 os.remove(os.path.join(st["dir"], preset["_file"]))
@@ -1742,32 +1921,30 @@ class _PresetsMixin(_RevertMixin):
             st["presets"], st["defaults"] = self._load_presets(kind)
             self._commit_presets(
                 kind, self._preset_name_index(kind, name),
-                f"“{name}” is back to the version that came with MEWracle.")
+                f"Reset “{name}” to the shipped version")
             return
         hidden = sorted(self._hidden_names(kind) & self._shipped_names(kind))
         if hidden:
-            if not messagebox.askyesno(
+            if not self._confirm(
                     "Reset to shipped",
-                    "Bring back the %d preset%s that came with MEWracle and "
-                    "that you deleted?" % (len(hidden),
-                                          "" if len(hidden) == 1 else "s")):
+                    "Restore %d deleted shipped preset%s?"
+                    % (len(hidden), "" if len(hidden) == 1 else "s"),
+                    "Restore"):
                 return
             ok = True
             for low in hidden:
                 ok = self._set_hidden(kind, low, hide=False) and ok
             st["presets"], st["defaults"] = self._load_presets(kind)
             self._commit_presets(
-                kind, idx, "Brought back %d shipped preset%s."
+                kind, idx, "Restored %d shipped preset%s"
                 % (len(hidden), "" if len(hidden) == 1 else "s"))
             return
         if preset is None:
-            self._preset_say("Pick the preset to reset first.")
+            self._preset_say("Not reset: no preset selected")
         elif preset.get("_src") == "shipped":
-            self._preset_say(f"“{preset['name']}” is already the version "
-                             "that came with MEWracle.")
+            self._preset_say(f"“{preset['name']}” is unchanged from the shipped version")
         else:
-            self._preset_say(f"“{preset['name']}” is your own preset: there "
-                             "is no shipped version to go back to.")
+            self._preset_say(f"Not reset: “{preset['name']}” is not a shipped preset")
 
     # -- import / export (share one preset as a single file) ---------------- #
     def _unique_preset_name(self, kind, name):
@@ -1788,7 +1965,7 @@ class _PresetsMixin(_RevertMixin):
         st = self._pstores[kind]
         idx = self._selected_preset_index(kind)
         if idx is None:
-            self._preset_say("Pick the preset to export first.")
+            self._preset_say("Not exported: no preset selected")
             return
         preset = st["presets"][idx]
         path = filedialog.asksaveasfilename(
@@ -1804,10 +1981,9 @@ class _PresetsMixin(_RevertMixin):
                 json.dump({"name": preset["name"], "data": preset["data"]},
                           fh, indent=2)
         except OSError:
-            self._preset_say("Not exported: could not write %s. Pick another "
-                             "folder." % path)
+            self._preset_say("Not exported: could not write %s" % path)
             return
-        self.status.set(f"Exported {st['noun']} “{preset['name']}”.")
+        self.status.set(f"Exported {st['noun']} “{preset['name']}”")
 
     def _preset_import(self, kind):
         """Copy one or more preset files into the kind's folder and add them to
@@ -1850,7 +2026,7 @@ class _PresetsMixin(_RevertMixin):
         if added:
             self._commit_presets(
                 kind, target,
-                f"Imported {added} preset{'s' if added != 1 else ''}.")
+                f"Imported {added} preset{'s' if added != 1 else ''}")
         notes = []
         if bad:
             notes.append(f"{bad} file{'s' if bad != 1 else ''} skipped "
@@ -1860,7 +2036,7 @@ class _PresetsMixin(_RevertMixin):
                     if added else "No presets were imported. ")
             self._preset_say(done + " ".join(notes))
         elif not added:
-            self._preset_say("No presets were imported.")
+            self._preset_say("No presets imported")
 
     def _persist_map(self):
         m = {
@@ -1925,7 +2101,7 @@ class _PresetsMixin(_RevertMixin):
             # _apply_preset_for_kind falls back to the factory default "plate",
             # which is what such a preset always was. The mandrel page's former
             # duplicate keys (m.layers / m.speed / m.fiber_diameter /
-            # m.diam_override / m.sag_mode / m.sag_mult / m.faces) are no longer
+            # m.diam_override / m.sag_mode / m.sag_mult / m.faces) are not
             # in this map, so an old preset's copies of them are ignored on load
             # rather than transplanted over the plate values they would corrupt.
             "s.collector": self.s_collector,
@@ -1996,7 +2172,7 @@ class _PresetsMixin(_RevertMixin):
             "machine.y_stl": self.machine_y_stl,
             "machine.z_stl": self.machine_z_stl,
             "machine.static_stl": self.machine_static_stl,
-            # machine.standoff (the old Machine-tab elevation var) is intentionally NOT
+            # machine.standoff (the classic Machine-tab elevation var) is intentionally NOT
             # persisted in the physics build: elevation is sim_standoff (persist key
             # sim.standoff), and since its field lives on the Physics tab it rides the
             # PHYSICS preset with the rest of that tab (see _PHYSICS_PROCESS_KEYS), not
@@ -2031,7 +2207,7 @@ class _PresetsMixin(_RevertMixin):
             # WHICH KIND of table, and the five-axis pair's two joints. Absent
             # from an older preset, and `_rotary_kind_key`
             # answers "mandrel" for a missing or unrecognised label, so such a
-            # preset keeps describing the 4-axis rig it was describing.
+            # preset keeps describing the 4-axis rig it describes.
             "rotary.kind": self.rotary_kind,
             "rotary.j1_word": self.rotary1_word,
             "rotary.j1_axis": self.rotary1_axis,
@@ -2323,11 +2499,10 @@ class _PresetsMixin(_RevertMixin):
 
         In the simulation the plate's bottom-left corner landed at the bed
         datum's corner + Plate corner + bed offset (`gcode_player.
-        _compute_registration`, measured), so for a FLAT machine the sum is kept
+        _compute_registration`), so for a FLAT machine the sum is kept
         and the plate stays where it was drawn. In the exported g-code the corner
         cancelled under the Collector origin and so changes nothing there; a
-        preset saved under the World origin now zeroes on the plate, which is
-        the point of the removal.
+        preset saved under the World origin zeroes on the plate.
 
         A ROTARY preset (`rotary.on`) keeps its bed offset unchanged: the corner
         never placed a rod or a table, so adding it would move one."""
@@ -2388,9 +2563,9 @@ class _PresetsMixin(_RevertMixin):
     @staticmethod
     def _migrate_placement_key(data):
         """A tube's placement (`m.place`, each G-code window scaffold's
-        `gce.s<n>.m_place`, Calibrate's `sw.rod_place`) is saved by its KEY
-        since 2026-11-13; before, the tube's was saved by its menu label,
-        in whatever wording the menu had. An old label becomes its key
+        `gce.s<n>.m_place`, Calibrate's `sw.rod_place`) is saved by its KEY.
+        An older preset holds the tube's menu label, in any wording; it
+        becomes its key
         (`gui_mandrel.placement_from_saved`), once, here. A value that is
         neither is left for the validator to name."""
         if not isinstance(data, dict):

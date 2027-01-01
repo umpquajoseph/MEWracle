@@ -6,7 +6,7 @@ A layer is ONE WHOLE SHEET of its pattern.
 
 COMPARATORS, none of them the blocks code:
 
-  1. **Each family's own sheet.** A winding layer is rebuilt here from McColl
+  1. **Each family's own sheet.** A winding layer is rebuilt here from [S58]
      Eq 6.1 plus the end turn, from the design's own fields; a cell layer is
      `mew_unit_cell.tube_cell_route`. Every parsed path must be its block's
      sheet up to a constant shift in v -- read back by the independently
@@ -17,7 +17,7 @@ COMPARATORS, none of them the blocks code:
      blocks does not turn the mandrel; every
      block shares one length, and a block that does not is refused.
   3. **The CLI.** `--tube-blocks` must build the same program the call does.
-  4. **Copies side by side** (HANDOFF step 4). Each copy is its blocks'
+  4. **Copies side by side**. Each copy is its blocks'
      sheets again, one pitch along X: the near sheets above for every copy
      but the first, which is laid from its FAR end -- its winding the
      u-mirror of the sheet rebuilt here, its cell layer the same closed
@@ -35,7 +35,8 @@ COMPARATORS, none of them the blocks code:
      the end that faces the second, MIRRORED when the second lies on its
      -X side (control: the unmirrored sheet fails); the join between two
      tubes side by side runs over the gap alone, and a last tube whose
-     exit would reach another keeps its near end and parks in the gap. The CLI: `--tube-scaffolds` writes the
+     exit would reach another keeps its near end and parks in the gap. The
+     CLI: `--tube-scaffolds` writes the
      call's program, and a key left out of an entry is the FLAG'S default,
      not the command line's (tube 2 does not take the line's blocks).
      Copies stay byte-identical to the emitter before this one: checked
@@ -75,7 +76,7 @@ def check(name, ok, detail=""):
                        ("   " + detail) if detail else ""))
 
 
-# The handoff's probe tube: an 8 mm rod, 43.53 mm long, 30 deg winding.
+# The probe tube: an 8 mm rod, 43.53 mm long, 30 deg winding.
 DIAM, RADIUS, LENGTH = 8.0, 4.0, 43.53
 FIBER, SPEED = 0.02, 600.0
 WIND = sg.mandrel_design(DIAM, 30.0, LENGTH, pivots=20)

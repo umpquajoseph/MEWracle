@@ -20,7 +20,7 @@ COMPARATORS, by section:
      a flavor conversion and its inverse give back the same text, and the
      motion words are identical in every flavor.
 
-RED PROOFS (2026-10-23, each injection monkeypatched in, its test went RED;
+RED PROOFS (each injection monkeypatched in, its test went RED;
 with no injection every test was green):
   section 1: boundary lines dropped; the M109 line reformatted; the custom
      line inserted one line late.

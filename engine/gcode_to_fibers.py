@@ -175,7 +175,7 @@ def set_fiber_transform(transform, with_travels=False, with_frame=False):
     through travels).
 
     with_frame: pass the active deposition frame as ``frame=``. Opt-in, because
-    two/three-argument transforms are part of the old seam.
+    two/three-argument transforms are accepted too.
     """
     global _FIBER_TRANSFORM, _FIBER_TRANSFORM_TRAVELS, _FIBER_TRANSFORM_FRAME
     _FIBER_TRANSFORM = transform
@@ -287,7 +287,7 @@ def _drop_travel_spans(paths, ptimes, spans, keep_xy=0.0):
     rising one fibre height at the corner where one layer ends and the next
     begins, and cutting it severs the filament -- the tubes meet as flat caps and
     the part is two bodies. A pure-Z hop is the limit case (zero XY). 0.0 (the
-    default) keeps the old cut exactly.
+    default) cuts every span.
     """
     lo = np.asarray([a for a, _b in spans], dtype=np.float64)
     hi = np.asarray([b for _a, b in spans], dtype=np.float64)
@@ -529,13 +529,9 @@ def file_skips_self_crossings(path):
 
 #: Rotary words a controller might carry that this parser does NOT read by
 #: default. A word in here that reaches a move without a `five_axis` reader is
-#: an error rather than a silent drop: Terranova 2024's six published files all
-#: carry `U` and `V`, and parsing one of them before this guard existed returned
-#: a path of 10 697 points from 14 140 moves -- the 3 443 moves that turn the
-#: collector and nothing else vanished without a word, and the remainder drew a
-#: shape that is not the print. That is the same failure mode as an unregistered
-#: rotary axis in Klipper, which the mandrel emitter's docstring already warns
-#: about, and the cure is the same: say so instead of answering `ok`.
+#: an error rather than a silent drop: [S66]'s six published files all carry `U`
+#: and `V`, and dropping them loses every move that turns the collector and nothing
+#: else, so the rest draws a shape that is not the print.
 _UNREAD_ROTARY_WORDS = ("U", "V", "B", "C")
 
 #: The words a move may carry on a three- or four-axis file. A five-axis reader
@@ -578,7 +574,7 @@ class FiveAxisReader(object):
         self.machine = machine
         self.rotaries = rotaries
         #: The words to READ, taken from the joints. A rig's words are a
-        #: property of the rig -- Terranova's U/V are their machine's
+        #: property of the rig -- [S66]'s U/V are their machine's
         #: convention, not a standard -- so nothing here hardcodes a letter.
         self.words = tuple(j.word.upper() for j in rotaries)
         #: The COLLECTOR's own axial coordinate at its bottom edge, from the
@@ -765,10 +761,7 @@ def _marked_layer_lifts(opens, paths, ptimes, step):
     it: it is lifted `step` above the highest earlier layer that opened at
     the same file Z AND whose deposited footprint (XY box) overlaps its own;
     0 when none does. So a scaffold printed BESIDE a stabilization pad, at
-    the pad's Z, starts on the plate, not one pad-height up in the air (the
-    first version stacked every layer on the last one printed, and floated
-    the reported scaffold 0.12 mm over the plate: every fibre then fell
-    through the gap and kinked)."""
+    the pad's Z, starts on the plate, not one pad-height up in the air."""
     ct = np.array([t for t, _z in opens], dtype=np.float64)
     n = len(opens)
     lo = np.full((n, 2), np.inf)
@@ -897,7 +890,7 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
     ROTARY frame the 4th axis word `A` (DEGREES, right-hand rule about the mandrel
     axis) is read modally and points come back UNROLLED as `(u, v, h)`, so a pure
     rotation moves and a helix is a straight line; the clock advances on the TRUE
-    surface length at the LOCAL radius r = R0 + h (McColl 2018 Eq 1.3). G2/G3 is
+    surface length at the LOCAL radius r = R0 + h ([S58] Eq 1.3). G2/G3 is
     REFUSED there rather than silently mis-drawn.
 
     `five_axis` is a `FiveAxisReader` and turns this into the five-axis parser:
@@ -984,7 +977,7 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
     def feed_span(p_from, p_to):
         """What the CLOCK divides by the feed -- not always a distance.
 
-        Flat: the XYZ Euclidean length, exactly as before. Four-axis: McColl Eq
+        Flat: the XYZ Euclidean length, exactly as before. Four-axis: [S58] Eq
         1.3's effective velocity path, taken at the mean deposition radius of
         the move. Five-axis: `mew_kinematics.machine_norm`, the firmware's own
         mixed mm-and-degrees norm -- see the branch.
@@ -998,7 +991,7 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
             # the deposition point is: it divides F by the norm of the
             # COMMANDED axis deltas, mm and degrees in quadrature, which is
             # `mew_kinematics.machine_norm` and is the convention this repo
-            # measured on Terranova 2024's six published files (see the note
+            # measured on [S66]'s six published files (see the note
             # above that function).
             #
             # This branch does NOT return the collector-frame arc the
@@ -1318,7 +1311,7 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
                 # way is a part 25.4x too small, with nothing to say so
                 raise ValueError(
                     "G20 (inch units) is not supported: every length is read "
-                    "in millimetres (G21). Re-export the file in mm: %r"
+                    "in millimeters (G21). Re-export the file in mm: %r"
                     % raw.strip())
 
             # --- G92: set position without moving ---------------------- #
@@ -1513,7 +1506,7 @@ def parse_gcode(path, mode="auto", with_times=False, arc_segments=None,
                         # was drawn as a straight chord
                         raise ValueError(
                             "a G2/G3 arc in the radius (R) form is not "
-                            "supported: give the centre as I/J offsets: %r"
+                            "supported: give the center as I/J offsets: %r"
                             % raw.strip())
                     elif axis == "F" and with_times:
                         try:
@@ -1685,7 +1678,7 @@ def _tangents(points):
 def _rmf_frames(points, tangents):
     """
     Rotation-minimizing frames via the double-reflection method
-    (Wang et al. 2008). Returns (normals, binormals) per vertex.
+    ([S6]). Returns (normals, binormals) per vertex.
 
     The recurrence is inherently sequential (each frame is reflected from the
     previous one), so the propagation runs as a Python loop, and the per-step
@@ -2213,9 +2206,6 @@ def disk_prism_mesh(cx, cy, radius, zmin, zmax, vert_offset, segments=64):
 # SAG_COEFF and SAG_SPAN_EXP are NOT defined here. They come from `droop_law`, the
 # one place the physics `Calibration` defaults read too, so the solver's built-in
 # law and the paper's law at default calibration are one law by construction.
-# Until 2026-12-02 this module carried its own, 0.01 * span**2 / d, which drooped
-# a 10 um fibre 2.9 times deeper and was what every path that installed no law
-# used (`droop_law`'s docstring has the history).
 
 #   SAG_STEP_D     droop sampling step, in diameters, at multiplier 1. The sag
 #                  parabola has span-INDEPENDENT curvature (d2z/ds2 = 8*SAG_COEFF
@@ -2265,9 +2255,8 @@ SAG_MAX_SPAN_SAMPLES = 64
 
 # EQUAL ARC, not equal angle: a parabola has constant curvature in arc, so a
 # uniform step gives every chord the same sagitta, step**2 / (8 * round_r). And
-# emitted per SUPPORT, not per drooping SPAN -- a span skipped as flat used to
-# leave its supports with a crest sampled on ONE SIDE ONLY (the lopsided
-# crossover).
+# emitted per SUPPORT, not per drooping SPAN: a span skipped as flat must not leave
+# its supports with a crest sampled on ONE SIDE ONLY (a lopsided crossover).
 
 # 0.6 diameters is FREE, which is why it is the default rather than something
 # tighter. Measured on a 30x30x10 at 0.5 mm stepover, against the three
@@ -3136,11 +3125,11 @@ def sag_budget_problem(paths, diameter, exact=True):
             continue
         length = float(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1).sum())
         if length / (0.5 * cell) > _SAG_MAX_FIBRE_SAMPLES:
-            return (f"fibre {i + 1} is {length / 1000.0:,.1f} m long, too long "
+            return (f"fiber {i + 1} is {length / 1000.0:,.1f} m long, too long "
                     f"to sag")
         if exact and len(p) >= 4 and \
                 _self_pair_load(p, cell) > _SAG_MAX_SELF_LOAD:
-            return (f"fibre {i + 1} retraces its own path too many times for "
+            return (f"fiber {i + 1} retraces its own path too many times for "
                     f"the exact sag (the Approximate solver can take it)")
     return None
 
@@ -3239,8 +3228,8 @@ class _SegIndex:
         t = k / n[sid]
         gx = np.floor((x0[sid] + (x1[sid] - x0[sid]) * t) / c).astype(np.int64)
         gy = np.floor((y0[sid] + (y1[sid] - y0[sid]) * t) / c).astype(np.int64)
-        # Drop consecutive samples that land in the SAME cell (the old _walk
-        # loop's "same as last" guard): at half-cell steps each segment hits
+        # Drop consecutive samples that land in the SAME cell: at half-cell
+        # steps each segment hits
         # most of its cells two or three times running, and every repeat would
         # become a duplicate index entry -> a duplicate candidate in every
         # query that sees it. Same cells, ~1.9x fewer entries, identical result.
@@ -3842,8 +3831,7 @@ class _SegIndex:
             ngz = (gz[:, None] + nz).ravel()
             keys = _pack_cells3(ngx, ngy, ngz)
         # one search over the DISTINCT cell keys -> that cell's run (start, count);
-        # a key with no entries at all lands on a mismatch and contributes nothing,
-        # exactly as the old empty lo == hi bracket did (see _build)
+        # a key with no entries at all lands on a mismatch and contributes nothing
         j = np.searchsorted(self._ukey, keys, side="left")
         np.minimum(j, self._ukey.size - 1, out=j)
         present = self._ukey[j] == keys
@@ -4446,8 +4434,8 @@ def _self_pairs_xy(base, cell, period=None, frame=None):
 
     Returns None when there is nothing to test, else
     (q, s, qseg, sseg, qt, st): `q`/`s` are the two ORIGINAL segment indices of
-    each candidate pair (s < q - 1, exactly the pairs the old incremental walk
-    tested); `qseg`/`sseg` are (M, 4) [x0, y0, x1, y1] of the two pieces IN ONE
+    each candidate pair (s < q - 1);
+    `qseg`/`sseg` are (M, 4) [x0, y0, x1, y1] of the two pieces IN ONE
     SHARED FRAME, which is what the exact intersection test must run on; and
     `qt`/`st` are (M, 2) parametric extents of those pieces within their
     original segments, so a hit at piece-parameter `t` is reported along the
@@ -4460,7 +4448,7 @@ def _self_pairs_xy(base, cell, period=None, frame=None):
     Periodic (a mandrel) it is the whole point. Two turns of one helical pass a
     revolution apart never meet in the unwrapped `v` the solver works in, yet they
     cross on the collector -- and on a tube that crossing IS the lattice, because
-    McColl's layers repeat identically so every diamond comes from a pass crossing
+    [S58]'s layers repeat identically so every diamond comes from a pass crossing
     ITSELF, not from the layer below.
 
     `frame`, for a doubly-curved collector (see `_footprint_frame`): candidates
@@ -5652,9 +5640,8 @@ def _sag_applicable(paths, diameter, self_crossings=True, period=None,
 
     `frame`, for a doubly-curved collector -- see `_self_pairs_xy`. A caller
     that omits it on a single-layer apex-crossing design risks a false
-    "not applicable"; every caller in this module today passes `period=None`
-    here regardless of frame, which is the documented residual this slice
-    leaves for whoever wires a single-layer curved self-cross case in.
+    "not applicable"; every caller in this module passes `period=None`
+    here regardless of frame.
 
     `world`: `paths` are world points on `frame`'s collector (see `apply_sag`);
       layers are counted on the height along the normal and a self-crossing is
@@ -5963,7 +5950,7 @@ class _ChartFibre:
         sits on the parallel surface h out along the normal, which is
         stretched by `1 + k_i*h` in each principal direction
         (`mew_frame.metric`). On a CYLINDER k1 = 0, so only the `v`
-        component scales and the factor is the old scalar `metric_v`; on
+        component scales and the factor is the scalar `metric_v`; on
         a dome or a torus BOTH scale, by different amounts. Either way
         the physical span is `span * hypot(m1*cos psi, m2*sin psi)` and
         the correction is the law re-evaluated at that longer span.
@@ -7345,9 +7332,9 @@ class _SagState:
                 # beneath it exactly as a span does, so sink its fibre-on-fibre
                 # rest BEFORE the self-crossing stacks on it -- the self-crossing
                 # twin of the floor_arc / resolve_supports sinks. Without it the
-                # inter-layer junction UNDER a self-crossing tower never fused, so
-                # the tower compacted at half the grid's rate and the tip peaks
-                # stuck up above the fused grid. Bed + loop-entry contacts are left
+                # inter-layer junction UNDER a self-crossing tower would never
+                # fuse and the tower would stand above the fused grid. Bed +
+                # loop-entry contacts are left
                 # alone; spans are untouched.
                 rh_lo = fused_rest(lo_arcs, bed_lo, near)
                 z_lo = np.maximum(parab(lo_arcs), rh_lo)
@@ -7769,24 +7756,24 @@ def apply_sag(paths, diameter, *, sag_multiplier=1.0,
 
     # THE CHART HAS TO BE A RULER WHERE THE PATTERN GOES. Every length this
     # solver forms goes through `mew_frame.metric` per point and is exact in
-    # any chart; the raw chart distances were `_SegIndex`'s binning and the
+    # any chart; the raw chart distances are `_SegIndex`'s binning and the
     # contact measurement it feeds, and a chart that overstates THOSE drops a
-    # contact silently. Slice 25 split those two apart, so what this gate asks
-    # now depends on which ruler the frame gets (`_local_chart`):
+    # contact silently. What this gate asks depends on which ruler the frame
+    # gets (`_local_chart`):
     #
     #   a DEVELOPABLE frame -- a plane, a cylinder, a cone -- measures raw chart
-    #     deltas, exactly as before, so it is still held to the index's own
+    #     deltas, so it is held to the index's own
     #     12.5% slack (`_hash_cell` is 1.5*d and the 3x3 guarantee needs
     #     d <= 0.75*cell) at the index's own scale, which is the coarsest fibre
     #     present -- the same `max_diam` the shared cell is sized to just below.
-    #     Slice 7 measured the global chart inside that band by 8x everywhere
-    #     but the axis of revolution.
+    #     A global chart leaves that band quickly away from the axis of
+    #     revolution.
     #   a DOUBLY-CURVED frame measures through the local chart, which is exact
     #     to 0.0003% at contact scale however sheared the global one is, and
     #     widens its candidate block to match. For it the shear is a COST and
-    #     the band is `CHART_COST_BAND`. That is what lets a dome and a bowl
-    #     through: the shipped default reads 66.9%, refused as an accuracy
-    #     failure and affordable as a cost.
+    #     the band is `CHART_COST_BAND`, which is what lets a dome and a bowl
+    #     through: the shipped default reads 66.9%, too much for a ruler and
+    #     affordable as a cost.
     #
     # The POLE exclusion is unchanged either way -- there the local chart's own
     # Jacobian is singular. It refuses the disc, not the whole surface.
@@ -7795,14 +7782,13 @@ def apply_sag(paths, diameter, *, sag_multiplier=1.0,
     # index will measure in it -- which is a question about `(u, v, h)`. A
     # frame whose read-back is WORLD hands this three columns of collector XYZ,
     # and reading those as `(u, v, h)` is not a loose gate, it is a different
-    # surface: on the imported flat-topped block it asked the chart for
-    # `u = 9.699`, a world X on a design whose chart spans -4.5 to 4.38, and
-    # the ray from there misses the collector entirely -- exit 2, with no STL.
+    # surface: on an imported flat-topped block it asks the chart for a world X
+    # outside its span, the ray from there misses the collector entirely, and
+    # the run exits 2 with no STL.
     # `sag_approx.holds_chart` is the ONE place that answers the currency
-    # question, and `mew_frame.DepositionFrame.chart_currency` carries both the
-    # reasoning and the identical defect on the cone. A doubly-curved import
-    # never reached here (`_footprint_frame` is armed for it), which is why
-    # this hid behind the dome for two sessions.
+    # question; `mew_frame.DepositionFrame.chart_currency` has the reasoning.
+    # A doubly-curved import never reaches here (`_footprint_frame` is armed
+    # for it).
     #
     # Imported HERE and not at module scope for `apply_sag_approx`'s reason:
     # `sag_approx` imports this module for its laws, so a top-level import
@@ -7819,7 +7805,7 @@ def apply_sag(paths, diameter, *, sag_multiplier=1.0,
             and sag_approx.holds_chart(frame)):
         # A doubly-curved frame is skipped here ENTIRELY, not merely widened
         # to a different band: `_footprint_frame` being armed means `_SegIndex`
-        # is no longer measuring through the `(u, v)` chart at all -- binning by
+        # does not measure through the `(u, v)` chart at all -- binning by
         # WORLD footprint and, in `rest_heights`, the exact WORLD distance
         # (`_world_aug_array`) -- so there is no chart accuracy question left
         # to gate, and a POLE EXCLUSION raised here for an
@@ -8081,8 +8067,8 @@ def apply_sag_approx(paths, diameter, *, sag_multiplier=1.0, point_times=None,
         # Keep the PRE-conversion, chart-space paths as the layer-height
         # currency `_split_layer_spanning` wants: WORLD Z is not
         # deposition-layer height on a curved collector, so keying the band
-        # split on it (rather than on chart `h`) cut one true layer into
-        # hundreds of one-point bands that `drape_sag` then skipped unsolved.
+        # split on it (rather than on chart `h`) would cut one true layer into
+        # hundreds of one-point bands that `drape_sag` skips unsolved.
         _band_key = paths
         paths = [np.column_stack(frame.to_world(p[:, 0], p[:, 1], p[:, 2]))
                  for p in paths]
@@ -8414,7 +8400,7 @@ def _tube_fibers(paths, ptimes, diameter, faces, max_ring_dt, path_diam=None,
     reuse_blocks / return_blocks: an OPTIONAL per-fibre tube cache for the real-time
     sim. Each block is built at vertex-offset 0 and the offset added only on assembly,
     so a block is position-INDEPENDENT and reusable verbatim for a fibre whose sagged
-    geometry did not change. Both off (the default) is byte-for-byte the old behaviour.
+    geometry did not change. Both off (the default) changes nothing.
 
     mesh_tolerance is applied to each centreline BEFORE the time resample, the same
     thinning main() applies into the exported STL; 0 (default) is off, and the PLAYER
@@ -8750,7 +8736,7 @@ def load_depo_cache(path, *, diameter, no_sag, sag_multiplier,
     """Return (paths, ptimes) from a .depo.npz if it exists, was built with the
     SAME sag params AND the same `transformed`, `phys_sag`, `phys_fuse` and
     `render_travel` modes, and is newer than the g-code; else None (-> recompute).
-    Toggling any one mode alone therefore no longer reuses stale geometry. A cache
+    Toggling any one mode alone therefore never reuses stale geometry. A cache
     written before a key existed has a shorter meta and is rejected by the shape
     test below.
 
@@ -9205,8 +9191,7 @@ def _write_build_plate(args, out_path):
             print(f"Removed stale {plate_path}")
         except OSError:
             pass
-    # the slide became the build plate; sweep any legacy sibling so the viewers
-    # (which no longer read it) cannot surface a stale slab
+    # sweep any legacy slide sibling
     legacy_slide = os.path.splitext(out_path)[0] + "_slide.stl"
     if os.path.isfile(legacy_slide):
         try:
@@ -9822,7 +9807,7 @@ def _main(argv=None):
         # why the sidebar preview looked correct while the player did not, and
         # the two relays now agree.
         #
-        # Nothing between the old site and this one reads the chart: the loop
+        # Nothing between the parse and this line reads the chart: the loop
         # flags test a closure, `merge_travels` only needs both sides in ONE
         # currency, and `travel_spans` is times. It is placed before the
         # `--render-travel` report so that report still measures chart XY and
@@ -9852,12 +9837,12 @@ def _main(argv=None):
                     d = np.diff(np.asarray(tv[0], dtype=np.float64)[:, :2], axis=0)
                     xy += float(np.linalg.norm(d, axis=1).sum())
             if n_tv and xy > 1e-6:
-                print(f"  travel (G0) rendered as deposited fibre: {n_tv} travel(s),"
+                print(f"  travel (G0) rendered as deposited fiber: {n_tv} travel(s),"
                       f" {xy:.2f} mm of XY travel")
             else:
                 print(f"  travel (G0) rendering ON, but nothing to draw: {n_tv} "
                       f"travel(s) with {xy:.3f} mm of XY motion (in-place layer-"
-                      f"change Z-hops deposit no visible fibre; travel shows on a "
+                      f"change Z-hops deposit no visible fiber; travel shows on a "
                       f"stabilization base, a multi-scaffold print, or imported "
                       f"g-code)")
 
@@ -10019,7 +10004,7 @@ def _main(argv=None):
                 n_solve = sum(len(p) for p in paths)
                 if n_solve < total_pts:
                     print(f"  sag solves on the seed grid: {total_pts} -> "
-                          f"{n_solve} points (the drawn fibre keeps all "
+                          f"{n_solve} points (the drawn fiber keeps all "
                           f"{total_pts})")
             _why = sag_budget_problem(paths, args.diameter,
                                       exact=not args.sag_approx)
@@ -10041,7 +10026,7 @@ def _main(argv=None):
                     print("  note: approximate sag + dynamic diameter -- the "
                           "approximate solver sags at one diameter, so the "
                           "stack height departs from the exact solve by ~0.25 "
-                          "fibre diameters. Use Exact for a final export.")
+                          "fiber diameters. Use Exact for a final export.")
                 paths, ptimes = apply_sag_approx(
                     paths, args.diameter,
                     sag_multiplier=args.sag_multiplier,
@@ -10228,7 +10213,7 @@ def _main(argv=None):
                     for i in range(len(mesh_paths))]
         mesh_paths, mesh_times = _drop_travel_spans(
             mesh_paths, mesh_times, travel_spans, keep_xy=_keep_xy)
-        print("  travel fibre: %d points solved with the print but left out of "
+        print("  travel fiber: %d points solved with the print but left out of "
               "the STL (--travel-in-stl includes them)"
               % (_n_before - sum(len(a) for a in mesh_paths)))
 
@@ -10290,7 +10275,7 @@ def _main(argv=None):
 
     if section is not None and not stl_out.n_tri:
         stl_out.discard()
-        print("Subsection contains no deposited fibre.", file=sys.stderr)
+        print("Subsection contains no deposited fiber.", file=sys.stderr)
         return 1
     # the tubing and the writing are one pass now; t_tube carries both
     t_tube = time.perf_counter() - _t0

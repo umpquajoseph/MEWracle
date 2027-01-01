@@ -91,7 +91,7 @@ class _ArgsMixin:
     def _validate_gcode(self):
         inp = self.in_var.get().strip()
         if not inp:
-            return "Please choose an input G-code file."
+            return "No input g-code file is chosen"
         if not os.path.isfile(inp):
             return f"Input file not found:\n{inp}"
         # Frozen there is no loose worker .py -- the exe re-launches itself as
@@ -256,7 +256,7 @@ class _ArgsMixin:
                 return f"{label}Custom shape: {e}."
             if not pairs or len(pairs) < 3:
                 return (f"{label}Custom shape needs at least 3 points: draw an "
-                        f"outline in the Footprint card, or pick another "
+                        f"outline under Footprint, or pick another "
                         f"shape.")
             import scaffold_gcode  # lazy: keep GUI start-up independent of it
             norm = scaffold_gcode._normalize_polygon(

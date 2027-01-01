@@ -61,9 +61,9 @@ def _line(p0, p1, z, n=9):
 # ---------------------------------------------------------------------------
 def bottom_layer_rests_on_bed():
     """Commanded Z 0 is the PLATE, and the fibre rests its UNDERSIDE on it, so
-    the centreline that comes back stands one radius up. It used to come back at
-    0 with half the tube inside the plate -- the defect `shots.json`'s
-    `underside_clearance_mm` read as -0.0109 mm."""
+    the centreline that comes back stands one radius up. At
+    0 half the tube is inside the plate, which `shots.json`'s
+    `underside_clearance_mm` reads as -0.0109 mm."""
     d = 0.02
     paths = [_line((-5, 0), (5, 0), 0.0)]
     out, _ = ps.drape_sag(paths, None, d)
@@ -125,13 +125,11 @@ def approx_engine_does_not_shred_a_curved_single_layer():
     handing them to `_split_layer_spanning`, which starts a new band whenever a
     point's Z departs from its band's anchor by more than `0.5 * diameter` --
     correct when Z tracks deposition-layer height (true on a flat bed, and true
-    for the exact solver's own call at `gcode_to_fibers.py:4820`, which stays in
+    for the exact solver's own call, which stays in
     chart space). On a dome, WORLD Z sweeps through the whole curved shape even
     within a single chart-height-constant layer, so one 200-point layer here
-    gets cut into ~190 one-point bands, each of which then hits
-    `drape_sag`'s `len(base) < 2` guard and is passed through completely
-    unsolved -- found via R1-2c/d/e on the arbitrary-collector-surfaces task's 6
-    mm dome regression (2506 bands from 10 real layers there).
+    would be cut into ~190 one-point bands, each of which hits
+    `drape_sag`'s `len(base) < 2` guard and passes through unsolved.
 
     Comparator: `_split_layer_spanning`'s own band count for ONE path whose
     chart height (`h`) is constant throughout -- by the function's own contract
@@ -185,7 +183,7 @@ def times_resampled_monotonic():
 
 def simplify_keeps_peaks():
     """Output stays THIN along flat resting spans while keeping the crossover
-    peak (the look). Engine-agnostic form of the old _simplify check -- the
+    peak (the look). The
     budget is half-diameter sampling of the whole line, which any flat-span
     thinning must beat comfortably."""
     d = 0.02
@@ -508,8 +506,7 @@ def converter_wires_the_three_sag_modes():
         # the cache meta must separate the three, or the player rides the wrong one.
         # Indices are POSITIVE and named: the meta grows by appending (see
         # mew_analysis._META_KEYS, "extra trailing keys are safe"), so `m[-1]`
-        # silently re-points at the new field every time one is added -- it read
-        # sag_approx until the cache generation was appended in 2026-08.
+        # silently re-points at the new field every time one is added.
         I_NO_SAG, I_SAG_APPROX = 1, 9
         assert (m_ex[I_SAG_APPROX], m_ap[I_SAG_APPROX],
                 m_off[I_SAG_APPROX]) == (0.0, 1.0, 0.0)

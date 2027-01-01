@@ -53,7 +53,7 @@ class _ViewerMixin:
         self.sim_render = tk.StringVar(value=RENDER_VAL2LBL["tube:12"])
         srow = ttk.Frame(sim)
         srow.pack(anchor="w", pady=(0, 8))
-        ttk.Label(srow, text="Deposition quality:").pack(side="left")
+        ttk.Label(srow, text="Deposition quality").pack(side="left")
         simq = ttk.Combobox(srow, textvariable=self.sim_render,
                             state="readonly", width=18,
                             values=[lbl for lbl, _ in RENDER_CHOICES])
@@ -88,7 +88,7 @@ class _ViewerMixin:
         self.stl_render = tk.StringVar(value=RENDER_VAL2LBL["wireframe"])
         qrow = ttk.Frame(stlf)
         qrow.pack(anchor="w", pady=(0, 8))
-        ttk.Label(qrow, text="View quality:").pack(side="left")
+        ttk.Label(qrow, text="View quality").pack(side="left")
         stlq = ttk.Combobox(qrow, textvariable=self.stl_render,
                             state="readonly", width=18,
                             values=[lbl for lbl, _ in RENDER_CHOICES])
@@ -235,11 +235,11 @@ class _ViewerMixin:
         the modern shell _spawn_player routes this to the embedded unified Viewer;
         the classic UI opens a window."""
         if not (self.last_gcode and os.path.isfile(self.last_gcode)):
-            self._refuse("Nothing to simulate yet. Press Generate first.")
+            self._refuse("Not opened: no g-code has been generated")
             return
         args = self._player_args(static=True)
         if args is None:
-            self._refuse("Nothing to simulate yet. Press Generate first.")
+            self._refuse("Not opened: no g-code has been generated")
             return
         line = int(getattr(self, "_gcode_selected_line", None) or 1)
         args += ["--goto-line", str(line)]
@@ -288,7 +288,7 @@ class _ViewerMixin:
 
     def _copy_gcode_text(self):
         self._copy_text(self.gcode_text.get("1.0", "end-1c"))
-        self.status.set("G-code copied to clipboard.")
+        self.status.set("Copied the g-code")
 
     def _refresh_gcode_display_on_toggle(self):
         """Re-render the embedded g-code text when the travel-as-G1 box flips, so
@@ -322,7 +322,7 @@ class _ViewerMixin:
             except Exception:  # noqa: BLE001 -- a label, never a blocker
                 shown = None
             text = ((shown or os.path.basename(self.last_gcode)) if has_g
-                    else "No design generated yet.")
+                    else "")
             # a file that sets its own nozzle temperature is simulated at it
             # (gui_sim._sim_temperature_arg), and the panel says so
             note_fn = getattr(self, "_sim_temperature_note", None)
@@ -432,8 +432,7 @@ class _ViewerMixin:
                 self._build_exact_stl(
                     then=lambda p: self._launch_stl_viewer(p, "exact"))
             else:
-                self._refuse("No STL yet. Press Generate with an STL in the "
-                             "export, then view it.")
+                self._refuse("Not opened: the last Generate wrote no STL")
             return
         # wireframe / tube: render the .depo centrelines (no mesh read). Hand the
         # viewer the STL PATH (real, or the would-be path beside the cache) so it
@@ -445,7 +444,7 @@ class _ViewerMixin:
         elif self.last_stl and os.path.isfile(self.last_stl):
             self._launch_stl_viewer(self.last_stl, render)   # no cache -> mesh fallback
         else:
-            self._refuse("Nothing to view yet. Press Generate first.")
+            self._refuse("Not opened: no result has been generated")
 
     def _depo_stem(self):
         """The output stem the .depo cache belongs to -- last_depo with the FULL
@@ -480,7 +479,7 @@ class _ViewerMixin:
         try:
             subprocess.Popen(args, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open the viewer: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the viewer: %s" % exc)
 
     def _fiber_diam_faces(self):
         """(diameter, faces) parsed from the run's fiber params, with fallbacks --
@@ -537,7 +536,7 @@ class _ViewerMixin:
         big they would be and builds only on a yes (`ask=False`)."""
         depo = self.last_depo
         if not (depo and os.path.isfile(depo)):
-            self._refuse("Nothing to build from yet. Press Generate first.")
+            self._refuse("Not built: no g-code has been generated")
             return
         if getattr(self, "_exact_build_busy", False):
             return
@@ -568,16 +567,14 @@ class _ViewerMixin:
                else getattr(self, "s_travel_in_stl", None))
         if bool(tis is not None and tis.get()):
             args.append("--travel-in-stl")
-        self.status.set("Building exact mesh (no re-solve)…")
+        self.status.set("Building the STL…")
         self._launch_exact_build(args, out, then)
 
     def _launch_exact_build(self, args, out, then):
         """Launch the exact-mesh subprocess off the Tk thread and route completion
         to _exact_built. Uses Popen (NOT subprocess.run) and REGISTERS the handle
         as self.proc, so the shared bottom-bar Cancel (self.cancel ->
-        self.proc.terminate) can actually kill a heavy mesh build. Previously it ran
-        as an unregistered subprocess.run in a daemon thread, so Cancel was a no-op
-        and Generate/View stayed disabled for the whole build.
+        self.proc.terminate) can actually kill a heavy mesh build.
 
         The worker touches only self.proc (an atomic attribute set) and a result
         box; completion is delivered by a MAIN-thread poller -- self.root.after is
@@ -633,19 +630,19 @@ class _ViewerMixin:
             pass
         if getattr(self, "cancelled", False):
             self.cancelled = False
-            self.status.set("Exact mesh build cancelled.")
+            self.status.set("STL build cancelled")
             return
         if too_big is not None:
             self._ask_big_stl(too_big, then)
             return
         if ok:
             self.last_stl = out
-            self.status.set("Exact mesh ready.")
+            self.status.set("STL built")
             self._sync_result_buttons()
             if then:
                 then(out)
         else:
-            self.status.set("Exact mesh build failed.")
+            self.status.set("Could not build the STL")
 
     def _ask_big_stl(self, size, then):
         """The converter refused to write an STL past STL_ASK_BYTES and said
@@ -662,13 +659,11 @@ class _ViewerMixin:
         disk = ""
         if free is not None and free < 2 * n_bytes:
             # built in the scratch folder, then copied to where it is saved
-            disk = (" This disk has %s free, and the file is written once "
-                    "here and again where you save it." % _fmt_bytes(free))
-        msg = ("This STL would be about %s (%s triangles). Most STL viewers "
-               "and slicers cannot open a file that size, and it takes a "
-               "long time to write.%s\n\nTo make it smaller, lower Tube "
-               "facets or Mesh detail under Settings (⚙) → Quality, then "
-               "Generate again.\n\nBuild it anyway?"
+            disk = (" This disk has %s free, and saving needs room for two "
+                    "copies." % _fmt_bytes(free))
+        msg = ("The STL would be about %s (%s triangles). Most STL viewers "
+               "and slicers cannot open a file that size.%s\n\nLower tube "
+               "facets or mesh detail (Settings, Quality) make it smaller."
                % (big, _fmt_count(n_tri), disk))
         # "Don't ask again" covers the size advice only: a disk too small
         # for the file still asks every time
@@ -678,19 +673,17 @@ class _ViewerMixin:
         if key and gui_prefs.is_hidden(key):
             yes = True
         elif callable(ask):
-            yes = ask("A very large STL", msg,
-                      [("yes", "Build it anyway"), ("no", "Don't build")],
+            yes = ask("Large STL", msg,
+                      [("yes", "Build"), ("no", "Cancel")],
                       default=0, cancel="no", dont_ask=key,
                       remember=("yes",)) == "yes"
         else:
-            yes = messagebox.askyesno("A very large STL", msg,
+            yes = messagebox.askyesno("Large STL", msg + "\n\nBuild it?",
                                       icon="warning", parent=self.root)
         if yes:
             self._build_exact_stl(then=then, ask=False)
         else:
-            self._refuse("Not built: the STL would be about %s. Lower Tube "
-                         "facets or Mesh detail under Settings (⚙) → "
-                         "Quality, then Generate again." % big)
+            self._refuse("Not built: the STL would be about %s" % big)
 
     def _viewer_color_args(self):
         """`--colors name=rrggbb,...` for stl_viewer, from the scaffold colour
@@ -743,7 +736,7 @@ class _ViewerMixin:
         panel. Never passed by the classic UI, so its behaviour is unchanged."""
         args = self._player_args(live=live, static=static)
         if args is None:
-            self._refuse("Nothing to play yet. Press Generate first.")
+            self._refuse("Not opened: no g-code has been generated")
             return
         self._spawn_player(args, live, static=static)
 
@@ -843,15 +836,13 @@ class _ViewerMixin:
             clear()     # a new viewer says again if it has to step down
         if hasattr(self, "_gce_page_scope") and render.startswith("tube:"):
             # Smooth draws the tube facets the design was generated with; Fast
-            # draws at most 6, as its label promises. Both used to take the
-            # design's count, so choosing Fast changed nothing.
+            # draws at most 6, as its label promises.
             faces = max(3, self._fiber_diam_faces()[1])
             if render != "tube:12":
                 faces = min(faces, int(render.split(":", 1)[1]))
             render = "tube:%d" % faces
         args += ["--render", render]
-        # the Simulation page's "Lower the quality to fit memory",
-        # unticked: draw the quality above, always
+        # "Lower to fit memory" unticked: always draw the quality above
         fit = getattr(self, "sim_fit_memory", None)
         if fit is not None and not fit.get() and render.startswith("tube:"):
             args.append("--keep-quality")
@@ -902,13 +893,13 @@ class _ViewerMixin:
         try:
             subprocess.Popen(args, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open Simulation: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the simulation: %s" % exc)
 
     def view_gcode(self):
         """Load the last g-code into the embedded G-code text tab and switch to
         it (the text view is in-process now, not a separate window)."""
         if not (self.last_gcode and os.path.isfile(self.last_gcode)):
-            self._refuse("No g-code yet. Press Generate first.")
+            self._refuse("Not opened: no g-code has been generated")
             return
         self._load_gcode_text()
         try:
@@ -921,7 +912,7 @@ class _ViewerMixin:
         self.root.clipboard_append(text)
         # clipboard survives after the app closes
         self.root.update()
-        self.status.set("G-code copied to clipboard.")
+        self.status.set("Copied the g-code")
 
 
 #: gcode_to_fibers.STL_TOO_BIG_EXIT, kept here so the GUI need not import the

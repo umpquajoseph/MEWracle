@@ -28,8 +28,7 @@ FAILURES = []
 
 
 def _snapshot(app):
-    """Snapshot every persisted var (the old _current_settings_snapshot name in
-    the gui skill's smoke snippet is stale -- the presets split superseded it)."""
+    """Snapshot every persisted var."""
     return {k: w.get() for k, w in app._persist_map().items()}
 
 
@@ -128,8 +127,7 @@ def scaffold_vars_are_persisted():
 
 
 def persist_parity():
-    """The modern UI saves the sweeps and positioning pages' controls. (The
-    classic developer UI is retired; this no longer diffs against it.)"""
+    """The modern UI saves the sweeps and positioning pages' controls."""
     modern_keys = set(_M["app"]._persist_map())
     assert any(k.startswith("sw.") for k in modern_keys),         "sweeps page persist keys missing"
     assert not any(k.startswith("pos.") for k in modern_keys), \
@@ -169,10 +167,9 @@ def mandrel_mode_wires_the_shared_worker():
                 # click posture, not a design input, so it must not travel in
                 # a preset. Neither does `m.cell_status`, which is derived.
                 "m.cell_graph", "m.cell_grid",
-                # the outcome-first redesign: which way the page is driven, the
-                # pore it is driven TO, and the two search bounds. `m.cell_fit`
-                # survives above even though the combobox is gone -- the two
-                # "Use" buttons under the resolved table write it now.
+                # which way the page is driven, the pore it is driven TO, and the
+                # two search bounds. `m.cell_fit` has no combobox: the two
+                # "Use" buttons under the resolved table write it.
                 "m.design_mode", "m.pore_target", "m.length_tol",
                 "m.eta_cap",
                 # the two ALTERNATIVES-LADDER pins: which rung of the helix
@@ -238,12 +235,11 @@ def a_legacy_preset_still_means_the_angle_it_pinned():
 
 
 def a_legacy_end_margin_becomes_an_offset_from_the_left():
-    """`m.end_margin` was the 4-axis placement until 2026-09-03 and meant "this
-    far in from the rod's LEFT end" -- the left rung of the ladder that replaced
-    it.
+    """`m.end_margin` is an old 4-axis placement key meaning "this far in from the
+    rod's LEFT end" -- the left rung of the ladder.
 
-    Dropped rather than migrated, an old tube preset loads with the offset at
-    its factory 0 and prints flush with the rod tip, silently losing the
+    Dropped rather than migrated, an old tube preset would load with the offset at
+    its factory 0 and print flush with the rod tip, silently losing the
     clearance it was saved with. Same shape as the mode migration above.
 
     RED CONTROL INCLUDED: a preset that already carries the new keys must come
@@ -263,10 +259,10 @@ def a_legacy_end_margin_becomes_an_offset_from_the_left():
 
 
 def a_legacy_holder_stl_moves_into_the_bed_slot():
-    """`rotary.stl` was a second STL slot beside the bed one until 2026-09-03.
+    """`rotary.stl` is an old second STL slot beside the bed one.
 
-    A 4-axis rig has no bed, so the holder now goes IN the bed slot and that key
-    is gone. Dropped rather than moved, a preset naming a holder would load with
+    A 4-axis rig has no bed, so the holder goes IN the bed slot. Dropped rather
+    than moved, a preset naming a holder would load with
     no collector body at all and the user's holder would simply vanish.
 
     RED CONTROL INCLUDED: a preset that names BOTH was written by a rig that had
@@ -282,9 +278,9 @@ def a_legacy_holder_stl_moves_into_the_bed_slot():
     assert kept["machine.z_stl"] == "bed.stl", kept
     # ... and a preset with no holder at all is untouched
     assert "machine.z_stl" not in mig({"s.width": "10"})
-    # "that key is gone": no widget writes it, and left in the persist map it
-    # belongs to no machine key list, so every SCAFFOLD preset saved a blank
-    # copy of it (found 2026-09-24 by a close/reopen round-trip of every field)
+    # no widget writes the old key, and left in the persist map it
+    # belongs to no machine key list, so every SCAFFOLD preset would save a blank
+    # copy of it
     assert "rotary.stl" not in _M["app"]._persist_map()
 
 
@@ -296,7 +292,7 @@ def a_legacy_preset_is_not_hidden_by_a_namesake():
     name clash: on disk, never in the list. Found by a
     legacy-preset probe.
 
-    It now arrives under the "(2)" name an Import gives a clash.
+    It arrives under the "(2)" name an Import gives a clash.
     RED CONTROL INCLUDED: a legacy preset with a fresh name keeps it exactly.
     """
     import json
@@ -377,16 +373,15 @@ def collector_toggle_drives_the_worker_argv():
 
     This drives the REAL chain -- `run()`, not a hand-set `_mandrel_dispatch` --
     because that flag is set by `_MandrelMixin.run()` as a CONSEQUENCE of
-    `_active_mode()`. Setting it by hand skips the very link under test: an
-    earlier draft of this case did exactly that and stayed green against a
-    `_active_mode()` that could not see the toggle at all.
+    `_active_mode()`. Setting it by hand skips the very link under test and
+    stays green against a `_active_mode()` that cannot see the toggle at all.
 
     The worker launch is the seam: `subprocess.Popen` is stubbed to raise, which
     lands in run()'s own error branch after argv and the fibre params are built.
 
     RED CONTROL: with `gui_core._active_mode()` reverted to the pre-merge
     frame-identity dispatch, the mandrel half fails -- `--mandrel` never reaches
-    argv and `--width` does. Verified 2026-09-01."""
+    argv and `--width` does. Verified."""
     import gui_run
     app, root = _M["app"], _M["root"]
     app.nb.select(app._page_frames["scaffold"])
@@ -568,13 +563,12 @@ def export_panel_reaches_the_tube_worker():
         assert phrase in blob, (
             f"{phrase!r} is not among the sections hidden in 4-axis -- either it "
             f"is shown while inert, or it moved")
-    # The other half of the same rule, and the guard against this change being
-    # The exit move joined that half on 2026-09-03: a tube has no plate edge but
-    # it has two ends, so `scaffold_gcode`'s mandrel branch now routes
+    # The other half of the same rule. The exit move is in it: a tube has no plate
+    # edge but it has two ends, so `scaffold_gcode`'s mandrel branch routes
     # --exit-margin to `gcode_exit.mandrel_exit_x`. It must be SHOWN in 4-axis,
-    # and it must not still call itself a plate.
-    # quietly reverted: render travel is WIRED on a tube now (the argv above),
-    # so it must not be collector-registered plate-only any more.
+    # and it must not call itself a plate.
+    # Render travel is WIRED on a tube (the argv above), so it must not be
+    # collector-registered plate-only.
     assert "Render travel" not in " ".join(every), (
         "the travel-fibre box is hidden in 4-axis again, but the tube worker "
         "argv above still carries --render-travel -- wired and hidden at once")
@@ -611,7 +605,7 @@ def a_planar_preview_result_cannot_land_on_the_tube():
 
     RED CONTROL: drop `and not self._mandrel_is_active()` from
     `gui_preview._pv_apply_result` and the mandrel-mode assertion below fails.
-    Verified 2026-09-01."""
+    Verified."""
     app, root = _M["app"], _M["root"]
     app.nb.select(app._page_frames["scaffold"])
     root.update()
@@ -882,8 +876,8 @@ def the_mandrel_rcir_law_reaches_the_placement():
         note = app._phys_mandrel_note.get()
         # a calibrated pair outranks the law, so only claim it when none is set
         if not (app.m_lag_axial.get().strip() and app.m_lag_circ.get().strip()):
-            assert "your own R_cir law" in note, note
-        assert "your own R_cir law" in app._summary_phys_lag()
+            assert "(your own law)" in note.split("Circumferential lag")[1], note
+        assert "your own circumferential lag law" in app._summary_phys_lag()
         src = strip.label._src
         assert src != shipped, "the strip still shows Equation 7"
         assert "0.5" in src and "R_{ax}" in src and "varepsilon" in src, src
@@ -919,8 +913,8 @@ def physics_law_editor_reaches_the_worker():
     """The "Try a different form" panel, end to end: type a law -> Apply -> the persist
     map -> the profile snapshot the workers read -> the geometry.
 
-    Asserting the CHAIN and not the widget is the point. Every earlier version of
-    this feature's guard could pass with the editor writing to a var nothing
+    Asserting the CHAIN and not the widget is the point. A widget check
+    passes with the editor writing to a var nothing
     reads: `_calibration_persist_keys` is `list(cal_vars)`, so a var that exists
     is automatically "persisted" whether or not `models_from_profile` decodes it.
     The only honest check is the depth the sag solver would actually use.
@@ -1007,9 +1001,9 @@ def preview_can_be_disabled():
     """"Disable preview" is persisted on the scaffold preset, OFF by default,
     and while ticked no preview build reaches the worker for ANY collector.
 
-    Asked for after a 12 x 12 mm design on an imported collector previewed for
-    ~110 s on a thread inside the GUI process and made the whole window lag
-    (2026-09-16). The worker is stubbed so nothing actually builds; the
+    A 12 x 12 mm design on an imported collector previews for ~110 s on a thread
+    inside the GUI process and makes the whole window lag.
+    The worker is stubbed so nothing actually builds; the
     MAILBOX is what is observed, because a queued job is the thing the switch
     exists to stop.
 
@@ -1153,8 +1147,8 @@ def viewer_plays_the_generated_machine():
     Machine page since. The Hide ticks stay live; a result this session did
     not generate still reads the page.
 
-    Reported: a 4-axis scaffold generated, the toggle switched back to 3
-    axis, the Viewer opened -- the 3-axis machine. Stood in for by writing
+    A 4-axis scaffold generated, the toggle switched back to 3 axis and the
+    Viewer opened must not show the 3-axis machine. Stood in for by writing
     the fields the toggle's machine load writes (the rotary, the bed).
 
     RED proof: `gui_sweeps._sw_rig_machine_args` (the modern
@@ -1247,7 +1241,7 @@ def sag_solver_argv_matrix():
                 if val != "off":
                     assert "--sag-multiplier" in argv, \
                         f"{val}/{label}: sag multiplier dropped"
-    # back to the default and prove it emits neither flag (the old unticked box)
+    # back to the default and prove it emits neither flag
     app.s_sag_mode.set(SAG_SOLVER_VAL2LBL["exact"])
     app.sag_mode.set(SAG_SOLVER_VAL2LBL["exact"])
     for argv in (scaffold_args(), app._build_args_gcode(),
@@ -1383,7 +1377,7 @@ def physics_laws_switch_independently():
     (sim_sag_law), Fiber fusion (sim_physical_fusion) and Fiber diameter
     (sim_diam_law, the inverse of sim_diam_override).
 
-    RED CONTROLS (2026-10-20, each a one-line revert run against this case):
+    RED CONTROLS (each a one-line revert run against this case):
     dropping the sim_sag_law gate from `gui_args._sag_solver_args` fails the
     "--no-sag" assert; dropping `--no-jet-lag` from `gui_sim._export_prefix`
     fails the lag-off assert."""
@@ -1646,9 +1640,8 @@ def a_summary_never_takes_the_page_down():
 
     THE HOOK IS THE WHOLE TEST. Summaries are recomputed from an after_idle
     callback, so an exception there goes to Tk's report_callback_exception, gets
-    printed to stderr, and never reaches root.update(). A first version of this
-    case asserted on the tile's TEXT instead and stayed GREEN with both guards
-    ripped out of gui_pages -- it could not see the thing it is named after.
+    printed to stderr, and never reaches root.update(). Asserting on the
+    tile's TEXT instead stays GREEN with both guards ripped out of gui_pages.
     Installing the hook is the only vantage point the property is visible from."""
     app, root = _M["app"], _M["root"]
     v = app.scaf_vars[0]
@@ -1697,10 +1690,6 @@ def main():
               export_panel_reaches_the_tube_worker)
         check("a planar preview result cannot land on the tube",
               a_planar_preview_result_cannot_land_on_the_tube)
-        # ("Mandrel form matches scaffold margin" retired 2026-09-01: after the
-        #  tab merge there is ONE form and one inset, so the assertion could no
-        #  longer fail. Its replacement is the colour-inheritance guard above,
-        #  which is the invariant the merge actually had to establish.)
         check("a summary never takes the page down",
               a_summary_never_takes_the_page_down)
         check("law editor reaches the worker profile",
@@ -1733,10 +1722,9 @@ def main():
         # real window sizes, and run earlier it knocked the two DPI-fit cases
         # that follow it over
     n_fail = len(FAILURES)
-    # Counted, not hardcoded. The literal that used to sit here had drifted to 32
-    # against 42 cases actually run, so a case that never executed -- a teardown
-    # that swallowed the tail of the list -- would still have printed a full
-    # green total. (Found 2026-09-01 while adding the collector-toggle cases.)
+    # Counted, not hardcoded: against a literal, a case that never executed -- a
+    # teardown that swallowed the tail of the list -- would still print a full
+    # green total.
     total = len(RAN)
     print(f"\n{'FAIL' if n_fail else 'PASS'}: {total - n_fail}/{total} tests passed")
     if n_fail:

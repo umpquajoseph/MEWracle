@@ -23,6 +23,7 @@ classic (developer) UI never imports this module."""
 
 import os
 import gui_units
+import weakref
 import tkinter as tk
 from tkinter import ttk
 import tkinter.font as _tkfont
@@ -111,6 +112,87 @@ def _font(widget, name, fallback):
     except Exception:  # noqa: BLE001
         pass
     return fallback
+
+
+#: the live info marks, repainted on a theme change (they are plain tk labels)
+_DOTS = weakref.WeakSet()
+_DOT_TONE = {"idle": "#646a71", "hot": "#2f6fd6"}
+_DOT_IMAGES = {}
+
+
+def set_dot_tones(idle, hot):
+    """The info mark's two colours: at rest, and under the pointer."""
+    _DOT_TONE.update(idle=idle, hot=hot)
+    for d in list(_DOTS):
+        try:
+            d.repaint()
+        except tk.TclError:
+            pass
+
+
+def _dot_image(widget, colour):
+    """An "i" in a thin circle, drawn at 4x and scaled down, or None without
+    PIL. The fonts' own ⓘ differs in size and weight between machines."""
+    try:
+        from PIL import Image, ImageDraw, ImageTk
+    except ImportError:
+        return None
+    side = max(12, round(13 * widget.winfo_fpixels("1i") / 96.0))
+    key = (id(widget.tk), colour, side)
+    if key not in _DOT_IMAGES:
+        n, s = side * 4, side * 4 / 13.0
+        rgb = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        im = Image.new("RGBA", (n, n), rgb + (0,))
+        d = ImageDraw.Draw(im)
+        d.ellipse((s * .6, s * .6, n - s * .6, n - s * .6),
+                  outline=rgb + (255,), width=max(4, round(s)))
+        c, w = n / 2.0, s * .68
+        d.ellipse((c - w * 1.15, s * 3.1, c + w * 1.15, s * 3.1 + w * 2.3),
+                  fill=rgb + (255,))
+        d.rectangle((c - w, s * 5.7, c + w, s * 9.8), fill=rgb + (255,))
+        _DOT_IMAGES[key] = ImageTk.PhotoImage(
+            im.resize((side, side), Image.LANCZOS), master=widget)
+    return _DOT_IMAGES[key]
+
+
+def ground_of(widget):
+    """The background `widget` is drawn on, tk or ttk."""
+    try:
+        return str(widget.cget("background"))
+    except tk.TclError:
+        pass
+    try:
+        st = ttk.Style(widget)
+        name = str(widget.cget("style")) or widget.winfo_class()
+        return st.lookup(name, "background") or _TIP["bg"]
+    except tk.TclError:
+        return _TIP["bg"]
+
+
+class _InfoDot(tk.Label):
+    """The mark itself, on its parent's own background."""
+
+    def __init__(self, parent):
+        super().__init__(parent, bd=0, padx=0, pady=0, highlightthickness=0,
+                         cursor="hand2")
+        self._hot = False
+        self.bind("<Enter>", lambda _e: self._heat(True), add="+")
+        self.bind("<Leave>", lambda _e: self._heat(False), add="+")
+        _DOTS.add(self)
+        self.repaint()
+
+    def _heat(self, on):
+        self._hot = on
+        self.repaint()
+
+    def repaint(self):
+        colour = _DOT_TONE["hot" if self._hot else "idle"]
+        img = _dot_image(self, colour)
+        if img is None:
+            self.configure(text="ⓘ", fg=colour)
+        else:
+            self.configure(image=img)
+        self.configure(background=ground_of(self.master))
 
 
 def set_tip_palette(bg, fg, border):
@@ -270,7 +352,7 @@ def _open_popup(anchor, text, title, wrap):
         tk.Label(body, text=title, justify="left", background=_TIP["bg"],
                  foreground=_TIP["fg"],
                  font=_font(anchor, "MewSection", ("Segoe UI", 10, "bold")),
-                 padx=12).pack(anchor="w", fill="x", pady=(9, 1))
+                 padx=12).pack(anchor="w", pady=(9, 1))
     picture = _image_label(body, anchor, text)
     if picture is not None:
         picture.configure(padx=12)
@@ -315,7 +397,7 @@ def info_dot(parent, text, wrap=380, title=None):
     page needs that: four of its Process-settings sub-sections are ONE set of widgets
     shared by both print tabs, so the Instructions step number a dot quotes has to
     follow the selected tab rather than be frozen at build time."""
-    lbl = ttk.Label(parent, text="ⓘ", cursor="hand2", style="Hint.TLabel")
+    lbl = _InfoDot(parent)
     cell = {"text": text, "title": title}
 
     def _set(new_text, new_title=None):
@@ -368,7 +450,7 @@ GLOSSARY = {
         "a sewing machine, so fibers wobble instead of landing straight."),
     "jet lag": pic("jet_lag",
         "The molten jet trails behind the moving nozzle, so fiber lands a "
-        "short distance BEHIND where the nozzle is, and sharp corners come "
+        "short distance behind where the nozzle is, and sharp corners come "
         "out rounded."),
     "Taylor cone": ("The cone of molten polymer at the nozzle that necks down "
                     "into the jet. It is drawn in the simulation only and never "
@@ -377,12 +459,12 @@ GLOSSARY = {
             "round a 90° corner without slowing to a stop. Read it from your "
             "printer's config."),
     "stepover": pic("stepover",
-        "Fiber spacing: how far apart neighbouring fibers are laid in one "
-        "layer, centre to centre. The open pore between them is this less "
+        "Fiber spacing: how far apart neighboring fibers are laid in one "
+        "layer, center to center. The open pore between them is this less "
         "the fiber diameter: 0.5 mm with a 25 µm fiber leaves a 475 µm "
         "pore."),
     "stabilization base": pic("stabilization",
-        "A small dense pad printed FIRST, in the same continuous fiber, so "
+        "A small dense pad printed first, in the same continuous fiber, so "
         "the jet is already steady before the real part starts."),
     "standoff": ("The gap from the nozzle down to the collector: the fiber's "
                  "working height, and the distance the electric field spans."),
@@ -416,8 +498,8 @@ GLOSSARY = {
     "fusion": ("Where fibers touch, the upper one settles into the one below "
                "instead of stacking full-height, so the structure is shorter than "
                "diameter × number-of-layers. Two kinds, calibrated separately on "
-               "the Physics page: a JUNCTION where fibers cross briefly at a point, "
-               "and a STRAIGHT SPAN where they stack collinearly for a long run "
+               "the Physics page: a junction where fibers cross briefly at a point, "
+               "and a straight span where they stack collinearly for a long run "
                "(a wall, or a fiber sagging into a valley onto the parallel layer "
                "below). Suspended spans never fuse: there is nothing under them."),
     "array": ("Tile one scaffold into a grid of identical copies. When on, the copy "
@@ -432,7 +514,7 @@ GLOSSARY = {
     "kinematics": ("Which axis each part of the printer moves on, e.g. the head "
                    "moves in X/Y and the bed in Z. Pick the option that matches "
                    "your printer so the simulation moves correctly."),
-    "pore size": ("The open gap between neighbouring fibers in a layer: the "
+    "pore size": ("The open gap between neighboring fibers in a layer: the "
                   "fiber spacing less the fiber diameter. It is the grid's hole "
                   "size."),
 }

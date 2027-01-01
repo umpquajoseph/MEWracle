@@ -26,6 +26,9 @@ import gui_form
 import gui_pagestack
 import gui_prefs
 import gui_physics_diagrams
+import gui_sections
+import gui_run
+import gui_status
 import gui_widgets
 import gui_tips
 from gui_tips import add_tip
@@ -46,8 +49,13 @@ class _SaveGcodeButton(ttk.Button):
     config = configure
 
 
-class _ShellMixin:
+class _ShellMixin(gui_status._StatusMixin):
     SHELL_MIN_W, SHELL_MIN_H = 1080, 640
+
+    #: the two Setup pages' inset (left, top, right, bottom): the list and the
+    #: settings run to the window's bottom edge, where each scrolls
+    _SETUP_MARGIN = (gui_fonts.PAGE_MARGIN, gui_fonts.SP["l"],
+                     gui_fonts.SP["m"], 0)
 
     # The top row, left to right: (tab, its label, the pages under it). The
     # first page is where a click lands. More's pages are a menu; a tab with
@@ -57,7 +65,7 @@ class _ShellMixin:
                 ("calibrate", "Calibrate", ("calibration",)),
                 ("design", "Design", ("gcode", "scaffold")),
                 ("simulation", "Simulation", ("view",)),
-                ("more", "More ▾", ("history", "machine_link", "log")))
+                ("more", "More", ("history", "machine_link", "log")))
 
     # Generate-button labels per input mode: "Generate" on every page. Home's
     # step 3, the tour and Ctrl+G all call it Generate, and a G-code page run
@@ -92,8 +100,8 @@ class _ShellMixin:
         self._build_top_row(outer)
 
         # The page container. NOT a Notebook: a notebook shows a page by
-        # unmapping the old one and mapping the new one, and that remap is what
-        # made a page switch fill in from the bottom over most of a second (the
+        # unmapping the old one and mapping the new one, and that remap makes a
+        # page switch fill in from the bottom over most of a second (the
         # paned re-division, the scroll-frame's width/scrollregion pass and the
         # preview re-render it sets off, with Windows painting ~1200 child HWNDs
         # in between). gui_pagestack keeps every page mapped and switches with
@@ -115,55 +123,42 @@ class _ShellMixin:
         self._noninput_frames.add(home)
         pages.append(("home", "home", "Home", home))
 
-        # --- Machine & collector: a module grid under the 3/4/5-axis toggle
-        #     (gui_pages._build_machine_grid). The toggle itself waits for the
-        #     Scaffold designer, which creates s_collector -- see
+        # --- Printer & collector: the preset bar, the 3/4-axis toggle, then
+        #     the page's sections (gui_sections.SectionNav, filled by
+        #     gui_pages._build_machine_grid). The section list and its settings
+        #     scroll on their own, so the page itself does not. The toggle
+        #     waits for the Scaffold designer, which creates s_collector -- see
         #     _finish_machine_page below. ----------------------------------- #
-        self.tab_machine = VScrollFrame(self.nb, padding=gui_fonts.PAGE_MARGIN)
+        self.tab_machine = ttk.Frame(self.nb, padding=self._SETUP_MARGIN)
         self.nb.add(self.tab_machine, text="Printer")
-        mbody = self.tab_machine.body
-        mbody.columnconfigure(0, weight=1)
-        ttk.Label(mbody, text="Printer & collector",
-                  style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        gui_form.page_intro(mbody, "Set up your printer once and save "
-                                   "it as a preset.")
-        self._build_machine_grid(mbody)
+        self.tab_machine.columnconfigure(0, weight=1)
+        self._build_machine_grid(self.tab_machine)
         pages.append(("machine", "setup", "Printer & collector",
                       self.tab_machine))
 
-        # --- Physics: one tiered page replacing the old Calibration + Printhead-sim
-        #     pages. Process (per-print) knobs on top, per-rig calibration below. Built
+        # --- Physics: one tiered page.
+        #     Process (per-print) knobs on top, per-rig calibration below. Built
         #     BEFORE the scaffold tab: _build_scaffold_tab fires the _build_sim_tab hook,
         #     which this mixin redirects onto the Process host (_sim_host) here. Gated on
         #     _build_sim_controls; the calibration section no-ops without physics. --- #
         self._sim_page = None
         self._physics_page = None
         if hasattr(self, "_build_sim_controls"):
-            page = VScrollFrame(self.nb, padding=gui_fonts.PAGE_MARGIN)
+            page = ttk.Frame(self.nb, padding=self._SETUP_MARGIN)
             self.nb.add(page, text="Physics")
             self._physics_page = page
             self._sim_page = page            # _build_sim_tab targets _sim_host
             self.tab_physics = page
             self._noninput_frames.add(page)
-            pbody = page.body
-            pbody.columnconfigure(0, weight=1)
-            ttk.Label(pbody, text="Physics", style="Title.TLabel").grid(
-                row=0, column=0, sticky="w")
-            intro = gui_form.page_intro(
-                pbody, self.PHYS_INTRO, wrap=900)
-            # the line also says whose values a fresh install shows, while it
-            # shows them (gui_pages._phys_intro_text)
-            self._phys_intro_label = intro.winfo_children()[0]
-            # THE MODULE GRID. Three columns, not the Scaffold page's two: there is
-            # no preview panel on this page, so the whole window width is the form
-            # pane. Card BODIES get that width either way (ModuleGrid opens a module
-            # over the entire grid), so the column count sizes the TILES alone.
-            grid = gui_widgets.ModuleGrid(pbody, columns=3)
-            grid.grid(row=2, column=0, sticky="nsew")
-            pbody.rowconfigure(2, weight=1)
+            page.columnconfigure(0, weight=1)
+            page.rowconfigure(1, weight=1)
+            # row 0 is the preset bar, which needs the preset store the
+            # Presets section makes (_build_calibration_section adds it)
+            grid = gui_sections.SectionNav(page)
+            grid.grid(row=1, column=0, sticky="nsew")
             self._physics_grid = grid
             # PROCESS, first in reading order and registered here so it leads the
-            # grid; its body is filled by the _build_sim_tab hook when the scaffold
+            # list; its body is filled by the _build_sim_tab hook when the scaffold
             # tab builds (self.scaf_vars must exist first, as in the classic UI).
             # Two more cards are in the same position -- Fiber diameter and
             # Visualization -- and _build_calibration_section stashes their hosts
@@ -232,9 +227,8 @@ class _ShellMixin:
         self._finish_machine_page()
 
         # G-code: the editor of the exact file Save writes, with the designer's
-        # preview beside it (gui_gcode_editor). It absorbs both the old
-        # "G-code import" page (Open file + the Convert-to-STL settings) and
-        # the old Results "G-code text" page, so one page, one name. It stays
+        # preview beside it (gui_gcode_editor). It also opens a file (with the
+        # Convert-to-STL settings) and shows a result's text. It stays
         # page id "gcode" and the "gcode" input mode.
         if hasattr(self, "_build_gcode_editor_page"):
             self.tab_gcode = ttk.Frame(self.nb)
@@ -401,18 +395,16 @@ class _ShellMixin:
     # the top row
     # ------------------------------------------------------------------ #
     def _build_top_row(self, outer):
-        """The row itself: wordmark and tabs on the left; the design's one-line
-        state, the G-code page's tools and the gear on the right. Under it, the
-        strip for a tab with two pages, in the grid only while it is wanted."""
+        """The tabs on the left, the G-code page's tools and the gear on the
+        right. Under it, the strip for a tab with two pages, gridded only while
+        it is wanted."""
         wrap = ttk.Frame(outer, style="Bar.TFrame")
         wrap.grid(row=0, column=0, sticky="ew")
         self._nav_wrap = wrap
-        row = ttk.Frame(wrap, style="Bar.TFrame", padding=(12, 1, 8, 1))
+        row = ttk.Frame(wrap, style="Bar.TFrame", padding=(8, 1, 8, 1))
         row.pack(fill="x")
         gui_widgets.hairline(wrap).pack(fill="x")
         self._nav_row = row
-        ttk.Label(row, text="MEWracle", style="TopWordmark.TLabel").pack(
-            side="left", padx=(0, 16))
 
         self._nav_btns = {}         # tab -> its button
         for tab, label, _pids in self.NAV_TABS:
@@ -472,9 +464,7 @@ class _ShellMixin:
                     command=lambda v=var: self._nav_select(v.get()))
                 self._nav_bars[tab] = (bar, var)
 
-        if hasattr(self, "_build_design_summary"):
-            self._build_design_summary(self._nav_row).pack(
-                side="right", fill="x", expand=True, padx=(16, 8))
+        self._finish_status_bar()
         # the dark_mode var and its pref, as in the classic strip -- the toggle
         # itself lives in the Settings panel (gui_settings), so the checkbox is
         # built and never shown
@@ -505,12 +495,12 @@ class _ShellMixin:
     def _nav_refresh(self):
         """Light the tab of the page on top, and show the strip under the row
         for a tab with two pages. The CAD page keeps its height and shows no
-        strip: the Scaffold designer is reached from Home's More tools (the
-        CAD page's Designer group was removed on purpose, 91e487b2)."""
+        strip: the Scaffold designer is reached from Home's More tools."""
         tab = self._nav_tab()
         for key, btn in self._nav_btns.items():
             btn.configure(style="TopTabSel.TButton" if key == tab
                           else "TopTab.TButton")
+        self._nav_more_mark()
         pid = self._nav_pid_of.get(self.nb.select())
         self._nav_seen.add(tab)
         if tab == "setup" and pid is not None:
@@ -524,6 +514,16 @@ class _ShellMixin:
             self._nav_strip.grid()
         else:
             self._nav_strip.grid_remove()
+
+    def _nav_more_mark(self):
+        """The chevron on More, which opens a menu, in the tab's text color."""
+        btn = self._nav_btns["more"]
+        pal = gui_widgets.palette()
+        lit = str(btn.cget("style")) == "TopTabSel.TButton"
+        img = gui_widgets.chevron_image(
+            btn, "down", pal["select_fg" if lit else "fg"], gap=5)
+        if img is not None:
+            btn.configure(image=img, compound="right")
 
     def _on_shell_tab_changed(self, _event=None):
         """Light the top row's tab for the active page (fires on user clicks AND
@@ -540,32 +540,13 @@ class _ShellMixin:
         home = self._page_frames.get("home")
         if home is not None and cur == str(home):
             self._refresh_home()
-        # Home's step 4 is done once Simulation has been shown this result
-        view = self._page_frames.get("view")
-        if view is not None and cur == str(view):
-            g = getattr(self, "last_gcode", None)
-            if g and os.path.isfile(g):
-                self._home_sim_seen = g
-        # The Machine link's "Will send" line is otherwise refreshed only by
+        # The Printer link's "Will send" line is otherwise refreshed only by
         # the connection pump, so a printer not yet connected read "No g-code
         # generated yet." straight after a Generate.
         link = self._page_frames.get("machine_link")
         if link is not None and cur == str(link) \
                 and hasattr(self, "_ml_refresh_print_name"):
             self._ml_refresh_print_name()
-        # A page's guide ("Design: the tree on the left is your print…",
-        # Calibrate's "Calibrate is optional…") belongs to that page. Leaving
-        # it takes the guide down, unless something else has been said since:
-        # reported, Print history still read Design's guide.
-        gce = self._page_frames.get("gcode")
-        guides = tuple(g for g in (getattr(self, "_GCE_ARRIVAL", None),
-                                   getattr(self, "_CAL_GUIDE", None)) if g)
-        if gce is not None and cur != str(gce) and guides:
-            try:
-                if self.status.get() in guides:
-                    self.status.set("")
-            except (AttributeError, tk.TclError):
-                pass
         # a page that held back its builds while hidden builds on arrival
         arrived = getattr(self, "_mandrel_page_arrived", None)
         if arrived is not None:
@@ -609,53 +590,54 @@ class _ShellMixin:
         if callable(follow):
             follow()
 
-    def _generate_next_step(self, lead="Done."):
-        """A Generate succeeded: say what comes next, in the words of the top
-        row and the bottom row, instead of a bare "Done.". It keeps the
-        "Done." prefix that scripts read. The G-code window also puts it in
-        its own notice bar, with the way to Simulation on it -- ONCE, the
-        first time it is shown (`generate_banner_seen` in gui_prefs.json, so
-        it survives a restart); every later Generate gets the status line
-        only. Another notice already up wins.
-        `lead` is what was made; Calibrate passes its own ("Generated every
-        slide → sweep_print.stl.")."""
+    def _generated_text(self):
+        """gui_run's line, with the print's time, or the plate check when
+        part of the print is off the plate."""
+        text = super()._generated_text()
+        if not text.startswith("Generated in"):
+            return text
         try:
-            pid = self._nav_pid_of.get(self.nb.select())
-        except (AttributeError, tk.TclError):
-            pid = None
-        # (Simulation folds the status row away too, and needs no pointer)
-        text = (lead + " Next: watch it print in Simulation, then Save "
-                "g-code as or Send to printer.")
-        full = getattr(self, "_gce_pv_full", None)
-        if pid == "gcode" and full and self._gce_off_plate(full[1] or {}):
-            # the picture's plate check: said at the moment the file is made
-            text = (lead + " Part of the print is off the plate: check "
-                    "Setup's Collector card before you print it.")
-        self.status.set(text)
-        show = getattr(self, "_gce_notice_show", None)
-        # a send's outcome was about the file before this one: the new
-        # result replaces it rather than leave "Sent …" over a file not sent
-        if (pid != "gcode" or not callable(show)
-                or getattr(self, "_gce_notice_kind", None)
-                not in (None, "generated", "send")):
-            return
-        import gui_prefs
-        if gui_prefs.get("generate_banner_seen"):
-            return
-        gui_prefs.update(generate_banner_seen=True)
+            full = getattr(self, "_gce_pv_full", None)
+            if self._active_mode() == "gcode" and full \
+                    and self._gce_off_plate(full[1] or {}):
+                return "Generated, but part of the print is off the plate"
+            st = getattr(self, "_gw_stats", None) or {}
+            if st.get("time") and st.get("text") == self.gce.get_text():
+                text += ", print time " + gui_run.duration(st["time"])
+            slow = self._scaffolds_below_cts() \
+                if self._active_mode() == "gcode" else []
+            if slow:
+                text += ", fiber coils: %s below the CTS" % (
+                    "speed" if self.gce_s_count.get() in (1, "1") else
+                    "scaffold %s" % ", ".join(map(str, slow)))
+        except Exception:  # noqa: BLE001 -- the time is a courtesy
+            pass
+        # a send's outcome was about the file before this one
+        hide = getattr(self, "_gce_notice_hide_if", None)
+        if callable(hide):
+            hide("send")
+        return text
 
-        def to_sim():
-            self._gce_notice_hide_if("generated")
-            self._nav_select("view")
-        show(text, [("Open Simulation", to_sim),
-                    ("OK", lambda: self._gce_notice_hide_if("generated"))],
-             kind="generated")
-        seq = self._gen_notice_seq = getattr(self, "_gen_notice_seq", 0) + 1
-
-        def expire():
-            if seq == self._gen_notice_seq:
-                self._gce_notice_hide_if("generated")
-        self.root.after(15000, expire)
+    def _scaffolds_below_cts(self):
+        """The numbers of the design's scaffolds printing under the critical
+        translation speed, where the jet coils. A scaffold whose speed cannot
+        be read is left out."""
+        out = []
+        count = int(self.gce_s_count.get() or 0)
+        for n, v in enumerate((self.gce_scaf_vars or ())[:count], 1):
+            try:
+                if v.get("speed_unit") is not None \
+                        and v["speed_unit"].get() == "× CTS":
+                    ratio = float(v["speed_ratio"].get())
+                else:
+                    cts, _src = v["speed"]._cts_current()
+                    ratio = float(v["speed"].get()) / (60.0 * cts)
+            except (KeyError, ValueError, TypeError, AttributeError,
+                    ZeroDivisionError, tk.TclError):
+                continue
+            if ratio < 1.0:
+                out.append(n)
+        return out
 
     # ------------------------------------------------------------------ #
     # action bar (the classic bottom strip, relocated + relabelled)
@@ -673,9 +655,7 @@ class _ShellMixin:
         self.run_btn.pack(side="left", padx=(0, 4))
         add_tip(self.run_btn, "Build what the active design page describes "
                               "(Ctrl+G).")
-        self.cancel_btn = ttk.Button(bar, text="Cancel", command=self.cancel,
-                                     state="disabled")
-        self.cancel_btn.pack(side="left", padx=4)
+        # (Cancel and the progress bar are on the status bar: gui_status)
 
         # Generation render quality -- same semantics/var as the classic strip
         # (lines/fibers skip the slow STL mesh; Export still builds exact).
@@ -684,13 +664,8 @@ class _ShellMixin:
         # var on every page
         self.gen_render = tk.StringVar(value=RENDER_VAL2LBL["tube:12"])
 
-        # determinate + empty when idle -- see gui_core's copy
-        self.progress = ttk.Progressbar(bar, mode="determinate", length=160,
-                                        maximum=1.0, value=0)
-        # off the row until a run starts (gui_run._progress_show)
-
-        # packed FIRST (before Generate), so a narrow window squeezes the
-        # progress bar, packed last, and never the Save buttons off the edge
+        # packed FIRST (before Generate), so a narrow window never pushes the
+        # Save buttons off the edge
         savef = ttk.Frame(bar, style="Bar.TFrame")
         savef.pack(side="right", before=self.run_btn)
         self.save_result_btn = ttk.Button(savef, text="Save STL as…",
@@ -701,9 +676,8 @@ class _ShellMixin:
                                                command=self.save_gcode_as,
                                                state="disabled")
         self.save_gcode_btn.pack(side="left", padx=2)
-        add_tip(savef, "Generated files live in a throwaway per-session "
-                       "scratch folder; save a copy to keep one. The scratch "
-                       "folder is removed when the app closes.")
+        add_tip(savef, "Generated files are deleted when MEWracle closes. "
+                       "Save a copy to keep one.")
         # the end of the line: what Save would write, sent to the printer
         self.send_btn = ttk.Button(savef, text="Send to printer",
                                    command=self.send_to_printer,
@@ -713,19 +687,9 @@ class _ShellMixin:
         add_tip(self.send_btn, "Send this g-code to the printer that Printer "
                                "link is connected to. Connect it under More.")
 
-        self.status = tk.StringVar(value="Ready.")
         # on every page, Simulation and the G-code window included: refusals
         # and run results are written here, so the row never folds away
-        self._shell_status = ttk.Label(outer, textvariable=self.status,
-                                       anchor="w", style="Hint.TLabel")
-        self._shell_status.grid(row=4, column=0, sticky="ew", padx=12,
-                                pady=(3, 4))
-        # wrap to the window instead of running off its edge: on a 1080 px
-        # window, or with display scaling, Calibrate's one-line guide was
-        # cut mid-sentence
-        st = self._shell_status
-        st.bind("<Configure>", lambda e: st.configure(
-            wraplength=max(1, e.width - 4)), add="+")
+        self._build_status_bar(outer, row=4)
 
     def _render_stepped_down(self, asked, shown, kept=False):
         """The viewer drew `shown` instead of the Display quality asked for
@@ -735,7 +699,7 @@ class _ShellMixin:
         quality asked anyway (`--keep-quality`, which always gets it).
 
         `kept` is the viewer's old flag for a quality it was told to keep
-        and still could not; since the one rule (2026-12-02) a kept quality
+        and still could not; since the one rule a kept quality
         is never stepped down, so it is never set."""
         lbl = getattr(self, "_sim_render_note_lbl", None)
         if lbl is None or not shown:
@@ -761,8 +725,8 @@ class _ShellMixin:
             panel.after_idle(lambda: (panel.update_idletasks(), fit()))
 
     def _sim_draw_full(self):
-        """"Draw full quality anyway" on the quality readout: untick "Lower
-        the quality to fit memory" (remembered) and re-open the
+        """"Draw at full quality" under the quality readout: untick "Lower
+        to fit memory" (remembered) and re-open the
         simulation at the quality asked."""
         self.sim_fit_memory.set(False)
         self._sim_fit_memory_chosen()
@@ -793,15 +757,24 @@ class _ShellMixin:
         self.play_gcode(static=True)
 
     def _sim_fit_memory_chosen(self):
-        """"Lower the quality to fit memory" ticked or unticked: remember
+        """"Lower to fit memory" ticked or unticked: remember
         it, and re-open the simulation that is showing so it takes effect."""
         gui_prefs.update(sim_fit_memory=bool(self.sim_fit_memory.get()))
         self._sim_render_chosen()
 
     def _viewer_running_changed(self, role, running):
         """An embedded viewer opened or went idle (ViewerPanel._set_running)."""
-        if role == "unified":
-            self._sync_overlay_buttons()
+        if role != "unified":
+            return
+        self._sync_overlay_buttons()
+        panel = getattr(self, "_unified_panel", None)
+        if panel is None:                # the panel is still being built
+            return
+        open_ = panel.session is not None
+        shown, other = ((panel.stop_btn, self.unified_view_btn) if open_
+                        else (self.unified_view_btn, panel.stop_btn))
+        other.grid_remove()
+        shown.grid()
 
     def _sync_overlay_buttons(self):
         """Grey the micrograph tools the Simulation page cannot use yet."""
@@ -838,8 +811,7 @@ class _ShellMixin:
             return
         if not getattr(self, "_ml_connected", False) \
                 or getattr(self, "_ml_client", None) is None:
-            self.status.set("Not sent: connect the Printer link to a printer, "
-                            "then press Send again.")
+            self.status.set("Not sent: no printer connected")
             self._nav_select("machine_link")
             return
         if self._ml_stale_reason():
@@ -993,51 +965,50 @@ class _ShellMixin:
             view.columnconfigure(0, weight=1)
             view.rowconfigure(0, weight=1)
             self._unified_view_frame = view
-            # NOT "then press Open viewer": a finished Generate brings the
-            # Viewer up on its own (on page entry, or at once when the run ends
-            # with this page on screen), so that would describe a button press
-            # the user never has to make. The button stays -- it reopens a
-            # viewer that was closed -- but it is not the way in.
+            # a finished Generate opens here by itself; the button in the foot
+            # reopens a simulation that was closed
             def idle_text():
-                # closed with a result on disk is not "nothing yet": say how
-                # to get it back instead of asking for a fresh Generate
                 if (getattr(self, "proc", None) is not None
                         or getattr(self, "_sw_build_busy", False)):
-                    return ("Generating.\n\nThe result opens here when "
-                            "it is done.")
+                    return "Generating…"
                 g = getattr(self, "last_gcode", None)
-                if g and os.path.isfile(g):
-                    return ("The simulation is closed.\n\nPress Open "
-                            "simulation to see the last result again.")
-                return ("Nothing to simulate yet.\n\nGenerate a design "
-                        "and it opens here.")
+                return ("Simulation closed" if g and os.path.isfile(g)
+                        else "No g-code to simulate")
             panel = make_panel(view, "unified", idle_text,
                                lambda: self.play_gcode(static=True),
                                rail_tools=True)
             panel.grid(row=0, column=0, sticky="nsew")
             self._unified_panel = panel     # the tour points at its Play bar
+            panel.can_reopen = lambda: idle_text() == "Simulation closed"
             right = panel.rail_tools
             right.columnconfigure((0, 1), weight=1, uniform="tools")
-            self.unified_status = tk.StringVar(value="No design generated yet.")
-            # a live status, the same shape as G-code text
-            gui_form.mark(ttk.Label(
+            # the file on show, and a note when it sets its own temperature
+            self.unified_status = tk.StringVar(value="")
+            shown = gui_form.mark(ttk.Label(
                 right, textvariable=self.unified_status,
-                style="ViewerCardKey.TLabel", wraplength=300,
-                justify="left"), "live").grid(
-                row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-            disp_tip = ("How the open viewer draws the fibers. It changes "
-                        "only the picture, never the exported files.\n\n"
+                style="ViewerCard.TLabel", wraplength=280,
+                justify="left"), "live")
+            shown.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+            shown.grid_remove()
+
+            def file_row(*_a):
+                shown.grid() if self.unified_status.get() \
+                    else shown.grid_remove()
+                self._sim_refit_foot()
+            self.unified_status.trace_add("write", file_row)
+            disp_tip = ("How the fibers are drawn. Exported files are not "
+                        "affected.\n\n"
                         + gui_tips.GLOSSARY.get("render quality", ""))
             quality = ttk.Frame(right, style="ViewerCard.TFrame")
             quality.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 6))
             quality.columnconfigure(1, weight=1)
-            dl = gui_form.mark(ttk.Label(quality, text="Display quality:",
+            dl = gui_form.mark(ttk.Label(quality, text="Display quality",
                                          style="ViewerCard.TLabel"), "label")
             dl.grid(row=0, column=0, sticky="w")
             dq = gui_form.mark(ttk.Combobox(
                 quality, textvariable=self.sim_render, state="readonly",
                 width=14, values=[lbl for lbl, _ in RENDER_CHOICES]), "field")
-            dq.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+            dq.grid(row=0, column=1, sticky="ew", padx=(8, 0))
             dq._mew_view_only = True    # (gui_catalog.display_only)
             add_tip(dl, disp_tip)
             add_tip(dq, disp_tip)
@@ -1046,16 +1017,15 @@ class _ShellMixin:
             self._sim_render_note = tk.StringVar(value="")
             self._sim_render_note_lbl = gui_form.mark(ttk.Label(
                 quality, textvariable=self._sim_render_note,
-                style="ViewerCard.TLabel", wraplength=300, justify="left"),
+                style="ViewerCard.TLabel", wraplength=280, justify="left"),
                 "live")
             # ...and the override for it, shown only beside that note
             self._sim_full_btn = ttk.Button(
-                quality, text="Draw full quality anyway",
+                quality, text="Draw at full quality",
                 style="ViewerBtn.TButton", command=self._sim_draw_full)
             add_tip(self._sim_full_btn,
-                    "Draw the Display quality asked for, without lowering it "
-                    "to fit memory. Remembered: it unticks “Lower "
-                    "the quality to fit memory” below.")
+                    "Draws the quality selected above and turns off “Lower "
+                    "to fit memory”.")
             self.sim_render.trace_add(
                 "write", lambda *_a: self._render_note_clear())
             # The user's say over the step-down: ticked (the default), a
@@ -1063,31 +1033,21 @@ class _ShellMixin:
             # rule (`draw_budget`) is drawn coarser; unticked, it is drawn
             # at the quality above, always (`--keep-quality`).
             # Remembered across sessions (gui_prefs), not part of a preset.
-            fit_tip = ("Ticked, a design too large for the Display quality "
-                       "is drawn at a coarser one, the same way every time, "
-                       "and the computer keeps room for everything "
-                       "else.\n\nUntick it to always draw the quality you "
-                       "chose. If a design is too large for the computer, "
-                       "the viewer then closes; the app stays open.")
+            fit_tip = ("A design too large for the selected quality is drawn "
+                       "at a coarser one. When off, a design that needs more "
+                       "memory than the computer has closes the viewer.")
             self.sim_fit_memory = tk.BooleanVar(
                 value=bool(gui_prefs.get("sim_fit_memory", True)))
             fit = gui_form.mark(ttk.Checkbutton(
-                quality, text="Lower the quality to fit memory",
+                quality, text="Lower to fit memory",
                 variable=self.sim_fit_memory,
                 style="ViewerCard.TCheckbutton",
                 command=self._sim_fit_memory_chosen), "field")
             fit.grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
             add_tip(fit, fit_tip)
             # A new quality applies at once to the simulation that is open.
-            # It used to wait for Open simulation, so a reader who picked
-            # Fibers (fast) kept looking at the old picture and the old note.
             dq.bind("<<ComboboxSelected>>",
                     lambda _e: self._sim_render_chosen(), add="+")
-            self.unified_view_btn = ttk.Button(
-                right, text="Open simulation", style="ViewerBtn.TButton",
-                command=lambda: self.play_gcode(static=True), state="disabled")
-            self.unified_view_btn.grid(row=2, column=0, columnspan=2,
-                                       sticky="ew")
             # micrograph overlay (physics): import / scale an image, pushed DOWN to the
             # open viewer as a live layer. File dialogs are naturally GUI-side; the
             # manipulation sliders appear in the viewer's sidebar.
@@ -1095,22 +1055,32 @@ class _ShellMixin:
                 # greyed until they can act: Import needs an open simulation
                 # to lay the image in, Scale needs an imported image
                 self._overlay_import_btn = ttk.Button(
-                    right, text="Import image\u2026", style="ViewerBtn.TButton",
+                    right, text="Import micrograph…",
+                    style="ViewerBtn.TButton",
                     command=self._unified_import_image, state="disabled")
                 self._overlay_import_btn.grid(
-                    row=3, column=0, sticky="ew", pady=(4, 0), padx=(0, 2))
+                    row=2, column=0, sticky="ew", padx=(0, 2))
                 add_tip(self._overlay_import_btn,
-                        "Lay a micrograph of the printed scaffold under the "
-                        "simulated one, to compare them. Needs an open "
-                        "simulation.")
+                        "Lay a photograph of the printed scaffold under the "
+                        "simulated one.")
                 self._overlay_scale_btn = ttk.Button(
-                    right, text="Scale image\u2026", style="ViewerBtn.TButton",
+                    right, text="Set image scale…",
+                    style="ViewerBtn.TButton",
                     command=self._unified_scale_image, state="disabled")
                 self._overlay_scale_btn.grid(
-                    row=3, column=1, sticky="ew", pady=(4, 0), padx=(2, 0))
+                    row=2, column=1, sticky="ew", padx=(2, 0))
                 add_tip(self._overlay_scale_btn,
-                        "Set the imported image's true size: click both ends "
-                        "of a length you know and type it in mm.")
+                        "Click both ends of a known length in the image and "
+                        "enter it in mm.")
+            # one button, at its place: Close while a simulation is open,
+            # Open while there is a result and none is (_viewer_running_changed)
+            self.unified_view_btn = ttk.Button(
+                right, text="Open simulation", style="ViewerBtn.TButton",
+                command=lambda: self.play_gcode(static=True), state="disabled")
+            for btn in (panel.stop_btn, self.unified_view_btn):
+                btn.grid(row=3, column=0, columnspan=2, sticky="ew",
+                         pady=(4, 0))
+            panel.stop_btn.grid_remove()
 
         # --- Retired viewer pages --------------------------------------------#
         # The five separate viewer pages (Locked / Live simulation, STL, Micrograph,
@@ -1178,43 +1148,39 @@ class _ShellMixin:
         self._log_frame = logtab
         pages.append(("log", "more", "Log", logtab))
         logbar = ttk.Frame(logtab)
-        logbar.pack(fill="x")
+        logbar.pack(fill="x", pady=(0, 6))
         ttk.Label(logbar, text="Log", style="Title.TLabel").pack(side="left")
-        ttk.Button(logbar, text="Copy log", command=self._copy_log_text).pack(
+        ttk.Button(logbar, text="Clear", command=self._clear_log).pack(
+            side="right")
+        ttk.Button(logbar, text="Copy", command=self._copy_log_text).pack(
             side="right", padx=4)
-        ttk.Label(logtab, text="What each Generate, save and send did, step "
-                               "by step. Copy it into a bug report when "
-                               "something goes wrong.",
-                  style="Hint.TLabel").pack(anchor="w", pady=(2, 0))
-        logbody = ttk.Frame(logtab, padding=(0, 6, 0, 0))
-        logbody.pack(fill="both", expand=True)
+        logbody = ttk.Frame(logtab)
+        logbody.pack(fill="both", expand=True, pady=(0, 8))
         logbody.rowconfigure(0, weight=1)
         logbody.columnconfigure(0, weight=1)
         self.log = tk.Text(logbody, wrap="word", state="disabled",
                            font="MewMono", background="#111",
-                           foreground="#ddd")
+                           foreground="#ddd", padx=10, pady=8)
         self.log.grid(row=0, column=0, sticky="nsew")
-        # The empty state (direction page §6): what will appear, and what makes
-        # it appear. Tagged so `append_log` drops it on the first real line
-        # and Copy log never copies it.
-        self.log.configure(state="normal")
-        self.log.insert("1.0", "Nothing logged yet. Press Generate, save or "
-                               "send, and each step appears here.", "empty")
-        self.log.tag_configure("empty", foreground="#8a8f96")
-        self.log.configure(state="disabled")
-        logsb = ttk.Scrollbar(logbody, command=self.log.yview)
+        # what was said to the user stands out from what the workers printed
+        self.log.tag_configure("worker", foreground="#8a8f96",
+                               lmargin1=gui_fonts.dpi_px(self.log, 24),
+                               lmargin2=gui_fonts.dpi_px(self.log, 24))
+        logsb = gui_widgets.AutoScrollbar(logbody, command=self.log.yview)
         logsb.grid(row=0, column=1, sticky="ns")
         self.log["yscrollcommand"] = logsb.set
 
+    def _clear_log(self):
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+
     def _copy_log_text(self):
         try:
-            if self.log.tag_ranges("empty"):
-                self.status.set("Nothing to copy yet: the log is empty.")
-                return
             self._copy_text(self.log.get("1.0", "end-1c"))
-            self.status.set("Log copied to clipboard.")
         except tk.TclError:
-            pass
+            return
+        self.status.set("Copied the log")
 
     # ------------------------------------------------------------------ #
     # keyboard

@@ -239,7 +239,7 @@ def clipping_planes(section):
     if center.shape != (3,) or size.shape != (3,) or not (
             np.isfinite(center).all() and np.isfinite(size).all()
             and np.all(size > 0)):
-        raise ValueError("Subsection centre and positive size must be finite.")
+        raise ValueError("Subsection center and positive size must be finite.")
     angle = math.radians(float(section.get("rotation", 0)))
     if not math.isfinite(angle):
         raise ValueError("Rotation must be finite.")
@@ -251,7 +251,7 @@ def clipping_planes(section):
         if around > _SNAP_REACH * math.pi * radius:
             raise ValueError(
                 "A snapped subsection can reach at most %.0f%% of the way "
-                "round the tube from its centre (%.1f mm of arc). Make it "
+                "round the tube from its center (%.1f mm of arc). Make it "
                 "narrower, or turn off Snap to surface."
                 % (100 * _SNAP_REACH, _SNAP_REACH * math.pi * radius))
         return clipping_planes(flat)
@@ -380,7 +380,7 @@ def _check_section(section):
     if center.shape != (3,) or size.shape != (3,) or not (
             np.isfinite(center).all() and np.isfinite(size).all()
             and np.all(size > 0)):
-        raise ValueError("Subsection centre and positive size must be finite.")
+        raise ValueError("Subsection center and positive size must be finite.")
     if not math.isfinite(float(section.get("rotation", 0))):
         raise ValueError("Rotation must be finite.")
     return center, size

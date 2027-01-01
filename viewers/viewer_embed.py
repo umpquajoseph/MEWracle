@@ -403,7 +403,7 @@ class EmbedHost:
         # interrupts the user. VTK's logger still prints each warning to
         # stderr, which the GUI captures for the crash tail / log. One rule
         # for every process: `app_paths._quiet_vtk` (the stderr display mode
-        # this used to set still opens the window).
+        # still opens the window).
         try:
             import vtkmodules.vtkCommonCore as _vtk_core
             import app_paths
@@ -1412,8 +1412,8 @@ class EmbedHost:
     def loop(self, tick_ms=0, has_transport=False, total=0.0):
         # Windows quantizes lock/sleep timeouts to the system timer resolution
         # (15.6 ms by default), which stretches a 16 ms q.get() wait to ~27 ms
-        # and caps the published animation at ~36 fps -- visibly stuttery next
-        # to the old native window. Request 1 ms resolution for this process
+        # and caps the published animation at ~36 fps -- visibly stuttery.
+        # Request 1 ms resolution for this process
         # (it is a dedicated viewer child; measured 36 -> ~60 fps).
         if os.name == "nt" and tick_ms:
             try:

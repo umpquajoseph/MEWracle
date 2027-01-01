@@ -62,9 +62,9 @@ _NOT_TYPING_MASK = 0x0004 | 0x20000      # Control, Alt (Windows)
 
 #: the colour choices, with the sentence that says what each one shows
 _COLOR_TIP = {
-    "scaffold": "Each scaffold in its own color (set on its card).",
-    "layer": "Every layer its own shade, first to last.",
-    "speed": "The feed each move is written with, in mm/s.",
+    "scaffold": "",
+    "layer": "First layer to last.",
+    "speed": "The speed written for each move, in mm/s.",
 }
 
 
@@ -188,8 +188,8 @@ class MoveScrub(ttk.Scale):
 
     def _show(self, k):
         # a disabled ttk scale ignores `set`: a new picture configured while
-        # the bar was greyed (catching up) kept the old handle, past the end
-        # of a shorter print, until the user moved it
+        # the bar is greyed (catching up) would keep the old handle, past the
+        # end of a shorter print, until the user moves it
         self._quiet = True
         off = self.instate(["disabled"])
         try:
@@ -300,7 +300,6 @@ class _GcodeViewMixin:
         self._gce_drag_bind("moves", bar, grip)
 
     def _view_build_measure(self, parent):
-        from gui_gcode_cad import GlyphButton
         box = ttk.Frame(parent, style="Bar.TFrame", padding=(10, 6, 6, 8),
                         borderwidth=1, relief="solid")
         box.columnconfigure(1, weight=1)
@@ -308,16 +307,14 @@ class _GcodeViewMixin:
                          font="MewSection")
         gui_form.exempt(head, "measure heading")
         head.grid(row=0, column=0, columnspan=2, sticky="ew")
-        add_tip(head, "Millimeters, between the fibers' centerlines in the "
-                      "approximate preview, not the solver's geometry. X, Y "
-                      "and Z are the g-code's axes; on a mandrel, X runs along it. "
-                      "Drag this title to move the box.")
-        close = GlyphButton(box, "✕", lambda: self._view_measure_set(False),
-                            size=10)
+        add_tip(head, "Measured between the preview's fiber centerlines, "
+                      "which are approximate. X, Y and Z are the g-code's "
+                      "axes. On a mandrel, X runs along it.")
+        close = ttk.Button(box, text="Close",
+                           command=lambda: self._view_measure_set(False))
         gui_form.exempt(close, "measure: leave")
         close.grid(row=0, column=2, sticky="e")
-        add_tip(close, "Leave Measure (Esc). The picture goes back to "
-                       "selecting.")
+        add_tip(close, "Close Measure (Esc).")
         self._view_m_dist = tk.StringVar(value="–")
         dist = ttk.Label(box, textvariable=self._view_m_dist,
                          style="Bar.TLabel", font="MewTitle")
@@ -371,26 +368,20 @@ class _GcodeViewMixin:
         self._gce_drag_bind("measure", box, head)
 
     def _view_build_tools(self, ins):
-        from gui_gcode_cad import GROUP_TINT, ToolButton
+        from gui_gcode_cad import GROUP_TINT, TOOL_PADY, ToolButton
         b = ToolButton(
             ins, "measure", "Measure\n(I)",
             command=self._view_measure_toggle, tint=GROUP_TINT["inspect"],
-            tip="Click two points on the picture, on a fiber or on the "
-                "collector, to read the distance and its X, Y and Z parts "
-                "in mm. A white dot shows where a click will land. Orbit, "
-                "pan and zoom still work; a third click starts again, Esc "
-                "leaves. It measures the preview's fiber centerlines, which "
-                "are approximate, not the solver's geometry.")
-        b.pack(side="left", padx=1, pady=(3, 0))
+            tip="Click two points to read the distance between them (I).")
+        b.pack(side="left", padx=1, pady=TOOL_PADY)
         self._view_measure_btn = b
         c = ToolButton(
             ins, "colour", "Color",
             command=lambda: self._gce_panel_open("colour"),
             tint=GROUP_TINT["inspect"],
-            tip="What the fibers are colored by, and in which colors: each "
-                "scaffold's own, by layer, or by the speed the g-code writes "
-                "each move with. Press C to step through them.")
-        c.pack(side="left", padx=1, pady=(3, 0))
+            tip="Color the fibers by scaffold, by layer or by speed (C steps"
+                " through them).")
+        c.pack(side="left", padx=1, pady=TOOL_PADY)
         self._view_color_btn = c
         tools = getattr(self, "_gce_ptools", None)
         if tools is not None:
@@ -411,9 +402,8 @@ class _GcodeViewMixin:
             c = ttk.Checkbutton(flow, text="Play bar", variable=self.gce_view_bar,
                                 style="Bar.TCheckbutton")
             gui_form.exempt(c, "display toggle")
-            add_tip(c, "The bar along the foot of the picture: Play, and the "
-                       "slider that steps the print a layer at a time. Off "
-                       "shows the whole print.")
+            add_tip(c, "Show the Play button and layer slider under the "
+                       "picture.")
             flow.add(c)
             fb = ttk.Button(flow, text="Fit (Z)", style="BarLink.TButton",
                             command=self._view_fit)
@@ -698,7 +688,7 @@ class _GcodeViewMixin:
             return
         k = min(self._view_hi + 1, len(L))
         t = L[k - 1]["t1"] if k > 0 else 0.0
-        self._jet_time_var.set(f"Layer {k} / {len(L)}  ·  {_fmt_time(t)}")
+        self._jet_time_var.set(f"Layer {k} / {len(L)}   {_fmt_time(t)}")
 
     def _view_refresh_ui(self):
         """Enable, grey (with the reason) and fill every control from the
@@ -728,6 +718,11 @@ class _GcodeViewMixin:
             w.lift()
         else:
             w.lower(self._gce_browser)
+            # below an open Parameters table too, or the bar covers its foot
+            for name in ("_gcp", "_gcl"):
+                st = getattr(self, name, None)
+                if st and st.get("shown") and st.get("box") is not None:
+                    w.lower(st["box"])
 
     def _view_place(self):
         """Lay the overlays over the picture: the bar (Play, the layer
@@ -758,6 +753,9 @@ class _GcodeViewMixin:
             x, y = self._gce_drag_spot("moves", x, H - m - bh, bw, bh, W, H)
             bar.place(in_=vp, x=x, y=y, anchor="nw", width=bw)
             self._view_stack(bar, "moves")
+            if getattr(self, "_view_bar_at", None) != (y, bh):
+                self._view_bar_at = (y, bh)
+                self._gcp_place_soon()      # the table ends above the bar
         else:
             bar.place_forget()
         mb = self._view_mbox
@@ -882,9 +880,11 @@ class _GcodeViewMixin:
             w.destroy()
         mode = self._view_mode
         cp["var"].set(mode)
-        ttk.Label(inner, text=cp["why"] or _COLOR_TIP[mode],
-                  style="Hint.TLabel", wraplength=300, justify="left").grid(
-                      row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        words = cp["why"] or _COLOR_TIP[mode]
+        if words:
+            ttk.Label(inner, text=words, style="Hint.TLabel", wraplength=300,
+                      justify="left").grid(row=0, column=0, columnspan=3,
+                                           sticky="w", pady=(0, 6))
         cp["why"] = None
         rows = self._view_cp_rows()
         view, _ok = self._view_state()
@@ -1068,8 +1068,7 @@ class _GcodeViewMixin:
         if any(float(np.linalg.norm(np.asarray(c) - yel)) < 0.3
                for c in rgbs):
             self._gce_pv_panel.set_status(
-                "That color is close to the yellow a selected fiber is lit "
-                "in, so a selection will be harder to see against it.")
+                "This color is close to the yellow of a selected fiber")
 
     def _view_set_end(self, mode, which, hx):
         view, ok = self._view_state()
@@ -1375,7 +1374,7 @@ class _GcodeViewMixin:
                                     (b[1], b[3], b[5])))
         ok = panel.look_at(target)
         panel.set_status(f"Fit: framed {what}." if ok
-                         else "Fit: nothing to frame yet.")
+                         else "Nothing to frame")
         return ok
 
     # ------------------------------------------------------------------ #

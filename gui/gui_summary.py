@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""gui_summary.py -- MODERN-UI ONLY: the design's one line in the top row, a
-slicer-style summary that stays in view on every page.
+"""gui_summary.py -- MODERN-UI ONLY: whether the last result still matches the
+design, on the status bar of every page, and the design's name in the title bar.
 
-Three things, the third the one that matters:
-  1. what Generate builds from ("Flat plate · 2 scaffolds", "G-code import",
+It knows three things, the third the one it shows (the others are its tooltip):
+  1. what Generate builds from ("Scaffold designer, plate", "G-code import",
      "Calibration print", ...) -- the same target `_active_mode` resolves, so on
      a non-input page it names the design page the bottom bar still points at;
   2. that design in one line, reusing the Scaffold designer's own Geometry tile
      summary (`_summary_geometry`) so the two never disagree -- less its
-     "linking loops" tag, which the tile keeps. It rides in the tooltip;
-  3. whether the last Generate still matches the form: "Not generated yet",
-     "Up to date", or "Changed since Generate". Save g-code as…, Simulation
+     "linking loops" tag, which the tile keeps;
+  3. whether the last Generate still matches the form: "Not generated",
+     "G-code up to date", or "G-code out of date". Save g-code as…, Simulation
      and Send to printer all act on the LAST RESULT, not on the form, and
      nothing else on screen says the two have drifted apart.
 
@@ -53,15 +53,14 @@ _MODE_GROUPS = {
     "calibration": ("sweep", "machine", "calibration"),
 }
 
-# line 1 names the page Generate builds from, then its collector: the state
-# beside it ("– Not generated yet") is about that page's design
+# line 1 names the page Generate builds from, then its collector
 _COLLECTOR_NAMES = {
-    "plate": "Scaffold designer · plate",
-    "mandrel": "Scaffold designer · mandrel",
+    "plate": "Scaffold designer, plate",
+    "mandrel": "Scaffold designer, mandrel",
 }
 
 #: where a result came from, as the page that made it is named
-_RESULT_FROM = {"scaffold": "Scaffold designer", "gcode": "G-code window",
+_RESULT_FROM = {"scaffold": "Scaffold designer", "gcode": "Design",
                 "calibration": "Calibrate"}
 
 _MODE_PAGES = {"scaffold": "scaffold", "gcode": "gcode",
@@ -69,9 +68,8 @@ _MODE_PAGES = {"scaffold": "scaffold", "gcode": "gcode",
 
 TICK_MS = 1000
 
-_TIP = ("What Generate builds, and whether the last result still matches it. "
-        "Save g-code as, Simulation and Send to printer all use the last "
-        "result. Click to open the design.")
+_TIP = ("Save, Simulation and Send to printer use the last generated "
+        "g-code. Out of date means the design has changed since.")
 
 
 class _SummaryMixin:
@@ -89,34 +87,21 @@ class _SummaryMixin:
     # ------------------------------------------------------------------ #
     # build
     # ------------------------------------------------------------------ #
-    def _build_design_summary(self, parent):
-        """The line, a child of `parent` (the top row). Returns it."""
-        box = ttk.Frame(parent, style="Bar.TFrame", cursor="hand2")
-        self._sum_box = box              # the tour points at it
+    def _build_design_summary(self, bar):
+        """The state's cell on the status bar (gui_status.StatusBar)."""
         self._sum_target = tk.StringVar(value="")
         self._sum_detail = tk.StringVar(value="")
         self._sum_state = tk.StringVar(value="")
-        # the state packs first: a narrow window shortens the design's name
-        s = ttk.Label(box, textvariable=self._sum_state,
-                      style="BarHint.TLabel")
-        s.pack(side="right")
-        t = ttk.Label(box, textvariable=self._sum_target,
-                      style="BarHint.TLabel", anchor="e")
-        t.pack(side="right", padx=(0, 8))
-        self._sum_target_lbl = t
-        self._sum_state_lbl = s
-        box.bind("<Configure>", self._summary_fit, add="+")
-        self._sum_tips = []
-        for w in (box, t, s):
-            w.bind("<Button-1>", self._summary_open_design)
-            self._sum_tips.append(gui_tips.Tooltip(w, _TIP))
+        lbl = bar.cell(self._sum_state, self._summary_open_design)
+        self._sum_box = self._sum_state_lbl = lbl       # the tour points at it
+        self._sum_tip = gui_tips.Tooltip(lbl, _TIP)
         self._sum_result_key = None     # (path, mtime) of the result we know
         self._sum_result_sig = None     # the design signature that made it
         self._sum_result_mode = None
         self._sum_pending = None        # (mode, sig) noted when Generate ran
         self._sum_after = None
         self._summary_refresh()
-        return box
+        return lbl
 
     # ------------------------------------------------------------------ #
     # the signature
@@ -205,7 +190,7 @@ class _SummaryMixin:
             except (AttributeError, ValueError, tk.TclError):
                 n = 1
             if coll == "plate" and n > 1:
-                name = "Scaffold designer · %d scaffolds" % n
+                name = "Scaffold designer, %d scaffolds" % n
             detail = ""
             fmt = getattr(self, "_summary_geometry", None)
             if fmt is not None:
@@ -252,16 +237,15 @@ class _SummaryMixin:
         target, detail = self._summary_target(mode)
         self._sum_target.set(target)
         self._sum_detail.set(detail)
-        self._summary_fit()
-        for tip in self._sum_tips:
-            tip.text = detail + "\n\n" + _TIP if detail else _TIP
+        self._sum_tip.text = "\n\n".join(
+            t for t in (": ".join(x for x in (target, detail) if x), _TIP) if t)
 
         # A run writes its files in stages (the g-code is announced before the
         # .depo exists), so a result is only read once the worker has exited.
         busy = getattr(self, "proc", None) is not None
         if busy:
             self._sum_state.set("Generating…")
-            self._sum_state_lbl.configure(style="BarHint.TLabel")
+            self._sum_state_lbl.configure(style="Status.TLabel")
             return
         # a new result landed: the signature noted at Generate is now its
         key = self._summary_result_key()
@@ -275,55 +259,52 @@ class _SummaryMixin:
             else:                       # a result we did not see requested
                 self._sum_result_mode, self._sum_result_sig = mode, None
 
+        style = "Status.TLabel"
         if key is None:
-            state, style = "– Not generated yet", "BarHint.TLabel"
+            state = "Not generated"
         elif self._sum_result_mode != mode:
             # say WHICH page, or a user who generated on the Scaffold
             # designer and then looked in on the G-code window cannot tell
             # whose print Simulation is playing
-            state = "– Last result: " + _RESULT_FROM.get(
+            state = "G-code from " + _RESULT_FROM.get(
                 self._sum_result_mode, "another page")
-            style = "BarHint.TLabel"
         elif self._sum_result_sig is None:
-            state, style = "Generated", "BarHint.TLabel"
+            state = "G-code generated"
         elif self._design_signature(mode) == self._sum_result_sig:
-            state, style = "✓ Up to date", "BarOk.TLabel"
+            state = "G-code up to date"
         else:
-            state, style = "! Changed since Generate", "BarWarn.TLabel"
+            state, style = "G-code out of date", "StatusWarn.TLabel"
         self._sum_state.set(state)
         try:
             self._sum_state_lbl.configure(style=style)
         except tk.TclError:
             pass
-        self._summary_fit()
 
-    def _summary_fit(self, _e=None):
-        """A narrow row drops the design's name whole, not half of it, and a
-        narrower one drops the state whole too: its tooltip's detail and the
-        bottom row's buttons still say what the state said."""
-        box, t, s = self._sum_box, self._sum_target_lbl, self._sum_state_lbl
+    def _title_refresh(self):
+        """The title bar names the open design, with a star while it has
+        unsaved changes, then the program: "ring* - MEWracle"."""
         try:
-            room = box.winfo_width()
-            if room <= 1:
-                return
-            state = s.winfo_reqwidth()
-            show_state = room >= state
-            show_name = room >= t.winfo_reqwidth() + 8 + state
-            if show_state and not s.winfo_manager():
-                s.pack(side="right")
-            elif not show_state and s.winfo_manager():
-                s.pack_forget()
-            if show_name and not t.winfo_manager():
-                t.pack(side="right", padx=(0, 8))
-            elif not show_name and t.winfo_manager():
-                t.pack_forget()
-        except tk.TclError:
-            pass
+            if self._gw_is_file():
+                name = os.path.basename(self.in_var.get().strip())
+            else:
+                boot = getattr(self, "_boot_design_preset", None) or {}
+                name = ((self._gw_tie or {}).get("name")
+                        or (boot.get("name") if getattr(self, "_gw_fresh", True)
+                            else "") or "Untitled")
+            star = "*" if self._gw_dirty() else ""
+        except (AttributeError, tk.TclError):
+            return
+        title = "%s%s - %s" % (name or "Untitled", star, self.WINDOW_TITLE)
+        if title != getattr(self, "_title_shown", None):
+            self._title_shown = title
+            self.root.title(title)
 
     def _summary_tick(self):
         self._sum_after = None
         try:
             self._summary_refresh()
+            self._title_refresh()
+            self._status_state()
         finally:
             try:
                 self._sum_after = self.root.after(TICK_MS, self._summary_tick)

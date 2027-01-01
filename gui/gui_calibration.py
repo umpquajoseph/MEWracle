@@ -100,13 +100,11 @@ class _CalibrationMixin:
         the same fields.
 
         IDEMPOTENT, and that is the whole point. Two builders call it -- the Physics
-        page's Core/Advanced section and this page -- and it used to rebuild `cal_vars`
-        from scratch each time. A Tk `StringVar` unsets its Tcl variable in `__del__`
-        and an `Entry` holds only the variable's NAME, so dropping the first set left
-        every entry the Physics page had already built bound to a variable that no
-        longer existed: they rendered EMPTY, and a card's Apply wrote the second set,
-        which nothing visible was bound to. So the FIRST caller creates the vars and
-        every later caller re-uses them;
+        page's Core/Advanced section and this page. A Tk `StringVar` unsets its Tcl
+        variable in `__del__` and an `Entry` holds only the variable's NAME, so
+        rebuilding `cal_vars` would leave every entry the Physics page had already
+        built bound to a variable that is gone. The FIRST caller creates the
+        vars and every later caller re-uses them;
         `test_gui_calibration.apply_reaches_the_physics_page` pins it."""
         if getattr(self, "cal_vars", None):
             return True
@@ -195,7 +193,7 @@ class _CalibrationMixin:
         pad = self.pad
         parent.columnconfigure(0, weight=1)
         ttk.Label(parent, wraplength=660, justify="left", text=(
-            "Calibrate the reduced-order jet model to YOUR printer and material. Only "
+            "Calibrate the reduced-order jet model to your printer and material. Only "
             "the Required fields must be measured for a new printer — everything else "
             "has a defensible default (most hooks are off / zero) you can refine "
             "later with a sweep. Use the Guided fit tab to turn a measured print "
@@ -214,7 +212,7 @@ class _CalibrationMixin:
             side="left", padx=(12, 0))
 
         req = ttk.LabelFrame(parent, padding=8,
-                             text="Core parameters — measure these for your printer")
+                             text="Core parameters, measured on your printer")
         req.grid(row=2, column=0, sticky="ew", **pad)
         # CTS is rendered up in the Printhead-sim "Process" box (a measured process
         # value), so it is excluded here to avoid showing it twice.
@@ -224,7 +222,7 @@ class _CalibrationMixin:
 
         self._cal_adv_frame = ttk.LabelFrame(
             parent, padding=8,
-            text="Advanced — off-by-default hooks & fitted constants")
+            text="Advanced: fitted constants, off by default")
         self._cal_adv_frame.grid(row=3, column=0, sticky="ew", **pad)
         self._render_cal_fields(
             self._cal_adv_frame, [fs for fs in mew_calibration.CALIBRATION_FIELDS
@@ -232,7 +230,8 @@ class _CalibrationMixin:
         self._build_advanced_switches(self._cal_adv_frame)
         self._toggle_calibration_advanced()       # apply the initial hidden state
 
-    def _render_cal_fields(self, parent, fields, headers=True):
+    def _render_cal_fields(self, parent, fields, headers=True, names=None,
+                           on_row=None):
         """Lay out `fields` (already in registry order) into `parent` through
         `gui_form`: label with its unit, entry, and the field's description as the
         hover tooltip on both, grouped by section under a heading.
@@ -241,6 +240,10 @@ class _CalibrationMixin:
         already names the section -- the modern Physics page's module cards, one
         per law, where the heading would repeat the card title immediately under
         it. A caller passing fields from more than one section still wants them.
+
+        `names` replaces a section's registry name in its heading, and
+        `on_row(fs, row)` is called for each field's row (the Physics page puts
+        the value's origin beside it).
 
         A field carrying a `gate_label` gets its own tickbox on the row above and
         is indented under it -- the one thing an indent means; unticked, the
@@ -255,7 +258,7 @@ class _CalibrationMixin:
             if fs.section != section:
                 section = fs.section
                 if headers:
-                    F.section(section)
+                    F.section((names or {}).get(section, section))
             if fs.gate_label:
                 F.check(fs.gate_label, self.cal_vars[fs.gate_key],
                         "Tick to use the value below; unticked, the field "
@@ -267,6 +270,8 @@ class _CalibrationMixin:
             gui_units.bind_rounded(r.field, self.cal_vars[fs.key])
             if fs.gate_label:
                 self._cal_entries[fs.key] = r.field
+            if on_row is not None:
+                on_row(fs, r)
         self._sync_cal_gates()
 
     # -- material delivery (Setup › Printer & collector) --------------------- #
@@ -511,9 +516,7 @@ class _CalibrationMixin:
                          "Feeder rate (%g mm in %g min at %g). Applied."
                          % (val, mm, minutes, n))
         self.status.set(
-            "Applied ‘Feed per unit (measured)’ from the feed test. Save your "
-            "printer preset on Setup › Printer & collector to keep it for the "
-            "next start.")
+            "Applied Feed per unit (measured) to the printer settings")
 
     def _edit_flavor_field(self, field):
         """The card's "Edit in flavors…": this printer's flavor, open in the
@@ -550,8 +553,7 @@ class _CalibrationMixin:
             return
         cvs["pressure"].set(
             "%s  (%s)" % (fl.pressure, fl.label) if fl.pressure.strip() else
-            "None in %s, so no pressure command is written. Add one if "
-            "your printer sets the pressure by command." % fl.label)
+            "None in %s: set the pressure on the printer" % fl.label)
         cvs["speed"].set(
             "%s  (%s)" % (fl.feed, fl.label) if fl.feed.strip() else
             "None in %s. Generate refuses until you add the command your "
@@ -694,7 +696,7 @@ class _CalibrationMixin:
                         % (per, ul_h))
         except (ValueError, ZeroDivisionError, tk.TclError):
             if out is not None:
-                out.set("— (check the fields above)")
+                out.set("Check the fields above.")
         res = getattr(self, "_delivery_out", None)
         if res is None:
             return
@@ -706,7 +708,7 @@ class _CalibrationMixin:
             r = self._feed_e_per_mm()
             text = ("Generate writes E = %.4g mm of filament per mm of fiber "
                     "on every scaffold." % r if r else
-                    "— (type the fiber diameter and the filament diameter)")
+                    "Type the fiber diameter and the filament diameter.")
         res.set(text)
 
     def _delivery_speed_text(self, model):
@@ -717,7 +719,7 @@ class _CalibrationMixin:
             q = model.feed_flow(n)
         except (AttributeError, KeyError, ValueError, ZeroDivisionError,
                 tk.TclError):
-            return "— (check the Feeder rate and the filament fields)"
+            return "Check the Feeder rate and the filament fields."
         if not q > 0.0:
             return "The feeder is stopped at this Feeder rate: no fiber."
         parts = []
@@ -728,7 +730,7 @@ class _CalibrationMixin:
                 continue
             parts.append("%s at %g mm/min (scaffold %d)" % (self._um(d), s, k))
         if not parts:
-            return "— (scaffold 1 has no print speed)"
+            return "Scaffold 1 has no print speed."
         lead = ("Feeder rate %g makes " % n if self._delivery_design()
                 else "Projected fiber: ")
         return lead + "; ".join(parts) + "."
@@ -812,16 +814,15 @@ class _CalibrationMixin:
                                        else row))
         F.check(
             "Mandrel: re-register the lag on every layer", var,
-            "4-axis only, and off on purpose.\n\n"
+            "4-axis only, and off by default.\n\n"
             "Off (the default), the jet-lag placement is solved once at the "
             "bare mandrel radius and every layer is laid on that same solution. "
             "On, it is re-solved at radius + wall height for each layer, so the "
             "lag grows with the wall and each layer lands slightly around the "
             "tube from the one below. The walls lean about 5.5 µm per layer.\n\n"
-            "The lean is what the model predicts. Nobody has measured whether "
-            "a real mandrel does it, which is why this is frozen by default. "
-            "Tick it to experiment, not to print from.\n\n"
-            "Needs Jet lag on (its card's switch), and does nothing on a flat "
+            "The lean is the model's prediction. It has not been measured on "
+            "a real mandrel, so use it to experiment, not to print from.\n\n"
+            "Needs Jet lag on (the switch at its top), and does nothing on a flat "
             "collector.")
 
     def _toggle_calibration_advanced(self, *_):
@@ -941,8 +942,7 @@ class _CalibrationMixin:
                 var.set("")
         self._cal_unmark()
         self._after_calibration_preset_applied()
-        self.status.set("Every Physics card is back to the defaults that came "
-                        "with the app.")
+        self.status.set("Physics settings reset to the shipped defaults")
 
     # -- preset / worker hooks (override the _CoreMixin no-ops) ------------- #
     def _calibration_persist_entries(self):
@@ -1301,11 +1301,13 @@ class _CalibrationMixin:
                 self._cal_apply_btns.setdefault(    # ribbon's Apply presses it
                     self._cal_building, []).append(b)
                 continue
+            if compute_text == "Check" and self._cal_apply_on_ribbon:
+                continue        # a typed speed is checked as it is entered
             b.pack(side="left", padx=((gui_fonts.SP["s"] if i else 0), 0))
             gui_tips.add_tip(b, tip)
         F.slot(None, bar)
         out = F.live(None, wrap=600).field
-        out.configure(foreground="#1f6b2e")
+        out.configure(style="TLabel")       # the answer, not a hint
 
         # wrap to the width the card is given, not a fixed 600 px: in the
         # G-code window's box at 1280x720 the card is ~400 px wide, and a
@@ -1372,6 +1374,12 @@ class _CalibrationMixin:
         text = text if text.endswith((".", "?", "!")) else text + "."
         self._fit_last_refusal = text
         return text
+
+    @staticmethod
+    def _fit_err_ink():
+        """A refusal's colour in the current theme. A result uses the label's own
+        colour (foreground "")."""
+        return gui_widgets.palette().get("st_err", "#c0392b")
 
     #: a fiber diameter outside this, in mm, is a typed unit, not a fiber:
     #: 0.5 um to 1 mm brackets every melt-electrowritten fiber
@@ -1501,29 +1509,23 @@ class _CalibrationMixin:
         self._after_calibration_preset_applied()
         label = name or next((fs.label for fs in mew_calibration.CALIBRATION_FIELDS
                               if fs.key == key), key)
-        self._cal_applied_status("‘%s’" % label)
+        self._cal_applied_status(label)
 
     # -- default / measured ------------------------------------------------- #
     def _cal_applied_status(self, what):
-        """The one sentence every Apply ends on: what changed, that it now reads
-        "measured", and the next step (Design, then Generate)."""
+        """The status every Apply ends on: what changed, and where it is kept."""
         self._cal_applied_count = getattr(self, "_cal_applied_count", 0) + 1
         kept = self._cal_keep_applied()
         self.status.set(
-            "Applied %s. The Physics page now marks it measured, and the next "
-            "Generate uses it. %s"
-            % (what, ("It is kept in the physics preset “%s”, which now "
-                      "loads at startup." % kept) if kept else
-               "It could not be kept for the next start: save it under "
-               "“Physics presets”."))
+            "Applied %s%s" % (what, (", kept in physics preset “%s”" % kept) if kept
+                             else ". Could not be kept for the next start"))
 
     #: the physics preset every Apply keeps itself in
     KEPT_PHYSICS_PRESET = "My calibration"
 
     def _cal_keep_applied(self):
-        """Keep what Apply just wrote past a restart. Reported: a calibration
-        applied and not saved by hand was gone at the next start, because
-        startup loads the default physics preset and nothing else is
+        """Keep what Apply just wrote past a restart: startup loads the default
+        physics preset and nothing else is
         remembered. The whole Physics page, its measured record with it, is
         written to the physics preset “My calibration”, which becomes the
         startup default. Returns that name, or None when it could not be
@@ -1627,10 +1629,8 @@ class _CalibrationMixin:
 
     def _cal_unkept(self):
         """[(key, value the next start loads, value on the page)] for each
-        Physics value a restart would lose. Reported: a CTS typed on the
-        Physics page was back at the default after a restart, and closing
-        had asked nothing, because the next start loads the default physics
-        preset and remembers nothing else. Compared the way that load sets
+        Physics value a restart would lose, because the next start loads the
+        default physics preset and remembers nothing else. Compared the way that load sets
         the page: the preset's value, or the factory default it omits."""
         st = getattr(self, "_pstores", {}).get("calibration")
         if st is None or not getattr(self, "cal_vars", None):
@@ -1692,17 +1692,12 @@ class _CalibrationMixin:
         designs kept their physics."""
         listed = self._cal_bullets([self._cal_diff_line(*d) for d in diffs])
         if startup:
-            text = ("The app opened with the design “%s”, which was saved "
-                    "with different physics from the ones the Physics page "
-                    "opened with:\n\n%s\n\nPrint it with the physics it was "
-                    "saved with, or keep current physics?"
-                    % (name, listed))
+            text = ("The startup design “%s” was saved with different "
+                    "physics:\n\n%s" % (name, listed))
         else:
-            text = ("“%s” was saved with different physics from the ones on "
-                    "the Physics page now:\n\n%s\n\nPrint it with the physics "
-                    "it was saved with, or keep current physics?"
+            text = ("“%s” was saved with different physics:\n\n%s"
                     % (name, listed))
-        buttons = [("design", "Use the design's physics"),
+        buttons = [("design", "Load its physics"),
                    ("current", "Keep current physics")]
         if not startup:
             buttons.append(("cancel", "Cancel"))
@@ -1719,26 +1714,17 @@ class _CalibrationMixin:
         return "cancel" if ans is None else ("design" if ans else "current")
 
     def _cal_design_note(self, data, choice):
-        """The sentence after "Loaded design X.": which physics it prints with."""
+        """What follows "Loaded design X" when the design carries other physics
+        than the page: which of the two it prints with. "" when they agree."""
         kept = (data or {}).get(self.DESIGN_PHYSICS_KEY)
-        now = self._cal_cts_phrase()
         if not isinstance(kept, dict) or not getattr(self, "cal_vars", None):
-            return ("It keeps no physics of its own, so it prints with the "
-                    "Physics page as it is (%s)." % now)
+            return ""
+        now = self._cal_cts_phrase()
         if choice == "design":
-            return ("The physics it was saved with are back on the Physics "
-                    "page, and it prints with them (%s)." % now)
-        diffs = self._cal_physics_diffs(kept)
-        if not diffs:
-            return "It prints with the physics it was saved with (%s)." % now
-        then = self._cal_cts_phrase(kept)
-        if then and then != now:
-            was = " (%s)" % then
-        else:
-            was = " (%d value%s differ)" % (len(diffs),
-                                            "" if len(diffs) == 1 else "s")
-        return ("It prints with the Physics page as it is (%s), not the "
-                "physics it was saved with%s." % (now, was))
+            return " and its physics (%s)" % now
+        if not self._cal_physics_diffs(kept):
+            return ""
+        return ", current physics kept (%s)" % now
 
     def _cal_measured_record(self):
         """The `MEASURED_KEY` record as a dict; {} when blank or unreadable."""
@@ -2051,10 +2037,10 @@ class _CalibrationMixin:
                                         speed=speed, cts=cts,
                                         calibration=cal)
             # A radius pinned at the fit's bracket is not a measurement: the
-            # gaps asked for a lean no jet has, and the fit stopped at the
-            # wall. It returned R_ax = 60.0000 mm, which Apply wrote.
+            # gaps asked for a lean no jet has, and the fit stopped at the wall.
             lo, hi = mew_lag_fit.R_MIN, mew_lag_fit.R_MAX
-            for label, value in (("R_ax", fit.R_ax), ("R_cir", fit.R_cir)):
+            for label, value in (("the axial lag", fit.R_ax),
+                                 ("the circumferential lag", fit.R_cir)):
                 if not lo * 1.01 < value < hi * 0.99:
                     raise ValueError(
                         "these gaps ask for a lag beyond what the fit allows "
@@ -2066,26 +2052,22 @@ class _CalibrationMixin:
         except Exception as exc:                     # noqa: BLE001 -- to the UI
             self._fit_lag_result = None
             self._fit_lag_out.configure(text=self._fit_say(exc),
-                                        foreground="#a33")
+                                        foreground=self._fit_err_ink())
             return
         self._fit_lag_result = fit
         self._fit_lag_speed_used = speed
         text = mew_lag_fit.summarise(fit)
-        text += ("\n - printed on a %.3f mm mandrel (Scaffold designer) at a "
-                 "%.3f mm gap (Physics page) and %.0f mm/min (this type)"
+        text += ("\nPrinted on a %g mm mandrel at a %g mm gap and %.0f mm/min"
                  % (dia, gap, speed * 60.0))
         if cts_mandrel:
-            text += ", mandrel CTS %.0f mm/min" % (cts * 60.0)
+            text += ", mandrel CTS %.0f mm/min." % (cts * 60.0)
         else:
-            text += ("\n - no mandrel CTS measured, so the flat CTS (%.0f "
-                     "mm/min) was used: both radii absorb any difference "
-                     "between it and the mandrel's" % (cts * 60.0))
-        text += ("\n - Apply writes R_ax, R_cir and the speed they were "
-                 "measured at to the mandrel only; the flat lag amplitude A "
-                 "is not changed.")
+            text += (".\nNo mandrel CTS measured, so the flat CTS (%.0f "
+                     "mm/min) was used. Both lags absorb any difference."
+                     % (cts * 60.0))
         # its speeds in the display unit (gui_units)
         self._fit_lag_out.configure(text=gui_units.localize(text),
-                                    foreground="#1f6b2e")
+                                    foreground="")
 
     def _apply_fit_mandrel_lag(self):
         """The two radii AND the speed they were measured at -- mandrel only.
@@ -2103,15 +2085,14 @@ class _CalibrationMixin:
             return
         if not all(hasattr(self, n) for n in ("m_lag_axial", "m_lag_circ",
                                                "m_lag_speed")):
-            self.status.set("This build has no mandrel page to apply to.")
+            self.status.set("Not applied: no mandrel page in this build")
             return
         self.m_lag_axial.set("%.6g" % fit.R_ax)
         self.m_lag_circ.set("%.6g" % fit.R_cir)
         self.m_lag_speed.set("%.6g" % self._fit_lag_speed_used)
         self._cal_mark_measured("m_lag_axial", "m_lag_circ", "m_lag_speed")
         self._cal_applied_status(
-            "R_ax, R_cir and their speed to the mandrel (Jet lag card). The "
-            "flat lag amplitude is unchanged")
+            "the mandrel's axial lag, circumferential lag and their speed")
 
     # -- viscosity magnitude anchor ----------------------------------------- #
     def _build_fit_viscosity(self, parent):
@@ -2160,7 +2141,7 @@ class _CalibrationMixin:
             self._fit_visc_out.configure(
                 text=self._fit_say(exc, "Check the pressure, temperature, "
                                         "speed and diameter."),
-                foreground="#a33")
+                foreground=self._fit_err_ink())
             return
         self._fit_results["visc"] = val
         n = self._fit_rep_filled(self._fit_visc_diams)
@@ -2168,7 +2149,7 @@ class _CalibrationMixin:
             n, gui_units.show("fiber_d", "%.4g" % d, "mm"))
         self._fit_visc_out.configure(
             text=f"Melt viscosity anchor = {val:.5g} Pa·s{mean}",
-            foreground="#1f6b2e")
+            foreground="")
 
     def _apply_fit_visc(self):
         # Always from what is on screen NOW: a result kept from an earlier
@@ -2401,11 +2382,14 @@ class _CalibrationMixin:
                                              self._cell_shown(var))
                 pts.append((t, d))
                 counts.append(filled)
+            if len(pts) < 2:
+                raise ValueError(
+                    "type a fiber diameter for at least two temperatures")
             val = mew_calibration.fit_activation_energy(pts)
         except (ValueError, ZeroDivisionError) as exc:
             self._fit_results.pop("ea", None)
             self._fit_ea_out.configure(text=self._fit_say(exc),
-                                       foreground="#a33")
+                                       foreground=self._fit_err_ink())
             return
         self._fit_results["ea"] = val
         lines = ""
@@ -2415,7 +2399,7 @@ class _CalibrationMixin:
             lines = f"  ({span} lines per temperature, averaged)"
         self._fit_ea_out.configure(
             text=f"Ea = {val:.5g} J/mol  ({val / 1000:.3g} kJ/mol){lines}",
-            foreground="#1f6b2e")
+            foreground="")
 
     def _apply_fit_ea(self):
         self._compute_fit_ea()                # what is on screen NOW
@@ -2597,12 +2581,12 @@ class _CalibrationMixin:
             self._fit_sag_result = None
             self._fit_results.pop("sag", None)
             self._fit_sag_out.configure(text=self._fit_say(exc),
-                                        foreground="#a33")
+                                        foreground=self._fit_err_ink())
             return
         self._fit_sag_result = fit
         self._fit_results["sag"] = fit.coeff
         self._fit_sag_out.configure(text=self._fit_sag_text(fit, counts),
-                                    foreground="#1f6b2e")
+                                    foreground="")
 
     def _fit_sag_points(self):
         """(span, depth) per filled row, and the readings behind each."""
@@ -2642,7 +2626,7 @@ class _CalibrationMixin:
         once p moves off 2 -- the Physics page's field says 1/mm, which is only
         true at the shipped exponent."""
         if fit.exp_fitted:
-            head = ("Span exponent p = %.4g \u00b7 magnitude c = %.5g mm^(1-p)"
+            head = ("Span exponent p = %.4g, magnitude c = %.5g mm^(1-p)"
                     % (fit.span_exp, fit.coeff))
         else:
             # the engine's reason is a lowercase clause with a " -- " join;
@@ -2660,7 +2644,7 @@ class _CalibrationMixin:
             bits.append("%s reading%s per span, averaged"
                         % (str(hi) if lo == hi else "%d\u2013%d" % (lo, hi),
                            "" if hi == 1 else "s"))
-        return head + "\n" + " \u00b7 ".join(bits)
+        return head + "\n" + ", ".join(bits)
 
     def _apply_fit_sag(self):
         """The magnitude always; the exponent only when the row earned it.
@@ -2677,9 +2661,9 @@ class _CalibrationMixin:
         if fit.exp_fitted:
             self._cal_apply("cal.sag_span_exp", fit.span_exp)
             self._cal_applied_status("the sag magnitude c and the span "
-                                     "exponent p (Sagging card)")
+                                     "exponent p (Sagging)")
         else:
-            self._cal_applied_status("the sag magnitude c (Sagging card). The "
+            self._cal_applied_status("the sag magnitude c (Sagging). The "
                                      "span exponent p was kept")
 
     # -- fusion overlap: junction and wall phi off the operator's own print -- #
@@ -2708,7 +2692,7 @@ class _CalibrationMixin:
                 "type's print design.")
         F.entry("Print speed", self._fit_feed_v,
                 "The speed the lines were printed at. Seeded from this type's "
-                "print feed.", unit="mm/s")
+                "print speed.", unit="mm/s")
         self._fit_feed_diams, self._fit_feed_diam_widgets = self._fit_rep_cells(
             F, "Slide 1 fiber Ø",
             "One cell per line on slide 1. Blank cells are skipped, so "
@@ -2766,12 +2750,12 @@ class _CalibrationMixin:
             self._fit_feed_out.configure(
                 text=self._fit_say(exc, "Check the Feeder rate, the speed and "
                                         "the diameters."),
-                foreground="#a33")
+                foreground=self._fit_err_ink())
             return
         self._fit_results["feeder"] = val
         self._fit_feed_out.configure(
             text="Feed per unit = %.5g mm/min of filament (from %s).%s"
-                 % (val, how, slip), foreground="#1f6b2e")
+                 % (val, how, slip), foreground="")
 
     def _apply_fit_feeder(self):
         self._compute_fit_feeder()
@@ -2788,9 +2772,7 @@ class _CalibrationMixin:
         # the feeder is the printer's: it is kept with the printer preset,
         # which Apply does not save by itself
         self.status.set(
-            "Applied ‘Feed per unit (measured)’ on Setup › Printer & "
-            "collector › Material delivery. Save your printer preset there to keep it "
-            "for the next start.")
+            "Applied Feed per unit (measured) to the printer settings")
 
     def _build_fit_fusion(self, parent):
         """Junction and wall heights measured on the scaffold the operator printed.
@@ -2940,7 +2922,7 @@ class _CalibrationMixin:
         except (ValueError, ZeroDivisionError) as exc:
             self._fit_fus_out.configure(
                 text=self._fit_say(exc, "Check the fiber Ø and the readings."),
-                foreground="#a33")
+                foreground=self._fit_err_ink())
             return
         self._fit_fus_result = got
         lines = []
@@ -2956,7 +2938,7 @@ class _CalibrationMixin:
                     fit.n_rows, min(fit.per_row), max(fit.per_row))
             lines.append(text)
         self._fit_fus_out.configure(text="\n".join(lines),
-                                    foreground="#1f6b2e")
+                                    foreground="")
 
     def _apply_fit_fusion_junction(self):
         self._apply_fit_fusion("junction")
@@ -2977,7 +2959,7 @@ class _CalibrationMixin:
             self._fit_fus_out.configure(
                 text=self._fit_say("no %s readings to apply. Type them in "
                                    "the %s table and press Compute"
-                                   % (which, which)), foreground="#a33")
+                                   % (which, which)), foreground=self._fit_err_ink())
             return
         if which == "junction":
             self._cal_apply("cal.fusion_overlap", fit.phi,
@@ -3057,7 +3039,7 @@ class _CalibrationMixin:
                 foreground="#c0392b",
                 text="The calibration procedure registry "
                      "(calibration_procedures.py) could not be imported, "
-                     "so there is nothing to walk you through. The "
+                     "so there are no instructions. The "
                      "calibration fields themselves are on the Physics "
                      "page."), "live").grid(row=r, column=0, sticky="w")
             return
@@ -3127,14 +3109,13 @@ class _CalibrationMixin:
         instr = grid.add("instructions", "Instructions",
                          summary=self._cal_summ["instructions"], info=(
             "The procedure for this quantity, step by step. The controls it "
-            "names are on the other cards."))
+            "names are in the other sections."))
         settings = grid.add("settings", "Parameters",
                             summary=self._cal_summ["settings"], info=(
-            "What this calibration's print is, or what the fit needs to know "
-            "about a print you already made. Each section's dot names its "
-            "Instructions step. Readings go in Measurements."))
+            "What this calibration prints, or what the fit needs to know "
+            "about a print you already made."))
         settings.body.columnconfigure(0, weight=1)
-        # one label column for the type's own fields and Plate & feed limit
+        # one label column for the type's own fields and Plate and speed limit
         # below them (gui_form._CardLabels); without it each section sized
         # its own and the two columns of fields did not line up
         settings.body._form_card = True
@@ -3144,7 +3125,7 @@ class _CalibrationMixin:
         if has_print:
             plate_host = ttk.Frame(settings.body)
             plate_host.grid(row=1, column=0, sticky="ew")
-            self._cal_plate_host = plate_host   # Plate & feed limit, hideable
+            self._cal_plate_host = plate_host   # Plate and speed limit, hideable
             self._sw_add_print_cards(grid, plate_host)
         fit = grid.add("fit", "Measurements", summary=self._cal_summ["fit"],
                        info=(
@@ -3372,8 +3353,7 @@ class _CalibrationMixin:
                        "Instructions describe"
             summ["settings"].set(text)
             summ["instructions"].set("%d steps" % len(proc.steps))
-            # not "Compute": the CTS types' button says Check (reported: the
-            # subtitle named a button the panel did not have)
+            # not "Compute": the CTS types' button says Check
             summ["fit"].set("Type what you measured, then Apply")
         except (tk.TclError, KeyError):
             pass
@@ -3396,23 +3376,23 @@ class _CalibrationMixin:
         if protocol in ("cts", "cts4"):
             p = protocol + "_"
             sp = lambda k: gui_units.num("speed", g(k), "mm/min")  # noqa: E731
-            text = "%s → %s %s, step %s · %s lines per speed" % (
+            text = "%s to %s %s, step %s, %s lines per speed" % (
                 sp(p + "start"), sp(p + "stop"),
                 gui_units.shown("speed", "mm/min"), sp(p + "step"),
                 g(p + "reps"))
             if protocol == "cts4":
-                text += " · on the mandrel"
+                text += ", on the mandrel"
             elif v["cts_loops_on"].get():
-                text += " · linking loops"
+                text += ", linking loops"
         elif protocol == "diam":
             temps = g("diam_temps").split()
-            span = ("%s → %s °C" % (temps[0], temps[-1]) if len(temps) > 1
+            span = ("%s to %s °C" % (temps[0], temps[-1]) if len(temps) > 1
                     else "%s °C" % (temps[0] if temps else "?"))
-            text = "%s at %s · %s lines each" % (
+            text = "%s at %s, %s lines each" % (
                 span, gui_units.show("speed", g("diam_speed"), "mm/min"),
                 g("diam_reps"))
         elif protocol == "visc":
-            text = "%s °C at %s · %s lines" % (
+            text = "%s °C at %s, %s lines" % (
                 g("visc_temp"),
                 gui_units.show("speed", g("visc_speed"), "mm/min"),
                 g("visc_reps"))
@@ -3421,27 +3401,27 @@ class _CalibrationMixin:
                 rate = "%g" % self._sw_feed_rate()
             except (ValueError, tk.TclError, KeyError, AttributeError):
                 rate = "?"
-            text = "Feeder rate %s%s at %s · %s lines" % (
+            text = "Feeder rate %s%s at %s, %s lines" % (
                 rate, " and ×2" if v["feed_slip"].get() else "",
                 gui_units.show("speed", g("feed_speed"), "mm/min"),
                 g("feed_reps"))
         elif protocol == "sag":
             spans = g("sag_spans").split()
-            span_txt = ("%s → %s mm" % (spans[0], spans[-1]) if len(spans) > 1
+            span_txt = ("%s to %s mm" % (spans[0], spans[-1]) if len(spans) > 1
                         else "%s mm" % (spans[0] if spans else "?"))
-            text = "%s · %s layer walls · %s%s" % (
+            text = "%s, %s layer walls, %s%s" % (
                 span_txt, g("sag_layers"),
                 "2 fibers" if g("sag_lane") != "edge" else "1 fiber",
-                " · each span twice" if v["sag_mirror"].get() else "")
+                ", each span twice" if v["sag_mirror"].get() else "")
         elif protocol == "tube":
             text = "%s° at %s" % (
                 " / ".join(g("tube_angles").split()) or "?",
                 gui_units.show("speed", g("tube_speed"), "mm/min"))
         elif protocol == "circle":
             if g("circ_specimens"):
-                text = "Specimen table · %s layout" % g("circ_layout")
+                text = "Specimen table, %s layout" % g("circ_layout")
             else:
-                text = "ε %s · %s reps · %s layout" % (
+                text = "ε %s, %s reps, %s layout" % (
                     g("circ_eps"), g("circ_reps"), g("circ_layout"))
         else:
             text = self._PROTOCOL_NAMES.get(protocol, protocol)
@@ -3455,9 +3435,9 @@ class _CalibrationMixin:
             if protocol == "tube":
                 # a tube is one print on a rod: its length is the news
                 bb = res.prints[0].bbox
-                text += " · %.0f mm long" % (bb[2] - bb[0])
+                text += ", %.0f mm long" % (bb[2] - bb[0])
             elif engine_kind not in ("tube", "cts4"):
-                text += " · %d slide%s" % (res.n_slides,
+                text += ", %d slide%s" % (res.n_slides,
                                            "" if res.n_slides == 1 else "s")
         return text
 
@@ -3493,7 +3473,7 @@ class _CalibrationMixin:
     #: card key -> the method that builds that card's PROCESS SETTINGS when the quantity
     #: owns no print protocol: the conditions the fit has to be told about the print you
     #: already made. The numbers you MEASURED off that print are deliberately not here --
-    #: they belong under "Enter your measurements", because that is the step the operator
+    #: they belong under "Readings", because that is the step the operator
     #: is on when they type them.
     #: Only the mandrel tab has one. Activation energy had one until the temperature
     #: ladder landed -- it said "nothing to set", which stopped being true the moment
@@ -3509,7 +3489,7 @@ class _CalibrationMixin:
     #: settings section for that tab.
     _CARD_CONDITION_SIDS = {}
 
-    #: card key -> the registry section id the "Enter your measurements" HEADER carries.
+    #: card key -> the registry section id the "Readings" HEADER carries.
     #: The ids are the registry's, never invented here, and
     #: `test_gui_calibration.settings_notes_match_the_info_dots` checks that every id in
     #: a tab's `settings_notes` is rendered by exactly one dot. lag3's other measurement
@@ -3713,7 +3693,14 @@ class _CalibrationMixin:
         # `_refresh_cal_delivery_notes`
         note = tk.StringVar(value="")
         self.__dict__.setdefault("_cal_delivery_notes", {})[key] = note
-        IF.live(None, textvariable=note, wrap=self._INSTR_WRAP, warn=True)
+        said = IF.live(None, textvariable=note, wrap=self._INSTR_WRAP,
+                       warn=True).field
+
+        def show_note(*_a, lbl=said, var=note):
+            # an empty line would leave a gap above the steps
+            lbl.grid() if var.get() else lbl.grid_remove()
+        note.trace_add("write", show_note)
+        show_note()
         self._refresh_cal_delivery_notes()
         steps = ttk.Frame(IF.frame)
         IF.slot(None, steps, sticky="ew")
@@ -3722,17 +3709,15 @@ class _CalibrationMixin:
         self._cal_fill_instructions(steps, proc)
 
         # -- 3. what you carried back from the bench ------------------------- #
-        # What to measure is the card's one grey intro; the rows below it are
-        # the builder's own Form, flush on the same edges.
+        # What to measure is in the heading's note, so the fields come first.
         fb, FF = gui_form.framed(parts["fit"], 0)
         msid = self._CARD_MEASURE_SID.get(key)
         head = FF.section(
-            "Enter your measurements",
+            "Readings",
             info=(self._cal_note_text(key, msid, proc.measure) if msid
-                  else proc.measure), title="Enter your measurements")
+                  else proc.measure), title="What to measure")
         if msid:
             self._cal_register_dot(key, msid, head.dot)
-        FF.intro(proc.measure, wrap=self._INSTR_WRAP)
         fitf = ttk.Frame(fb)
         fitf.grid(row=FF.row, column=0, columnspan=4, sticky="w")
         self._cal_building = key
@@ -3775,9 +3760,8 @@ class _CalibrationMixin:
                 r += 1
                 self._cal_form_section(
                     PF, key, sid, "Print conditions",
-                    info="The conditions the print you are measuring was made "
-                         "at. The fit reads them; it cannot infer them from "
-                         "the measurement.")
+                    info="The conditions the print you are measuring was "
+                         "made at. The fit reads them.")
                 holder = ttk.Frame(body)
                 holder.grid(row=r, column=0, sticky="w")
                 r += 1
@@ -3789,7 +3773,7 @@ class _CalibrationMixin:
                 cond(holder)
             else:
                 # nothing of this tab's own to set; say so rather than leave a
-                # blank space over the shared Plate & feed limit
+                # blank space over the shared Plate and speed limit
                 _fr, PF = gui_form.framed(body, r)
                 PF.intro("This type designs no print, and its fit needs no "
                          "print conditions.", wrap=self._INSTR_WRAP)
@@ -3799,24 +3783,31 @@ class _CalibrationMixin:
         steps numbered 1..N across the whole card. Labels only -- a control
         here would put reading and doing in the same place, which is the shape
         this block exists to undo."""
-        sb.columnconfigure(0, weight=1)
-        sr = 0
+        sb.columnconfigure(1, weight=1)
+        ttk.Label(sb, text="Optional. Until a result is applied, the "
+                           "default values are used.",
+                  style="Hint.TLabel", wraplength=self._INSTR_WRAP).grid(
+            row=0, column=0, columnspan=2, sticky="w",
+            pady=(0, gui_fonts.SP["s"]))
+        sr = 1
         n = 0
         for heading, lines in proc.groups:
-            ttk.Label(sb, text=heading, font=("TkDefaultFont", 9, "bold"),
+            ttk.Label(sb, text=heading, font="MewSection",
                       justify="left", wraplength=self._INSTR_WRAP).grid(
-                row=sr, column=0, sticky="w",
-                pady=(gui_fonts.SP["m"] if sr else 0, gui_fonts.SP["xs"]))
+                row=sr, column=0, columnspan=2, sticky="w",
+                pady=(gui_fonts.SP["m"] if sr > 1 else 0, gui_fonts.SP["xs"]))
             sr += 1
             for line in lines:
                 n += 1
-                lbl = ttk.Label(sb, style="Hint.TLabel", justify="left",
-                                wraplength=self._INSTR_WRAP - gui_fonts.SP["m"])
+                ttk.Label(sb, text="%d." % n).grid(
+                    row=sr, column=0, sticky="ne",
+                    padx=(gui_fonts.SP["s"], gui_fonts.SP["s"]))
+                lbl = ttk.Label(sb, justify="left",
+                                wraplength=self._INSTR_WRAP - 40)
                 # display units (gui_units): a step that names a speed,
                 # pressure or fiber-diameter unit reads in the fields' unit
-                gui_units.track(lbl, line, fmt=lambda t, n=n: f"{n}.  {t}")
-                lbl.grid(row=sr, column=0, sticky="w",
-                         padx=(gui_fonts.SP["m"], 0),
+                gui_units.track(lbl, line)
+                lbl.grid(row=sr, column=1, sticky="w",
                          pady=(0, gui_fonts.SP["xs"]))
                 sr += 1
 
@@ -3840,11 +3831,9 @@ class _CalibrationMixin:
         self._fit_circ_gap = tk.StringVar()
         gap_row = F.entry("Printed gap", self._fit_circ_gap, "", unit="mm")
         self._cal_tip_note("lag3", "printed_gap", gap_row, (
-            "The gap the plate was PRINTED at. k is conditional on it, because the "
-            "law carries the gap as H^1, so it is stored beside k. Blank reads "
-            "the Physics page's " + ("nozzle–collector gap" if hasattr(
-                self, "_gce_page_scope") else "nozzle–collector gap") + ". A loaded CSV overrides "
-            "both, because the generator wrote the gap into every line."))
+            "The gap the plate was printed at. The fitted amplitude holds for "
+            "this gap and is kept with it. Blank uses the nozzle–collector gap "
+            "on the Physics page. A loaded CSV fills in its own."))
 
         # -- the measurement rows: a real editable list --------------------- #
         # One row per measured circle, with an add button and a per-row remove.
@@ -3919,7 +3908,7 @@ class _CalibrationMixin:
         for i, ws in enumerate(self._fit_circ_widgets):
             for c, w in enumerate(ws):
                 w.grid(row=1 + i, column=c, padx=(0, gui_fonts.SP["xs"]),
-                       pady=1, sticky="w")
+                       pady=1, sticky="ew")
 
     def _fit_circle_rows(self):
         """Every row ON SCREEN that is filled in. There is no second source."""
@@ -3950,12 +3939,12 @@ class _CalibrationMixin:
                 refusal = self._fit_circle_csv_refusal(path, exc)
         if refusal is not None:
             self._fit_circ_out.configure(text=self._fit_say(refusal),
-                                         foreground="#a33")
+                                         foreground=self._fit_err_ink())
             return
         self._fill_fit_circle_rows(rows, gap)
         self._fit_circ_out.configure(
-            text=f"Loaded {len(rows)} measured circle(s) at a {gap:g} mm gap. "
-                 f"Press Compute.", foreground="#1f6b2e")
+            text=f"Loaded {len(rows)} circle{'s' * (len(rows) != 1)} at a "
+                 f"{gap:g} mm gap", foreground="")
 
     #: the columns `mew_circle_fit.rows_from_csv` reads
     _CIRCLE_CSV_COLUMNS = ("eps", "commanded_r_mm", "measured_r_mm", "gap_mm")
@@ -4029,8 +4018,8 @@ class _CalibrationMixin:
             rows = self._fit_circle_rows()
             if not rows:
                 raise ValueError(
-                    "enter at least one (ε, commanded R, deposited R) row, "
-                    "or load the measurement CSV")
+                    "type at least one circle's ε, commanded R and deposited "
+                    "R, or load the measurement CSV")
             gap, src = self._fit_lag_fallback(
                 self._fit_circ_gap, lambda: self.sim_standoff.get(),
                 name=("Nozzle–collector gap" if hasattr(self, "_gce_page_scope")
@@ -4040,13 +4029,13 @@ class _CalibrationMixin:
             fit = mew_circle_fit.fit_amplitude(rows, gap=gap, calibration=cal)
         except Exception as exc:  # noqa: BLE001 -- to the UI
             self._fit_circ_result = None
-            self._fit_circ_out.configure(text=self._fit_say(exc), foreground="#a33")
+            self._fit_circ_out.configure(text=self._fit_say(exc), foreground=self._fit_err_ink())
             return
         self._fit_circ_result = fit
         text = mew_circle_fit.summarise(fit)
         if src:
-            text += f"\n - gap {gap:g} mm taken from elsewhere in the app ({src})"
-        self._fit_circ_out.configure(text=text, foreground="#1f6b2e")
+            text += f"\nGap {gap:g} mm, from the Physics page."
+        self._fit_circ_out.configure(text=text, foreground="")
 
     def _apply_fit_circles(self):
         """A AND the gap it was fitted at, together.
@@ -4063,7 +4052,7 @@ class _CalibrationMixin:
         self._cal_mark_measured("cal.lag_amplitude", "cal.lag_amplitude_gap")
         self._after_calibration_preset_applied()
         self._cal_applied_status("jet lag amplitude A = %.4f, fitted at a %g mm "
-                                 "gap (Jet lag card)" % (fit.A, fit.A_gap_mm))
+                                 "gap (Jet lag)" % (fit.A, fit.A_gap_mm))
 
     # -- CTS: no fit, the operator reads it off the print ------------------- #
     # Two tabs, one reading: the slowest speed whose lines are all straight
@@ -4085,10 +4074,16 @@ class _CalibrationMixin:
         # NOT the bare "CTS (mm/s):" -- that label belongs to the Physics
         # page's box, which is CTS's one home and which test_ui_shell guards as
         # rendering exactly once.
-        F.entry("Measured CTS", val,
-                "The slowest speed on %s whose lines are all straight, in "
-                "mm/min, as printed. Check echoes it in mm/s, the unit the "
-                "Physics page shows." % where, unit="mm/min")
+        box = F.entry("Measured CTS", val,
+                      "The slowest speed on %s whose lines are all straight."
+                      % where, unit="mm/min").field
+
+        def entered(_e=None, k=key):
+            if val.get().strip():
+                self._compute_fit_cts(k)
+        if self._cal_apply_on_ribbon:
+            box.bind("<Return>", entered, add="+")
+            box.bind("<FocusOut>", entered, add="+")
         out = self._fit_result_row(
             F, lambda k=key: self._compute_fit_cts(k),
             lambda k=key: self._apply_fit_cts(k), compute_text="Check")
@@ -4124,11 +4119,11 @@ class _CalibrationMixin:
                        gui_units.show("speed", "%g" % hi, "mm/min")))
         except (ValueError, ZeroDivisionError) as exc:
             self._fit_results.pop(key, None)
-            out.configure(text=self._fit_say(exc), foreground="#a33")
+            out.configure(text=self._fit_say(exc), foreground=self._fit_err_ink())
             return
         self._fit_results[key] = val / 60.0
         out.configure(text=f"CTS = {val:.4g} mm/min = {val / 60.0:.4g} mm/s",
-                      foreground="#1f6b2e")
+                      foreground="")
 
     def _cts_ladder_range(self, key):
         """(slowest, fastest) mm/min of the ladder this CTS type designs, or
@@ -4152,11 +4147,11 @@ class _CalibrationMixin:
             return
         if key == "cts4":
             if not hasattr(self, "m_cts"):
-                self.status.set("This build has no mandrel page to apply to.")
+                self.status.set("Not applied: no mandrel page in this build")
                 return
             self.m_cts.set("%.6g" % self._fit_results[key])
             self._cal_mark_measured("m_cts")
-            self._cal_applied_status("the mandrel CTS (Jet lag card). The flat "
+            self._cal_applied_status("the mandrel CTS (Jet lag). The flat "
                                      "CTS is unchanged")
             return
         self._cal_apply("cal.cts_ref", self._fit_results[key])

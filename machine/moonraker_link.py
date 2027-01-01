@@ -195,8 +195,8 @@ class MoonrakerClient:
         except (http.client.HTTPException, ValueError) as exc:
             # http.client's own family, which is neither an OSError nor a
             # URLError: InvalidURL for a host typed with a space, IncompleteRead /
-            # BadStatusLine for a server that drops or garbles its reply. Each
-            # used to escape every caller's `except MoonrakerError` and strand
+            # BadStatusLine for a server that drops or garbles its reply. Left
+            # alone, each escapes every caller's `except MoonrakerError` and strands
             # the page's connect thread on "Connecting...".
             raise MoonrakerError("bad exchange with %s: %s: %s"
                                  % (url, type(exc).__name__, exc), status=None)
@@ -462,7 +462,7 @@ def _decode_multipart(content_type, body):
     for chunk in body.split(sep):
         # trim EXACTLY one leading + one trailing CRLF (the delimiters around each
         # part) -- never .strip(b"\r\n"), which would also eat real 0x0d/0x0a bytes
-        # off the end of a binary payload (the old code's data-dependent flake).
+        # off the end of a binary payload.
         if chunk.startswith(b"\r\n"):
             chunk = chunk[2:]
         if chunk.endswith(b"\r\n"):
@@ -559,7 +559,7 @@ class LinkPoller(threading.Thread):
         overrides, homed axes and every discovered temperature ride a SINGLE round trip,
         because the cost is the same whether you ask for one object or ten, and the loop
         is QUERY-paced -- it re-queries immediately, sleeping only to a small floor,
-        turning the old ~2 Hz (0.25 s query plus a 0.2 s sleep) into a clean ~4 Hz and
+        for a clean ~4 Hz and
         never starving the position feed with a separate 'slow' read.
       * The non-critical reads -- proc_stats and the g-code console store -- run on a
         SEPARATE daemon thread at a lazy cadence, so their latency NEVER blocks the
@@ -734,7 +734,7 @@ class LinkPoller(threading.Thread):
                 except (AttributeError, TypeError, ValueError, KeyError) as exc:
                     # a reply of the wrong SHAPE (another service on the port, a
                     # Moonraker that answers differently): reported like a
-                    # transport error. It used to kill this thread silently,
+                    # transport error. Uncaught it kills this thread silently,
                     # leaving the page with no snapshot and no error.
                     raise MoonrakerError("unexpected reply from %s: %s"
                                          % (self.client.base, exc))
@@ -907,8 +907,8 @@ class _FakeState:
     # `live_velocity` reads ~0, because `G28` makes Klipper `set_position` once before
     # each endstop-seeking move and again at the trigger -- a FRAME REDEFINITION, not
     # motion. Replayed here (axis, value, reported speed) so the localhost fake
-    # reproduces the live-view yank the old instant-G28-to-zero fake could never show;
-    # that gap is exactly why three earlier fixes went offline-green / rig-broken.
+    # reproduces the live-view yank; a fake whose G28 goes instantly to zero
+    # cannot show it.
     _HOME_EVENTS = (("z", -64.47, 0.0), ("z", 48.9, 10.0), ("z", 110.8, 4.1),
                     ("y", -40.0, 0.0), ("y", 22.3, 40.0), ("y", 80.0, 0.0),
                     ("x", -55.0, 0.0), ("x", 44.4, 40.0), ("x", 110.0, 0.0))
@@ -982,7 +982,7 @@ class _FakeState:
         self.actuals = {"extruder": 24.0, "heater_bed": 23.0, "chamber": 24.0}
         self._tick = time.monotonic()
         # G28 replay: (start_monotonic, [(axis, value, speed), ...]) while homing is
-        # running, else None. `realistic_homing=False` keeps the old instant
+        # running, else None. `realistic_homing=False` gives an instant
         # G28 -> 0,0,0 behaviour for the tests that only care about the command.
         self.realistic_homing = True
         self.home_seconds = self._HOME_SECONDS

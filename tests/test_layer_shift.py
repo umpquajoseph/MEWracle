@@ -6,13 +6,13 @@ Self-running, no pytest: prints OK/FAIL per check, exits non-zero on any FAIL.
 
 COMPARATORS. The definitions are the two papers', not this code's:
 
-  * Liashenko, Hrynevich & Dalton, Adv. Mater. 2020, 32, 2001874 -- each
+  * [S40], and [S3] with its co-authors, Adv. Mater. 2020, 32, 2001874 -- each
     layer's path offset layer-on-layer, the first layer the reference; the
     phase of a sinusoidal path shifted BACKWARD per layer to stand a
     forward-tilting wall up; the amplitude raised a percentage of its own
     per layer; branching by alternating the offset; domes by a radius that
     varies linearly or periodically with layer number.
-  * Devlin et al., Adv. Mater. Technol. 2024, 9, 2400419 -- "a `phase'
+  * [S38], Adv. Mater. Technol. 2024, 9, 2400419 -- "a `phase'
     offset displaces each node in the print direction, while an
     `amplitude' offset shifts nodes in the direction perpendicular to the
     print", both growing as ``(n-1)`` times the step (`appGcodeP02.m`).
@@ -219,7 +219,7 @@ def t_rigid(wavy, wmap):
 def t_along(wavy, wmap):
     """Phase: each pass slides along its OWN travel direction; ends and
     turnarounds byte-identical; never folds."""
-    D = -18.0                                       # µm, Liashenko's sign
+    D = -18.0                                       # µm, [S40]'s sign
     _d, _c, out = shifted(wavy, wmap, along=D)
     a, b = wavy.splitlines(), out.splitlines()
     pa, pb = _points(wavy), _points(out)

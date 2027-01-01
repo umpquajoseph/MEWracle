@@ -7,7 +7,7 @@ importable engine the Calibration page (gui_sweeps.py) drives live:
 
   * `generate_cts` -- the straight-line CTS sweep, one column of parallel test lines
     per slide, feed stepping DOWN, boustrophedon so connectors never cross the
-    measurement field. Protocol: Hrynevich, Bas & Dalton, *Small* 2018 (CTS = the
+    measurement field. Protocol: [S16] (CTS = the
     LOWEST speed at which ALL replicates are straight). One column PER SLIDE, because
     a cross-column travel would lay a stray fibre over the test lines.
   * `generate_diameter` -- the melt TEMPERATURE LADDER, which is one print design
@@ -69,7 +69,7 @@ import array_travel
 import gcode_exit
 import mew_circle_fit
 
-# Hrynevich Eq.4 at the 3.5 mm reference gap: lag = A*(1 - eps^-B) mm, scaled
+# [S3] Eq.4 at the 3.5 mm reference gap: lag = A*(1 - eps^-B) mm, scaled
 # linearly to other gaps (lag ~ H). Sizing/annotation ONLY -- never geometry
 # the fit depends on.
 _A, _B, _REF_GAP = 10.02, 0.304, 3.5
@@ -95,7 +95,7 @@ ORDERS = ("size", "slowest", "fastest", "position")
 
 
 def lag_mm(eps, gap):
-    """Hrynevich Eq.4 lag estimate at `gap` (mm), for specimen sizing."""
+    """[S3] Eq.4 lag estimate at `gap` (mm), for specimen sizing."""
     return (gap / _REF_GAP) * _A * (1.0 - eps ** (-_B))
 
 
@@ -438,8 +438,7 @@ class CircleParams:
     # 3.6% ray-versus-filter ambiguity in the recovered amplitude.
     lr_target: float = mew_circle_fit.DEFAULT_LR
     # The amplitude the SIZING assumes, not a result. It is Eq.4's A on the same
-    # scale as the fit's answer -- it was a multiplier `k_prior` defaulting to 1
-    # while the amplitude lived elsewhere, and the two are now one number.
+    # scale as the fit's answer.
     amp_prior: float = mew_circle_fit.A_DEFAULT
     floor: float = 0.0             # minimum radius, mm (0 = none)
     fixed_radius: float = 0.0      # > 0 -> every circle this radius, verbatim
@@ -561,10 +560,10 @@ class SweepResult:
 def _emit_base(lines, bx, by, stab, diam, speed_mmmin, g2g3=False):
     """Append the serpentine stabilization base via the tested public hook.
 
-    `current_f` goes in as None, which since 787b2c8 is what tells
-    `emit_scaffold_layers` to seed the modal feed onto the pad's opening `G0`
-    rather than the first `G1` -- the second of the two deliberate departures
-    from the paper repo's generators (see the module docstring).
+    `current_f` goes in as None, which tells `emit_scaffold_layers` to seed the
+    modal feed onto the pad's opening `G0` rather than the first `G1` -- the second
+    of the two deliberate departures from the paper repo's generators (see the
+    module docstring).
 
     `g2g3` writes the pad's turnaround loops as true arcs, the Scaffold
     designer's "Write curves as G2/G3 arcs". The pad's footprint is the same
@@ -809,7 +808,7 @@ def _validate_plate(p, what):
         raise ValueError(f"plate {p.slide_w}x{p.slide_h} mm leaves no room "
                          f"inside a {p.margin} mm margin")
     if p.diam <= 0:
-        raise ValueError("fibre diameter must be > 0")
+        raise ValueError("fiber diameter must be > 0")
     if p.stab.enabled and (p.stab.width <= 0 or p.stab.height <= 0
                            or p.stab.layers < 1 or p.stab.stepover <= 0):
         raise ValueError(f"stabilization base dimensions invalid for the {what}")
@@ -917,7 +916,7 @@ def _place_lines(n, pitch, slide_h, margin, x0, bottom_up):
     would lay a stray fibre over the finished lines); overflow spills to a new
     print. Returns [[(x0, y_centreline)]] per print, in speed order."""
     if pitch <= 0:
-        raise ValueError("line pitch must be > 0")
+        raise ValueError("line spacing must be > 0")
     y_top = slide_h - margin
     per_col = max(1, int((y_top - margin) / pitch + 1e-9) + 1)
     prints = []
@@ -1065,7 +1064,7 @@ def generate_diameter(p: DiamParams) -> SweepResult:
     crosses a finished line. The slides are geometrically identical to one another on
     purpose: the temperature is not in the engine's text (no M104/M109), it is
     what the operator sets between prints. The app's export may add the rung's
-    own setpoint (Setup's heat-and-wait, the start block's
+    own setpoint (Setup's heat-and-wait, the header's
     [[temperature]]), never another rung's.
 
     Never-erase: a rung whose replicate count will not fit one column is laid to the
@@ -1091,7 +1090,7 @@ def generate_diameter(p: DiamParams) -> SweepResult:
     else:
         rungs = [(t, None) for t in temps]
     if p.speed <= 0:
-        raise ValueError("print feed must be > 0")
+        raise ValueError("print speed must be > 0")
     base_speed = p.base_speed if p.base_speed is not None else p.speed
     warnings, oversize = [], []
 
@@ -1113,7 +1112,7 @@ def generate_diameter(p: DiamParams) -> SweepResult:
     if line_len < 20.0:
         warnings.append(
             f"the lines are {line_len:.1f} mm; the diameter route asks for at "
-            f"least 20 mm so three measurement stations fit along one fibre")
+            f"least 20 mm so three measurement stations fit along one fiber")
 
     # one column, capacity-checked ONCE: every rung's slide is identical, so a
     # shortfall is the same shortfall on all of them.
@@ -1123,7 +1122,7 @@ def generate_diameter(p: DiamParams) -> SweepResult:
     if laid < p.reps:
         oversize.append(
             f"{p.reps} lines per temperature do not fit one column: "
-            f"{laid} laid, {p.reps - laid} dropped -- lower the line pitch "
+            f"{laid} laid, {p.reps - laid} dropped -- lower the line spacing "
             f"({p.pitch:g} mm), raise the plate height or ask for fewer lines")
     pts = _place_lines(laid, p.pitch, p.slide_h, p.margin, x0, p.bottom_up)[0]
 
@@ -1171,7 +1170,7 @@ def generate_diameter(p: DiamParams) -> SweepResult:
             what = f"feeder rate {rate:g}" if feeder else f"{temp:g} degC"
             warnings.append(
                 f"slide {m.index} ({what}) exceeds the plate -- shorten "
-                f"the line length or lower the line pitch")
+                f"the line length or lower the line spacing")
     warnings += _feed_ceiling_warnings(all_specimens[:laid], p.max_feed)
 
     # One rung is the VISCOSITY plate, not a ladder of length one, and it has no
@@ -1305,7 +1304,7 @@ def sag_span_warnings(p: SagParams, spans, wall_top_z):
                " / ".join("%g" % s for s in flat), need))
     if thin:
         out.append(
-            "%s mm droop less than three fibre diameters (%.3f mm), which is the "
+            "%s mm droop less than three fiber diameters (%.3f mm), which is the "
             "sub-diameter bending regime rather than the span^2 catenary the fit "
             "recovers -- read them if you like, but expect them to pull p"
             % (" / ".join("%g" % s for s in thin), 3.0 * p.diam))
@@ -1318,7 +1317,7 @@ def sag_span_warnings(p: SagParams, spans, wall_top_z):
         out.append(
             "the measurable spans run %g to %g mm, a %.1fx range; the exponent fit "
             "wants 3x or more -- raise the wall height to keep the wide end, or "
-            "the fit is really a magnitude fit"
+            "the fit gives only the magnitude"
             % (min(good), max(good), max(good) / min(good)))
     return out
 
@@ -1374,16 +1373,16 @@ def generate_sag(p: SagParams) -> SweepResult:
         raise ValueError("the bridging-fibre inset cannot be negative")
     if p.fibre_inset >= p.wall_len:
         raise ValueError(
-            "a bridging fibre %g mm inboard of the end of a %g mm wall is not on "
+            "a bridging fiber %g mm inboard of the end of a %g mm wall is not on "
             "the wall at all -- lengthen the wall or lower the inset"
             % (p.fibre_inset, p.wall_len))
     if p.lead < 0:
         raise ValueError("the lead-in cannot be negative")
     if p.speed <= 0:
-        raise ValueError("print feed must be > 0")
+        raise ValueError("print speed must be > 0")
     if min(gaps) <= p.diam:
         raise ValueError(
-            "the narrowest span %g mm is not wider than the fibre (%g mm), so "
+            "the narrowest span %g mm is not wider than the fiber (%g mm), so "
             "its two walls would be the same wall -- span is the wall "
             "CENTRELINE pitch, not the clear gap" % (min(gaps), p.diam))
     base_speed = p.base_speed if p.base_speed is not None else p.speed
@@ -1450,8 +1449,7 @@ def generate_sag(p: SagParams) -> SweepResult:
     # falls again inside one layer tolerance; it cuts on distance from a band's
     # anchor, so such a band survives the cut with twice the spread it allows, the
     # split reaches a fixed point, and `apply_sag` recurses until Python gives up.
-    # An earlier draft of this loop sloped the G1s and sawtoothed Z per wall, and did
-    # precisely that -- 773 bands, unchanged, forever.
+    # Sloping the G1s and sawtoothing Z per wall does precisely that.
     #
     # So: a SWEEP lays `layers_per_visit` passes on every wall at ONE commanded Z,
     # left to right, hopping along the lane between walls. Z rises once per sweep, on
@@ -1540,7 +1538,7 @@ def generate_sag(p: SagParams) -> SweepResult:
 
     summary = (
         "sag ladder %s mm%s: 1 slide x %d span(s), %d walls %g mm in Y x "
-        "%d layers (%.3f mm tall), %s lane, %d bridging fibre(s) at %.3f mm, "
+        "%d layers (%.3f mm tall), %s lane, %d bridging fiber(s) at %.3f mm, "
         "%.1f x %g mm, base %s @ %.0f mm/min"
         % (" / ".join("%g" % g for g in gaps[:n_fwd]),
            " mirrored" if p.mirror else "", len(gaps), len(wx), wall_span,
@@ -1578,7 +1576,7 @@ def square_side(eps, gap, safety, floor_mm, fixed_side=0.0, side_per_eps=0.0):
       * fixed_side <= 0 (default): AUTO-size from the predicted lag -- side =
         safety*lag rounded UP to an even mm, floored at `floor_mm`. Because
         lag ~ gap, the square GROWS with the gap (a bigger lag needs a longer
-        steady run-up before each corner -- the Hrynevich protocol's reason).
+        steady run-up before each corner -- the [S3] protocol's reason).
       * fixed_side > 0: gap-INDEPENDENT sizing -- side = fixed_side +
         side_per_eps*eps, used verbatim (NOT rounded, NOT floored), so a plate
         keeps a chosen size no matter the gap (set it to reproduce a printed
@@ -2775,7 +2773,7 @@ def _generate_circles_nested(p, eps_list, reps_for, radius_for,
     if tight and tight < max(20.0 * p.diam, 0.5):
         warnings.append(
             f"the closest pair of DEPOSITED rings is {tight:.2f} mm apart "
-            f"({tight / p.diam:.0f} fibre diameters) -- the inset grows with "
+            f"({tight / p.diam:.0f} fiber diameters) -- the inset grows with "
             f"the radius, so nested rings crowd from the outside in. Lower the "
             f"lag/radius ratio, drop a rung, or use the chain layout")
 
@@ -3024,7 +3022,7 @@ class LagTubeParams:
 
     WHAT IT MEASURES (the paper's section 2.4.6). On a mandrel every fibre lands
     slightly to ONE SIDE of its programmed path, and the side flips with the
-    direction of rotation [Neuhaus 2025]. So parallel lines printed back and
+    direction of rotation [S73]. So parallel lines printed back and
     forth come out with gaps alternating wide / narrow, and `D = (wide -
     narrow) / 4` needs no image scale. Bands at several winding angles give
     D(alpha), which `mew_lag_fit.fit_radii` inverts for R_ax and R_cir. The 0
@@ -3381,7 +3379,7 @@ def generate_lag_tube(p: LagTubeParams) -> SweepResult:
             rec.update(pred_dev_um=round(pred * 1000.0, 1),
                        pred_wide_mm=round(s_res + 2.0 * pred, 4),
                        pred_narrow_mm=round(s_res - 2.0 * pred, 4))
-            # Neuhaus's fibres merged once D reached half the spacing; warn
+            # [S73]'s fibres merged once D reached half the spacing; warn
             # well before, while the narrow gap is still half its programmed
             # width, so there is room for the model to be wrong
             if pred >= 0.25 * s_res:
@@ -3412,7 +3410,7 @@ def generate_lag_tube(p: LagTubeParams) -> SweepResult:
                          % math.ceil(SETTLE_LAG_LENGTHS * float(p.lag_mm)))
             warnings.append(
                 "This tube needs %.0f mm of rod, and the rod is %.0f mm long "
-                "(the Machine page's 4-axis rod): shorten “Band length” or "
+                "(the 4-axis rod on the Printer & collector page): shorten “Band length” or "
                 "drop an angle.%s"
                 % (x_hi - x_lo, p.rod[1] - p.rod[0], floor))
     meta = PrintMeta(index=1, n_items=len(labels), labels=labels,
@@ -3553,7 +3551,7 @@ class CtsMandrelParams:
     """The CTS speed sweep laid on a rotating mandrel -- `generate_cts` with only
     the collector changed.
 
-    SAME PROTOCOL AS THE PLATE (Hrynevich, Bas & Dalton, Small 2018): a ladder
+    SAME PROTOCOL AS THE PLATE ([S16]): a ladder
     of feeds stepping DOWN from `start` to `stop`, `reps` replicate lines per
     feed, and CTS read as the slowest feed at which every replicate is
     straight. Each RUNG is a short meander of `reps` AXIAL lines along the top
@@ -3635,7 +3633,7 @@ def generate_cts_mandrel(p: CtsMandrelParams) -> SweepResult:
     reps = int(p.reps)
     if reps < 1:
         raise ValueError("each feed needs at least one line")
-    for name, val in (("line length", p.line_len), ("line pitch", p.pitch)):
+    for name, val in (("line length", p.line_len), ("line spacing", p.pitch)):
         if not (math.isfinite(val) and val > 0.0):
             raise ValueError(f"the {name} must be a positive number")
     if not (p.rung_gap >= 0.0 and p.settle_turns >= 0.0):
@@ -3748,11 +3746,8 @@ def _cts4_csv(rows):
 #: fall through to the CTS generator and raise on a missing field.
 #:
 #: It maps to a NAME, not to the function object, and `generate` looks the name
-#: up at CALL time. Holding the object would freeze it at import: the sweeps GUI
-#: suite drives the worker's coalescing by swapping `mew_sweeps.generate_cts`
-#: for a blocking stand-in, and a frozen table silently ignores that -- the
-#: worker keeps calling the real generator and the test can no longer see the
-#: pipeline it is asserting about. It went red exactly that way.
+#: up at CALL time: holding the object would freeze it at import, and a test that
+#: swaps `mew_sweeps.generate_cts` for a stand-in would be silently ignored.
 #: "visc" and "diam" deliberately share one generator: the viscosity plate IS a
 #: one-rung temperature ladder, and which rungs it carries is decided GUI-side by
 #: the tab's own variables (gui_sweeps.py, the `kind in ("diam", "visc")` branch).

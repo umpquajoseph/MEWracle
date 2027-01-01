@@ -200,7 +200,7 @@ def init_fonts(root):
         "MewHint":       dict(family=fam, size=9),
         "MewNav":        dict(family=fam, size=10),
         "MewNavSection": dict(family=fam, size=8, weight="bold"),
-        "MewOverline":   dict(family=fam, size=8, weight="bold"),
+        "MewHeading":    dict(family=fam, size=10, weight="bold"),
         "MewMono":       dict(family="Consolas", size=9),
     }
     for name, spec in specs.items():

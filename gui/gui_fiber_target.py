@@ -146,6 +146,11 @@ def _nice_ticks(lo, hi, n=5):
     return out
 
 
+def _needle_key(label):
+    """What names a needle in its list label: "Current" or "25 G"."""
+    return re.split(r" \u00b7 |, ", label)[0]
+
+
 def _g(x, sig=3):
     """A number for a sentence: `sig` significant figures, no exponent."""
     if x is None or not math.isfinite(x):
@@ -242,7 +247,7 @@ class _FiberTargetMixin:
                      for e in ("lo", "hi"))
 
     def _build_machine_process_limits(self, parent, row):
-        """The Printer model card's "Process limits" block, from `row` of
+        """Setup's "Process limits" block (Motion and limits), from `row` of
         `parent`: one row per knob, lowest and highest side by side."""
         rv = self._ft_range_vars()
         F = gui_form.Form(parent, row=row)
@@ -255,25 +260,24 @@ class _FiberTargetMixin:
                  "The stage speeds your printer moves at cleanly."),
                 ("temperature", "Melt temperature", "°C",
                  "The melt temperatures your heater holds.")):
-            tip += (" Fiber target (Physics page, and the G-code window's "
-                    "ribbon) shows a setting outside this range as out of "
-                    "reach instead of offering it.")
-            r = F.entry(label + ", from", rv[(knob, "lo")], tip, unit=unit)
-            r.add_entry("to", rv[(knob, "hi")], tip, unit=unit)
+            tip += (" Fiber target shows a setting outside this range as out"
+                    " of reach.")
+            r = F.entry(label, rv[(knob, "lo")], tip, unit=unit)
+            r.add_label("to").configure(text="to")
+            r.add_entry("", rv[(knob, "hi")], tip, unit=unit)
             if first is None:
                 first = r.field
-        F.live(None, text=("Generic values until you set your printer's. "
-                           "They ride the printer preset."))
+        F.live(None, text=("Typical values, until you enter your printer's."))
         focus = getattr(self, "_setup_focus", None)
         if isinstance(focus, dict) and first is not None:
             focus["process_limits"] = first
         return F
 
     def _ft_open_limits(self):
-        """The panel's "Change…": the Printer model card, on the limits."""
+        """The panel's "Change…": open Setup at the process limits."""
         try:
             self._nav_select("machine")
-            self._setup_go("machine", "process_limits")
+            self._setup_go("limits", "process_limits")
         except Exception:  # noqa: BLE001
             return
         field = getattr(self, "_setup_focus", {}).get("process_limits")
@@ -281,8 +285,7 @@ class _FiberTargetMixin:
             return
 
         def _show():
-            # the rows sit under the STL and acceleration rows, below the
-            # fold of the card at 1366x768: focus alone left them unseen
+            # focus alone does not scroll a field into view
             try:
                 from gui_finder import _scroll_into_view
                 _scroll_into_view(field)
@@ -404,7 +407,7 @@ class _FiberTargetMixin:
     def _ft_needles(self, tm, now):
         """[(label, needle radius mm)]: the current needle first, then stock
         gauges, each saying the pressure it needs at the current speed."""
-        out = [("Current · %s mm inner diameter" % _g(2 * now.bore, 3),
+        out = [("Current, %s mm inner diameter" % _g(2 * now.bore, 3),
                 now.bore)]
         d = self._ft_target_d()
         p_unit = gui_units.unit("pressure")
@@ -416,16 +419,16 @@ class _FiberTargetMixin:
             if d is not None and tm is not None:
                 s = tm.pressure_for(d, now.speed, now.temperature, r)
                 if s is not None:
-                    need = " · %s %s" % (_g(self._ft_p_show(s.pressure)),
+                    need = ", %s %s" % (_g(self._ft_p_show(s.pressure)),
                                          p_unit)
-            out.append(("%d G · %s mm inner diameter%s"
+            out.append(("%d G, %s mm inner diameter%s"
                         % (gauge, _g(idia, 3), need), r))
         return out
 
     def _ft_needle_bore(self, tm, now):
         text = self._ft_vars()["needle"].get()
         for label, r in self._ft_needles(tm, now):
-            if text and text.split(" · ")[0] == label.split(" · ")[0]:
+            if text and _needle_key(text) == _needle_key(label):
                 return r
         return now.bore
 
@@ -489,18 +492,15 @@ class _FiberTargetMixin:
                 else:
                     name = self._machine_flavor_name()
                 if mew_gcode.get_flavor(name).rotary_feed == "split":
-                    why = ("Feeds are fixed (Advanced): your own F and E set "
-                           "every move of the tube, so its Speed is not what "
-                           "prints and no answer here would be. Set Feeds to "
-                           "auto to use Fiber target.")
+                    why = ("Not available with fixed F and E (Advanced), which "
+                           "set the speed of every move.")
         except Exception:  # noqa: BLE001
             pass
         try:
             if self.m_speed_mode.get() == "omega":
-                note = ("Speed policy is omega (Advanced): this is the first "
-                        "layer's surface speed. Each layer out runs faster, "
-                        "by (R0 + h)/R0, so the outer layers print thinner "
-                        "than the target.")
+                note = ("First layer only: the rotation speed is constant "
+                        "(Advanced), so the outer layers run faster and "
+                        "print thinner.")
         except (AttributeError, tk.TclError):
             pass
         return why, note
@@ -677,7 +677,7 @@ class _FiberTargetMixin:
             k: tuple(_to_model(k, x) for x in win[k]) for k in KNOBS})
         d = R.d = self._ft_target_d()
         if d is None:
-            R.why = "Type the fiber diameter you want."
+            R.why = "No target diameter"
             return R
         if self._feed_mode() != "pressure":
             return self._ft_solve_feed(R, tm, now, d)
@@ -894,7 +894,7 @@ class _FiberTargetMixin:
         def done(undo, said):
             st["undo"] = undo
             try:
-                self.status.set("Fiber target: set %s." % said)
+                self.status.set("Fiber target set %s" % said)
             except AttributeError:
                 pass
             st["rev"].set(st["rev"].get() + 1)
@@ -991,8 +991,7 @@ class _FiberTargetMixin:
         if per:
             parts.append("%s for %s" % (", ".join(per), who))
         try:
-            self.status.set("Fiber target: set %s. The G-code window "
-                            "regenerates with it." % "; ".join(parts))
+            self.status.set("Fiber target set %s" % "; ".join(parts))
         except AttributeError:
             pass
         st["rev"].set(st["rev"].get() + 1)
@@ -1006,7 +1005,7 @@ class _FiberTargetMixin:
             except tk.TclError:
                 pass
         try:
-            self.status.set("Fiber target: put the settings back as they were.")
+            self.status.set("Fiber target settings undone")
         except AttributeError:
             pass
         st["rev"].set(st["rev"].get() + 1)
@@ -1033,10 +1032,7 @@ class _FiberTargetMixin:
         panel = FiberTargetPanel(self, body, wide=False)
         panel.grid(row=0, column=0, sticky="ew")
         body.columnconfigure(0, weight=1)
-        close = ttk.Frame(host)
-        close.grid(row=3, column=0, sticky="e", pady=(6, 0))
-        ttk.Button(close, text="Close", command=self._gce_host_close).pack(
-            side="right")
+        self._gce_host_button("Close", self._gce_host_close)
         try:
             self._gce_host_keys(host, ok=lambda: None,
                                 esc=self._gce_host_close)
@@ -1058,7 +1054,7 @@ class _FiberTargetMixin:
         # the line also reads the G-code window's scaffold speeds, which come
         # and go with its scaffolds: settle it whenever the card is shown
         try:
-            card.bind("<Map>", lambda _e: self._refresh_phys_summaries(),
+            card.body.bind("<Map>", lambda _e: self._refresh_phys_summaries(),
                       add="+")
         except (AttributeError, tk.TclError):
             pass
@@ -1089,7 +1085,7 @@ class _FiberTargetMixin:
         if a is None or not a.ok:
             return "%s: out of reach on this printer" % dtxt
         s = a.settings
-        return "%s → %s %s at %s %s, %s °C" % (
+        return "%s: %s %s at %s %s, %s °C" % (
             dtxt, _g(self._ft_p_show(s.pressure)), gui_units.unit("pressure"),
             _g(self._ft_v_show(s.speed)), gui_units.unit("speed"),
             _g(s.temperature))
@@ -1120,11 +1116,6 @@ class FiberTargetPanel(ttk.Frame):
         st = app._ft_vars()
         sp = gui_fonts.SP
         # -- the inputs ----------------------------------------------------
-        hint = ttk.Label(self, style="Hint.TLabel", text=(
-            "Set min and max to the same value to hold constant."))
-        gui_form.mark(hint, "live")
-        hint.grid(row=0, column=0, sticky="w", padx=gui_form.PAD["padx"],
-                  pady=(0, sp["xs"]))
         top = ttk.Frame(self)
         top.grid(row=1, column=0, sticky="w")
         F = gui_form.Form(top)
@@ -1146,27 +1137,19 @@ class FiberTargetPanel(ttk.Frame):
         self._needle_cb = r2.add_combo("", st["needle"], (), needle_tip,
                                        width=30)
         win_tip = (
-            "The settings you are willing to print at. Blank is your "
-            "printer's limit (shown grey; Setup › Printer model), so the "
-            "window starts as the whole printer. Narrow it to what you "
-            "trust, e.g. a melt temperature of 80–95 °C; min equal to max "
-            "pins the setting. The chart greys everything outside it, and "
-            "the rows say what prints the fiber inside it.")
+            "The range you are willing to print in. Blank is your printer's "
+            "limit, shown gray. Set both ends the same to hold a setting "
+            "constant.")
         self._win = {}
-        hr = F.group("Window", win_tip) if wide else None
         for knob, label, unit in (("pressure", "Pressure", "psi"),
                                   ("temperature", "Temperature", "°C"),
                                   ("speed", "Speed", "mm/min")):
-            if wide:
-                elo = hr.add_entry(label, st["w_%s_lo" % knob], win_tip,
-                                   unit=unit, width=6)
-            else:
-                hr = F.group(label, win_tip, unit=unit)
-                elo = hr.add_entry("", st["w_%s_lo" % knob], win_tip,
-                                   unit=unit, width=7)
-            hr.add_label("to")
+            hr = F.group(label, win_tip, unit=unit)
+            elo = hr.add_entry("", st["w_%s_lo" % knob], win_tip,
+                               unit=unit, width=7)
+            hr.add_label("to").configure(text="to")
             ehi = hr.add_entry("", st["w_%s_hi" % knob], win_tip, unit=unit,
-                               width=6 if wide else 7)
+                               width=7)
             self._win[knob] = [
                 (elo, gui_form.show_placeholder(elo, st["w_%s_lo" % knob],
                                                 "")),
@@ -1175,13 +1158,11 @@ class FiberTargetPanel(ttk.Frame):
         hr.add_button("Reset", self._clear_window, tip=(
             "Empty the six fields: the window goes back to your printer's "
             "limits."), style="Link.TButton")
-        r3 = F.group("Lines", None)
+        r3 = F.group("One line per", None)
         self._bar = gui_widgets.SegmentedBar(
             r3.host(), LINES, st["lines"], command=self._lines_clicked)
         r3.add_widget(self._bar, tip=(
-            "Which setting each line holds. Temperature lines: speed across, "
-            "pressure up. Pressure lines: speed across, melt temperature up. "
-            "Speed lines: melt temperature across, pressure up. Every point "
+            "What stays the same along each line of the chart. Every point "
             "on a solid line prints the fiber."))
         # a note (the mandrel speed policy, a window cut to the limits)
         self._note = ttk.Label(top, style="Hint.TLabel", wraplength=500,
@@ -1228,19 +1209,15 @@ class FiberTargetPanel(ttk.Frame):
         self._scope_cb.bind("<<ComboboxSelected>>", lambda _e: self._soon(),
                             add="+")
         gui_tips.Tooltip(self._scope_cb, (
-            "Which scaffolds of the G-code window's design take the speed "
-            "(on a mandrel, each tube's surface speed). Pressure, "
-            "temperature and the needle are one setting for the whole "
-            "print, so every scaffold chosen gets the same speed."))
-        self._apply = ttk.Button(acts, text="Apply", style="Primary.TButton",
+            "The scaffolds that take the speed. Pressure, temperature and "
+            "the needle apply to the whole print."))
+        self._apply = ttk.Button(acts, text="Apply", style="Default.TButton",
                                  command=self._do_apply)
         self._apply.pack(side="left")
         gui_tips.Tooltip(self._apply, (
-            "Sets the pressure and temperature on the Physics page, the "
-            "needle's inner diameter on its Material card and the print "
-            "speed of the "
-            "G-code window's design. With Fiber diameter from physics off, "
-            "it also types the target into the scaffold's fiber diameter."))
+            "Sets the pressure, temperature and needle in Setup and the "
+            "print speed in Design. With Fiber diameter from physics off, it"
+            " also sets the scaffold's fiber diameter."))
         self._back = ttk.Button(acts, text="Put back",
                                 command=app._ft_put_back)
         self._back.pack(side="left", padx=(sp["xs"], 0))
@@ -1393,8 +1370,8 @@ class FiberTargetPanel(ttk.Frame):
             needles = app._ft_needles(R.tm, R.now)
             labels = [n for n, _r in needles]
             self._needle_cb.configure(values=labels)
-            cur = st["needle"].get().split(" · ")[0]
-            match = next((n for n in labels if n.split(" · ")[0] == cur),
+            cur = _needle_key(st["needle"].get())
+            match = next((n for n in labels if _needle_key(n) == cur),
                          labels[0])
             if st["needle"].get() != match:
                 st["needle"].set(match)
@@ -1449,8 +1426,7 @@ class FiberTargetPanel(ttk.Frame):
                 (ya, yb), (xa, xb) = L.y_span, L.x_span
                 text = "%s: %s at %s" % (
                     head, self._span(R.yk, ya, yb), self._span(R.xk, xa, xb))
-                w = ttk.Button(self._rows, text=("● " if is_hl else "")
-                               + text, style="Link.TButton",
+                w = ttk.Button(self._rows, text=text + (" (current)" if is_hl else ""), style="Link.TButton",
                                command=lambda v=L.value: self.pick(v, None))
                 gui_tips.Tooltip(w, (
                     "Use this line: the point on it nearest your current "
@@ -1484,7 +1460,8 @@ class FiberTargetPanel(ttk.Frame):
         a = R.chosen
         parts = []                  # (text, emphasised)
         if R.tm is None or R.d is None or a is None:
-            parts = [(R.why, False)]
+            # with no target typed, the chart says what to type
+            parts = [("" if R.d is None else R.why, False)]
         elif R.already:
             j = R.now_jet
             parts = [("Your settings already give %s %s"
@@ -1516,14 +1493,11 @@ class FiberTargetPanel(ttk.Frame):
             dot.create_oval(2, 2, 11, 11, fill=pal["select_bg"],
                             outline="")
         for i, (text, strong) in enumerate(parts):
-            if i:
-                ttk.Label(self._res, text="·", style="Hint.TLabel").pack(
-                    side="left", padx=gui_fonts.SP["xs"])
             lb = ttk.Label(self._res, text=text,
                            font="MewSection" if strong else "MewBody",
                            wraplength=760 if self.wide else 460)
             gui_form.mark(lb, "live")
-            lb.pack(side="left")
+            lb.pack(side="left", padx=(gui_fonts.SP["m"] if i else 0, 0))
 
 
 class _PanelRetheme:
@@ -2006,7 +1980,7 @@ class _TargetChart(tk.Canvas):
         x, y = self._from_px(e.x, e.y)
         hl = R.hl if R.hl is not None else getattr(R.now, R.lines)
         s = self._settings(R, hl, x, y)
-        head = "%s · %s" % (app._ft_fmt(R.xk, x), app._ft_fmt(R.yk, y))
+        head = "%s, %s" % (app._ft_fmt(R.xk, x), app._ft_fmt(R.yk, y))
         j = R.tm.jet(s) if s.pressure > 0 and s.speed > 0 else None
         if j is None:
             text = head
@@ -2016,7 +1990,7 @@ class _TargetChart(tk.Canvas):
                 head, _g(app._ft_d_show(j.fiber_diameter)),
                 gui_units.unit("fiber_d"), app._ft_fmt(R.lines, hl))
             if why:
-                text += " · " + why
+                text += "\n" + why
         self._readout(e.x, e.y, text, c["hint"])
 
     def _on_click(self, e):

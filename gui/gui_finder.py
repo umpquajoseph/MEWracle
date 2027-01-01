@@ -50,6 +50,9 @@ import tkinter as tk
 from tkinter import ttk
 from functools import partial
 
+import gui_fonts
+import gui_home
+import gui_sections
 import gui_widgets
 
 # A label longer than this is a hint paragraph, not a control name.
@@ -609,7 +612,8 @@ def _settings_hits(app):
 def _emit(hits, label, kind, ctx, widget, reveal, blocked, aliases=(),
           mark=()):
     label = _clean(label)
-    if not label or _GLYPH_ONLY.match(label):
+    # (a digit alone is a step's number, not a name)
+    if not label or _GLYPH_ONLY.match(label) or label.isdigit():
         return
     pid, page_label, page_frame, trail = ctx
     hits.append(Hit(label, kind, pid, page_label, trail, widget, page_frame,
@@ -664,8 +668,13 @@ def _walk(app, parent, hits, pid, page_label, page_frame, trail, reveal,
                     else _collector_reason(app, card, modes)
                     or "not available for this collector")
                 if title:
+                    # a section list opens the section; a grid of cards shows
+                    # its tile
+                    show = (partial(child.open, key)
+                            if isinstance(child, gui_sections.SectionNav)
+                            else child.close)
                     _emit(hits, title, "module", ctx, card,
-                          reveal + [child.close], sub_blocked,
+                          reveal + [show], sub_blocked,
                           mark=(getattr(card, "_title", None),))
                 body = getattr(card, "body", None)
                 if body is not None:
@@ -706,7 +715,8 @@ def _walk(app, parent, hits, pid, page_label, page_frame, trail, reveal,
                   aliases=[t for _v, t in child._opts], mark=marks)
             continue
 
-        if isinstance(child, (gui_widgets.ActionRow, gui_widgets.StepRow)):
+        if isinstance(child, (gui_widgets.ActionRow, gui_widgets.StepRow,
+                              gui_home.StartButton, gui_home.DesignTile)):
             _emit(hits, _label_text(child._title), "action", ctx, child,
                   reveal, blocked, mark=(_label_widget(child._title),))
             continue
@@ -719,7 +729,8 @@ def _walk(app, parent, hits, pid, page_label, page_frame, trail, reveal,
                   mark=marks)
             continue
 
-        if isinstance(child, (gui_widgets.PillRail, gui_widgets.StatusChip)):
+        if isinstance(child, gui_widgets.PillRail) \
+                or getattr(child, "_finder_skip", False):
             continue               # a view selector / a readout, not a setting
 
         # --- a subtree hidden by something the finder must not undo -------- #
@@ -907,10 +918,8 @@ def _wash(widget, colour):
             st.configure(name, background=colour, foreground=_MARK_FG)
             # `configure` alone is not enough. A ttk style's per-state MAP wins
             # over its base setting, and the themes map both of these for
-            # `disabled`, `active` and `pressed` -- which is why washing the
-            # Analyze page's "Apply to Calibration" did nothing at all: the
-            # button is disabled until the analysis has run, so clam went on
-            # painting it the disabled grey the inherited map asked for. Every
+            # `disabled`, `active` and `pressed`, so a disabled button would keep
+            # the inherited map's grey. Every
             # state is pinned to the wash for as long as the mark is up.
             states = ("disabled", "!disabled", "active", "pressed", "selected",
                       "focus", "readonly")
@@ -1121,34 +1130,26 @@ def marked(app):
 # --------------------------------------------------------------------------- #
 # the mixin
 # --------------------------------------------------------------------------- #
-def row_text(hit, budget=118):
-    """One result line: the label, the page trail, and the switch it needs.
-
-    Elided in the MIDDLE OF THE TRAIL rather than at the end. A tk.Listbox
-    neither wraps nor scrolls sideways, so an over-long row is simply cut off at
-    the right edge -- which is where the "(needs Collector: 4 axis)" note lives,
-    the one part of the row a user cannot infer. Photographed at 660 px the rows
-    for the Calibration page lost exactly that."""
-    label, where = hit.label, hit.where
-    tail = f"   ({hit.blocked})" if hit.blocked else ""
-    fixed = len(label) + 6 + len(tail)
-    room = budget - fixed
-    if room < 12:                       # a very long label: keep the page only
+def row_where(hit, budget=64):
+    """Where a result is, for the list's second column, and the switch it
+    needs. Elided in the MIDDLE OF THE TRAIL: the end holds the "(needs
+    Collector: 4 axis)" note."""
+    where = hit.where.replace("G-code window", "Design")
+    tail = f" ({hit.blocked})" if hit.blocked else ""
+    room = budget - len(tail)
+    if room < 12:
         where = where.split(" › ")[0]
     elif len(where) > room:
         keep = max(4, (room - 3) // 2)
         where = where[:keep] + "…" + where[-(room - 3 - keep):]
-    return f"{label}    —  {where}{tail}"
+    return where + tail
 
 
 class _FinderMixin:
     """Ctrl+F over every control in the shell. Mixed into ModernApp only."""
 
-    # Wide enough for a deep breadcrumb: "Calibration > Calibration settings >
-    # Spacing, lead-in & base speed" plus a label plus the blocked note is ~110
-    # characters, and a Listbox row that does not fit is cut off, not wrapped.
-    FINDER_W = 940
-    FINDER_ROWS = 9
+    FINDER_W = 720
+    FINDER_ROWS = 10
 
     # -- the palette -------------------------------------------------------- #
     def _finder_page_id(self):
@@ -1173,9 +1174,7 @@ class _FinderMixin:
         """Show the finder, or re-focus and re-index it if it is already up.
 
         Ctrl+F is this finder on EVERY page, as Home says ("Ctrl+F  Find a
-        setting"). It used to open the g-code text's Find on the G-code
-        window, so the one page whose controls are hardest to locate was the
-        one where the key did something else. The text's own Find is still
+        setting"). The g-code text's own Find is
         Ctrl+F while the g-code text has focus (gui_gcode_editor binds it on
         the widget), and the finder offers it as "Find in the g-code"."""
         existing = getattr(self, "_finder_frame", None)
@@ -1195,36 +1194,33 @@ class _FinderMixin:
         f = tk.Frame(self.root, bg=card, highlightthickness=1,
                      highlightbackground=pal.get("hairline", "#d9dce1"),
                      highlightcolor=pal.get("hairline", "#d9dce1"))
-        f.place(relx=0.5, y=6, anchor="n", width=self.FINDER_W)
+        f.place(relx=0.5, y=6, anchor="n",
+                width=gui_fonts.dpi_px(f, self.FINDER_W))
         f.lift()
         self._finder_frame = f
 
-        head = tk.Frame(f, bg=card)
-        head.pack(fill="x", padx=10, pady=(8, 0))
-        tk.Label(head, text="Find a control", font="MewSection", bg=card,
-                 fg=pal.get("fg", "#1c1e21")).pack(side="left")
-        tk.Label(head, text="↑↓ choose · Enter go · "
-                            "Esc close", font="MewHint", bg=card,
-                 fg=pal.get("hint", "#646a71")).pack(side="right")
-
         self._finder_query = tk.StringVar()
         entry = ttk.Entry(f, textvariable=self._finder_query, font="MewBody")
-        entry.pack(fill="x", padx=10, pady=(4, 6))
+        entry.pack(fill="x", padx=8, pady=8)
         self._finder_entry = entry
+        # what may be typed, in the field until something is
+        hint = tk.Label(entry, text="Find a setting, tool or page",
+                        font="MewBody", bg=pal.get("field", card), bd=0,
+                        fg=pal.get("hint", "#646a71"), cursor="xterm")
+        hint.place(x=gui_fonts.dpi_px(f, 9), rely=0.5, anchor="w")
+        hint.bind("<Button-1>", lambda _e: entry.focus_set())
+        self._finder_hint = hint
 
-        lb = tk.Listbox(f, height=self.FINDER_ROWS, activestyle="none",
-                        font="MewBody", bd=0, highlightthickness=0,
-                        exportselection=False, bg=card,
-                        fg=pal.get("fg", "#1c1e21"),
-                        selectbackground=pal.get("select_bg", "#2f6fd6"),
-                        selectforeground=pal.get("select_fg", "#ffffff"))
-        lb.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        # the name, then where it is; there only while there are results
+        lb = ttk.Treeview(f, columns=("where",), show="tree",
+                          selectmode="browse", height=1)
+        lb.column("#0", width=gui_fonts.dpi_px(f, 300), stretch=False)
+        lb.column("where", width=gui_fonts.dpi_px(f, 380), stretch=True)
+        lb.tag_configure("blocked", foreground=pal.get("disabled"))
         self._finder_list = lb
-
-        self._finder_note = tk.Label(f, text="", font="MewHint", anchor="w",
-                                     justify="left", bg=card,
+        self._finder_note = tk.Label(f, text="No matches", font="MewBody",
+                                     anchor="w", bg=card,
                                      fg=pal.get("hint", "#646a71"))
-        self._finder_note.pack(fill="x", padx=10, pady=(0, 8))
 
         self._finder_query.trace_add("write",
                                      lambda *_a: self._finder_refresh())
@@ -1234,10 +1230,16 @@ class _FinderMixin:
                         ("<Up>", partial(self._finder_step, -1))):
             entry.bind(seq, fn)
             lb.bind(seq, fn)
-        lb.bind("<Double-Button-1>", self._finder_go)
+        lb.bind("<ButtonRelease-1>", lambda e: self._finder_go()
+                if lb.identify_row(e.y) else None)
         entry.focus_set()
         self._finder_refresh()
         return "break"
+
+    def _finder_theme_changes(self):
+        clear_ring(self)
+        if getattr(self, "_finder_frame", None) is not None:
+            self.close_finder()
 
     def close_finder(self, _event=None):
         f = getattr(self, "_finder_frame", None)
@@ -1256,41 +1258,48 @@ class _FinderMixin:
         if lb is None or not lb.winfo_exists():
             return
         q = self._finder_query.get()
+        if q:
+            self._finder_hint.place_forget()
+        elif not self._finder_hint.winfo_manager():
+            self._finder_hint.place(x=gui_fonts.dpi_px(lb, 9), rely=0.5,
+                                    anchor="w")
         self._finder_results = search(self._finder_hits, q)
-        lb.delete(0, "end")
-        for h in self._finder_results:
-            lb.insert("end", row_text(h))
-        if self._finder_results:
-            lb.selection_clear(0, "end")
-            lb.selection_set(0)
-            lb.see(0)
-        n, total = len(self._finder_results), len(self._finder_hits)
-        if not q.strip():
-            note = f"{total} controls indexed. Type part of a label."
-        elif n:
-            note = f"{n} match{'' if n == 1 else 'es'} of {total} controls."
+        lb.delete(*lb.get_children())
+        for i, h in enumerate(self._finder_results):
+            lb.insert("", "end", iid=str(i), text=h.label,
+                      values=(row_where(h),),
+                      tags=("blocked",) if h.blocked else ())
+        n = len(self._finder_results)
+        self._finder_note.pack_forget()
+        if n:
+            lb.configure(height=min(n, self.FINDER_ROWS))
+            lb.pack(fill="x", padx=8, pady=(0, 8))
+            self._finder_pick(0)
         else:
-            note = f"Nothing matches “{q.strip()}”."
-        self._finder_note.configure(text=note)
+            lb.pack_forget()
+            if q.strip():
+                self._finder_note.pack(fill="x", padx=12, pady=(0, 8))
+
+    def _finder_at(self):
+        """The index of the chosen result."""
+        cur = self._finder_list.selection()
+        return int(cur[0]) if cur else 0
+
+    def _finder_pick(self, i):
+        self._finder_list.selection_set(str(i))
+        self._finder_list.see(str(i))
 
     def _finder_step(self, delta, _event=None):
-        lb = self._finder_list
-        if not self._finder_results:
-            return "break"
-        cur = lb.curselection()
-        i = max(0, min(len(self._finder_results) - 1,
-                       (cur[0] if cur else 0) + delta))
-        lb.selection_clear(0, "end")
-        lb.selection_set(i)
-        lb.see(i)
+        if self._finder_results:
+            self._finder_pick(max(0, min(len(self._finder_results) - 1,
+                                         self._finder_at() + delta)))
         return "break"
 
     # -- the jump ------------------------------------------------------------ #
     def _finder_go(self, _event=None):
         if not getattr(self, "_finder_results", None):
             return "break"
-        cur = self._finder_list.curselection()
-        hit = self._finder_results[cur[0] if cur else 0]
+        hit = self._finder_results[self._finder_at()]
         self.close_finder()
         self.reveal_control(hit)
         return "break"
@@ -1308,10 +1317,6 @@ class _FinderMixin:
                     pass
             if hit.widget is not None:
                 ring(self, hit.widget, hit.mark)
-            self.status.set(f"Opened {hit.label}." if hit.kind == "page" else
-                            f"“{hit.label}” is in {hit.where}."
-                            if hit.kind == "setting" else
-                            f"{hit.label}: type what to look for.")
             return
         for step in hit.reveal:
             try:
@@ -1328,7 +1333,7 @@ class _FinderMixin:
             if got:
                 widget, marks = got
         if widget is None:
-            self.status.set(f"“{hit.label}” is on {hit.where}.")
+            self.status.set(f"{hit.label}: {row_where(hit)}")
             return
         try:
             self.root.update_idletasks()
@@ -1339,8 +1344,5 @@ class _FinderMixin:
         except tk.TclError:
             return
         ring(self, widget, marks)
-        if hit.blocked:
-            self.status.set(f"“{hit.label}” is on {hit.where}, "
-                            f"but it {hit.blocked}.")
-        else:
-            self.status.set(f"“{hit.label}” is on {hit.where}.")
+        if hit.blocked:         # say why it is off
+            self.status.set(f"{hit.label}: {hit.blocked}")

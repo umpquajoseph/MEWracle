@@ -329,7 +329,7 @@ class _GcodeMoveMixin:
             starts = None           # lines dropped: guess the layers
         n = sum(1 for nf in self._gce_tree_info.values()
                 if nf.get("kind") == "group")
-        piece = eng.Piece(source="snippet", name="scaffold %d · copy"
+        piece = eng.Piece(source="snippet", name="scaffold %d copy"
                           % (n + 1), text=snippet, flavor=m.flavor,
                           layer_starts=starts or None)
         m.add_piece(piece)

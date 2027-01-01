@@ -69,9 +69,8 @@ def save_dir_kw():
 # for the person later without asking.
 HIDDEN_KEY = "hidden_popups"
 
-# The other once-only flags the reset also clears: the Generate banner shows
-# on the first Generate only (`gui_shell._generate_next_step`).
-ONCE_KEYS = ("generate_banner_seen",)
+# Other once-only flags the reset also clears (none at present).
+ONCE_KEYS = ()
 
 
 def is_hidden(key):

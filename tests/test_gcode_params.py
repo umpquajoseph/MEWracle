@@ -238,7 +238,7 @@ def main():
                    if r[2] == "stepover")
     badge = st["badges"].get((gi_step, 1))
     check("scaffold table counts the layer",
-          badge is not None and badge.cget("text") == "·1",
+          badge is not None and badge.cget("text") == "(1)",
           badge.cget("text") if badge is not None else sorted(st["badges"]))
     check("per-layer changes listed",
           len(st["list"].winfo_children()) == 2)

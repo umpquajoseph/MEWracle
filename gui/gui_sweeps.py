@@ -57,6 +57,7 @@ import numpy as np
 import gui_fonts
 import gui_form
 import gui_tips
+import gui_units
 import gui_widgets
 import gui_preview
 import mew_sweeps
@@ -291,7 +292,7 @@ class _SweepsMixin:
         # time (`sim_pressure`, `_sw_gap`, `_sw_plate_size`, `_sw_origin`,
         # `_sw_diam_mm`). The ladder, the one fixed feed and the replicate count
         # are genuinely new -- the app holds a single `sim_temperature`, never a
-        # ladder, and no other page owns a calibration print feed.
+        # ladder, and no other page owns a calibration print speed.
         S("diam_temps", "100 92.5 85 77.5 70")
         S("diam_speed", "700");   S("diam_reps", "5")
         S("diam_line_len", "");   S("diam_pitch", "1.5")
@@ -548,8 +549,8 @@ class _SweepsMixin:
         "sw.cts4_start": "CTS 4-axis fastest",
         "sw.cts4_stop": "CTS 4-axis slowest",
         "sw.cts4_step": "CTS 4-axis step",
-        "sw.rod_place": "Position on mandrel", "sw.max_feed": "Printer max feed",
-        "sw.stab_on": "Base", "sw.circ_eps": "Circle ε ladder",
+        "sw.rod_place": "Position on mandrel", "sw.max_feed": "Printer max speed",
+        "sw.stab_on": "Stabilization", "sw.circ_eps": "Circle ε ladder",
         "sw.circ_reps": "Circle reps", "sw.circ_lr": "Lag/radius",
         "sw.circ_amp_prior": "Prior A", "sw.circ_layout": "Circle layout",
         "sw.circ_specimens": "Circle table",
@@ -608,8 +609,11 @@ class _SweepsMixin:
             fr = ttk.Frame(parent)
             fr.grid(row=0, column=0, sticky="nsew")
             name = self._cal_procedures()[tab].tab
-            self._build_one_presets_tab(fr, kind, "Presets of the %s type." % name,
-                                       repeat_ok=True)
+            # the CAD window's title bar already names the type
+            fr._form_card = getattr(self, "_cal_apply_on_ribbon", False)
+            self._build_one_presets_tab(fr, kind,
+                                        "Presets of the %s type." % name,
+                                        repeat_ok=not fr._form_card)
             fr.grid_remove()
             self._sw_preset_frames[tab] = fr
 
@@ -768,8 +772,8 @@ class _SweepsMixin:
              "Bare mandrel between neighboring bands, so you can tell them "
              "apart under the microscope."),
             ("Print speed", "tube_speed", "mm/min",
-             "The surface speed every band is printed at. The fitted lag "
-             "radii hold at this speed."),
+             "The surface speed every band is printed at. The fitted "
+             "lags hold at this speed."),
             ("Lead-in turns", "tube_settle", "turns",
              "Turns of the mandrel printed before the first band, so the jet "
              "is steady when the first band starts."),
@@ -820,13 +824,13 @@ class _SweepsMixin:
              "well clear."),
             ("Lead-in / lead-out", "sag_lead", "mm",
              "Bridging fiber laid either side of the row."),
-            ("Print feed", "sag_speed", "mm/min",
+            ("Print speed", "sag_speed", "mm/min",
              "The one feed the whole ladder is printed at."),
-            ("Stabilization scaffold → ladder gap", "sag_col_gap", "mm",
+            ("Stabilization scaffold to ladder gap", "sag_col_gap", "mm",
              "The distance from the stabilization scaffold to the ladder."),
-            ("Stabilization scaffold feed", "sag_base_speed", "mm/min",
+            ("Stabilization scaffold print speed", "sag_base_speed", "mm/min",
              "The feed the stabilization scaffold is printed at. Blank uses the "
-             "print feed."),
+             "print speed."),
         ])
 
     def _sw_build_protocol_visc(self, parent, key=None):
@@ -839,30 +843,28 @@ class _SweepsMixin:
         F = gui_form.Form(parent)
         self._cal_form_section(
             F, key, "visc_conditions", "Temperature",
-            info="The single nozzle temperature this plate is printed at. It "
-                 "becomes ONE slide of identical lines. The temperature is not "
-                 "in the g-code. You set it on the printer before the print, so "
-                 "the fit is told it separately.")
+            info="The nozzle temperature for this slide. Set it on the "
+                 "printer before the print: it is not in the g-code.")
         self._sw_grid_rows(F, [
             # "Print temperature", not "Temperature": the fit box lower down the
             # SAME card is labelled "Temperature (°C)", and one card carrying two
             # fields of that name is a step no operator can follow.
             ("Print temperature", "visc_temp", "°C",
              "The one temperature this plate is printed at."),
-            ("Print feed", "visc_speed", "mm/min",
+            ("Print speed", "visc_speed", "mm/min",
              "The one feed this plate is printed at, which the fit is told."),
             ("Lines on the slide", "visc_reps", "",
              "Replicate fibers to measure."),
             ("Line length", "visc_line_len", "mm",
              "How long each line runs. Blank fills the slide to its far edge; "
              "20 mm is the minimum."),
-            ("Line pitch", "visc_pitch", "mm",
+            ("Line spacing", "visc_pitch", "mm",
              "The spacing between neighboring lines."),
-            ("Stabilization scaffold → lines gap", "visc_col_gap", "mm",
+            ("Stabilization scaffold to lines gap", "visc_col_gap", "mm",
              "The distance from the stabilization scaffold to the first line."),
-            ("Stabilization scaffold feed", "visc_base_speed", "mm/min",
+            ("Stabilization scaffold print speed", "visc_base_speed", "mm/min",
              "The feed the stabilization scaffold is printed at. Blank uses the "
-             "print feed."),
+             "print speed."),
             ("First line at bottom", "visc_bottom_up", "",
              "Lay the lines upwards instead of downwards."),
         ])
@@ -880,8 +882,8 @@ class _SweepsMixin:
         self._cal_form_section(
             F, key, "feed_conditions", "Print conditions",
             info="The feeder rate, speed and temperature the lines are printed "
-                 "at. Each slide is its own file, and its start block sets "
-                 "that slide's feeder rate.")
+                 "at. Each slide is its own file, and its G-code header "
+                 "sets that slide's feeder rate.")
         self._sw_grid_rows(F, [
             ("Feeder rate", "feed_rate", "",
              "The number the feeder command is sent (OCTO1's on a MEWron). "
@@ -894,7 +896,7 @@ class _SweepsMixin:
              "The one temperature the plate is printed at. It does not change "
              "the diameter of a filament print; it only has to melt the "
              "filament."),
-            ("Print feed", "feed_speed", "mm/min",
+            ("Print speed", "feed_speed", "mm/min",
              "The one speed the lines are printed at. Keep it above the CTS so "
              "the lines lay straight."),
             ("Lines on each slide", "feed_reps", "",
@@ -902,13 +904,13 @@ class _SweepsMixin:
             ("Line length", "feed_line_len", "mm",
              "How long each line runs. Blank fills the slide to its far edge; "
              "20 mm is the minimum."),
-            ("Line pitch", "feed_pitch", "mm",
+            ("Line spacing", "feed_pitch", "mm",
              "The spacing between neighboring lines."),
-            ("Stabilization scaffold → lines gap", "feed_col_gap", "mm",
+            ("Stabilization scaffold to lines gap", "feed_col_gap", "mm",
              "The distance from the stabilization scaffold to the first line."),
-            ("Stabilization scaffold feed", "feed_base_speed", "mm/min",
+            ("Stabilization scaffold print speed", "feed_base_speed", "mm/min",
              "The feed the stabilization scaffold is printed at. Blank uses the "
-             "print feed. The flow settles on it after the rate changes."),
+             "print speed. The flow settles on it after the rate changes."),
             ("First line at bottom", "feed_bottom_up", "",
              "Lay the lines upwards instead of downwards."),
         ])
@@ -933,30 +935,30 @@ class _SweepsMixin:
         F = gui_form.Form(parent)
         self._cal_form_section(
             F, key, "diam_ladder", "Temperature ladder",
-            info="The nozzle temperatures to print at, hottest first. Each one "
-                 "becomes its OWN slide of identical lines. The temperature is "
-                 "not in the g-code. You set it on the printer between prints. "
-                 "Print slide 1 first: it runs on the freshest melt.")
+            info="The nozzle temperatures to print at, hottest first, one "
+                 "slide each. Set each on the printer before its slide: they"
+                 " are not in the g-code. Print slide 1 first, on the "
+                 "freshest melt.")
         # The feed is mm/MIN here and the fits read mm/S, the same crossing the CTS
         # card carries, so the unit is in the label on both sides.
         self._sw_grid_rows(F, [
             ("Temperatures", "diam_temps", "°C",
              "The nozzle temperatures, hottest first, separated by spaces. "
              "Each one gets its own slide.", "text"),
-            ("Print feed", "diam_speed", "mm/min",
+            ("Print speed", "diam_speed", "mm/min",
              "One feed for every rung. The fit needs it held fixed."),
             ("Lines per temperature", "diam_reps", "",
              "Replicate lines on each rung's slide."),
             ("Line length", "diam_line_len", "mm",
              "How long each line runs. Blank fills the slide to its far edge; "
              "20 mm is the minimum."),
-            ("Line pitch", "diam_pitch", "mm",
+            ("Line spacing", "diam_pitch", "mm",
              "The spacing between neighboring lines."),
-            ("Stabilization scaffold → lines gap", "diam_col_gap", "mm",
+            ("Stabilization scaffold to lines gap", "diam_col_gap", "mm",
              "The distance from the stabilization scaffold to the first line."),
-            ("Stabilization scaffold feed", "diam_base_speed", "mm/min",
+            ("Stabilization scaffold print speed", "diam_base_speed", "mm/min",
              "The feed the stabilization scaffold is printed at. Blank uses the "
-             "print feed."),
+             "print speed."),
             ("First line at bottom", "diam_bottom_up", "",
              "Lay the lines upwards instead of downwards."),
         ])
@@ -999,10 +1001,9 @@ class _SweepsMixin:
         F.section("Linking loops", first=False)
         self._sw_grid_rows(F, [
             ("Join each line to the next with a loop", "cts_loops_on", "",
-             "Replace the straight hop from one line's end to the next "
-             "line's start with the Scaffold designer's turnaround loop, out "
-             "past the line ends. The lines are shortened so the loops stay "
-             "on the slide."),
+             "Replaces the straight hop with Design's turnaround loop, past "
+             "the line ends. The lines are shortened so the loops stay on "
+             "the slide."),
         ])
         self._sw_grid_rows(F, [
             ("Turnaround radius", "cts_loop_arc", "× spacing",
@@ -1097,9 +1098,11 @@ class _SweepsMixin:
         F = gui_form.Form(parent)
         self._cal_form_section(
             F, key, "conditions", "Conditions",
-            info="What the plate about to be laid is conditional on: the gap, "
-                 "the believed CTS and the fiber diameter, each read live from "
-                 "the page that owns it.")
+            info="What this plate is designed for: the gap and the critical "
+                 "translation speed from Setup, the fiber diameter from "
+                 "Design.")
+        self._sw_cond_var = tk.StringVar(value="")
+        F.live(None, textvariable=self._sw_cond_var)
 
         # -- the specimen table --------------------------------------------- #
         # One row per circle the plate will carry, with the radius the sizing rule lands
@@ -1114,17 +1117,12 @@ class _SweepsMixin:
                  "how many replicates, and the radius the sizing rule will "
                  "command for it.")
         tbl_tip = (
-            "One row per speed ratio. Start at ε = 2, not near CTS. The lag's "
-            "sensitivity to the believed CTS falls steeply with ε. A 5 % CTS "
-            "error moves the fitted k by 21.7 % at ε 1.25, 6.5 % at 2 and "
-            "2.1 % at 6, so the low rungs cost precision instead of buying "
-            "it. The top rung is capped by the plate: the radius grows with "
-            "the lag, so ε 8 costs a whole extra slide.\n\n"
-            "The Radius column shows what the sizing rule below will command "
-            "for that row. Type over it to pin that one ring to a radius of "
-            "your own, for example to reproduce a plate you have already "
-            "printed. It then stops following the lag/radius dial. “Reset to law sizing” "
-            "gives the whole table back to the rule.")
+            "One row per speed ratio. Start at ε = 2: nearer the CTS a small"
+            " error in it moves the fit far more (5 % moves k by 21.7 % at ε"
+            " 1.25, 6.5 % at 2, 2.1 % at 6). The plate caps the top, since "
+            "the radius grows with the lag.\n"
+            "Radius shows what the sizing rule commands. Type over it to fix"
+            " that ring's radius.")
         self._sw_circ_tbl = gui_form.mark(ttk.Frame(F.frame), "table")
         self._sw_circ_tip = tbl_tip
         for c, text in enumerate(("Speed ratio ε", "Reps", "Radius (mm)")):
@@ -1154,24 +1152,14 @@ class _SweepsMixin:
                  "assumes.")
         self._sw_grid_rows(F, [
             ("Lag / radius ratio", "circ_lr", "",
-             "The design dial: R = lag ÷ this. Smaller makes the ε-flatness "
-             "check work.\n\n"
-             "Every error in the recovered A is a function of this one number. "
-             "What sets it is not A, though. It is whether the ε-flatness check "
-             "works at all. That check has a floor, because the placement rule "
-             "trends across ε on its own, and the floor has to sit below the "
-             "CTS error you are trying to catch. It is +5.7 % per decade at 0.25 "
-             "against +9.3 % for a CTS 5 % low, but +18.9 % against +10.5 % at "
-             "0.45, where the check is blind. The crossover is near 0.33. 0.25 "
-             "is affordable only because the rings nest. Flat, it costs six "
-             "slides."),
+             "R = lag ÷ this. Keep it small: at 0.25 the ε-flatness check "
+             "can still catch a CTS that is 5 % low, and at 0.45 it cannot. "
+             "Smaller also makes bigger circles, so fewer fit."),
             ("Prior amplitude A", "circ_amp_prior", "",
-             "The A the sizing assumes. It is a prior, not a result.\n\n"
-             "The radius is sized from a PRIOR amplitude, because you do not "
-             "know A yet. That is what the print measures. 2.8629 is "
-             "Hrynevich's own 10.02/3.5, which at a 3.5 mm gap is a definition "
-             "rather than a measurement. The design degrades gracefully if the "
-             "printer's real A is anywhere from half to twice that."),
+             "An assumed amplitude, used only to size the circles; the print"
+             " measures the real one. 2.8629 is Hrynevich's 10.02/3.5 at a "
+             "3.5 mm gap. The design still works if your printer's A is half"
+             " or twice that."),
             ("Fixed radius", "circ_fixed_radius", "mm",
              "0 sizes every circle from the lag. Above 0 uses this radius "
              "verbatim."),
@@ -1185,18 +1173,16 @@ class _SweepsMixin:
         # engine's layout value (on = "chain", off = "nested"). Its help carries
         # the Instructions step line, so the row's tooltip stands in for the dot
         # the registry audit reads (`_cal_tip_note`).
-        nest = F.check("No nesting — one separate circle per specimen",
+        nest = F.check("No nesting (one separate circle per specimen)",
                        self.sw_vars["circ_layout"], "",
                        onvalue="chain", offvalue="nested")
         self._cal_tip_note(key, "no_nesting", nest, (
-            "Off (the default) the reps nest as rings about one target, which "
-            "packs 2–3× tighter and is what makes a small lag/radius ratio "
-            "affordable. On, each specimen is its own circle on a tangent "
-            "baseline. It is slower on the plate, but every specimen is "
-            "physically apart from the others."))
+            "Off, the repeats nest as rings about one target, which packs 2 "
+            "to 3 times tighter. On, each specimen is its own circle, apart "
+            "from the others."))
 
         csp = self._cal_section_disc(
-            parent, key, "spacing_lead_in", "Spacing, lead-in & base speed",
+            parent, key, "spacing_lead_in", "Spacing, lead-in and stabilization speed",
             info=("Secondary knobs: gaps between circles, how travels route "
                   "around them, how straight run-up each row gets, the arc "
                   "sampling, and the stabilization-base speed."))
@@ -1209,11 +1195,8 @@ class _SweepsMixin:
              "through."),
             ("Lead-in ×lag", "circ_lead_mult", "",
              "The straight run-up for the first circle of a row, in lag "
-             "lengths.\n\n"
-             "It barely matters. With the entry sector excluded from the fit, "
-             "even half a lag-length leaves under 5 µm of bias. Nested, it "
-             "costs plate, because the outermost ring's run-up is the only "
-             "thing reaching outside the stack and so sets its footprint."),
+             "lengths. The fit leaves out the entry arc, so half a lag "
+             "length is enough. More costs plate."),
             ("Lead-in minimum", "circ_lead_min", "mm",
              "The shortest run-up, whatever the lag."),
             ("Arc tolerance", "circ_chord_tol", "mm",
@@ -1238,23 +1221,18 @@ class _SweepsMixin:
     #: preview panel's header row -- beside the picture they change, the same
     #: place the Scaffold designer keeps its own.
     _SW_SHARED_SECTIONS = (
-        ("plate_feed_limit", "Plate & feed limit",
-         "Where the calibration print is laid, and an optional printer feed "
-         "limit. The plate SIZE and ORIGIN are the Printer & collector "
-         "page's. Only the layout margin and the feed ceiling are set here."),
+        ("plate_feed_limit", "Plate and speed limit",
+         "The margin round the layout and the printer's feed limit. The "
+         "plate's size and origin are set on the Printer & collector page."),
         ("stabilization_base", "Base",
          "A small dense pad printed first so the jet is steady before the test "
          "specimens start."),
         ("preview_options", "Preview options",
-         "What the live preview draws: plate outline, the deposited fiber, "
-         "the commanded g-code path, travel fibers, ε/feed labels, tubes and "
-         "color. Picture only. Nothing here reaches a g-code file."),
+         "What the picture draws. Nothing here reaches a g-code file."),
         ("export_options", "Export",
-         "What Save g-code as… writes, and how: every slide's g-code with "
-         "the end-of-print exit, arcs and the travel and height spelling "
-         "set here, plus the measurement-CSV template when it is ticked. The "
-         "lag-circle tab reads that file back. It also sets which slide the "
-         "bottom bar's Generate builds."),
+         "What Save g-code as… writes: the exit move, arcs, the travel and "
+         "height spelling, and the measurement CSV. It also sets which slide"
+         " Generate builds."),
     )
 
     def _sw_section(self, sid):
@@ -1266,7 +1244,7 @@ class _SweepsMixin:
 
     def _sw_add_print_cards(self, grid, plate_host):
         """The shared print-design sections, laid into the Calibration page's
-        module grid: Plate & feed limit at the foot of the Calibration settings
+        module grid: Plate and speed limit at the foot of the Calibration settings
         card (`plate_host`), then the Stabilization scaffold and Export cards.
 
         Built ONCE and on screen on every tab, the way the Process-settings
@@ -1276,7 +1254,7 @@ class _SweepsMixin:
         lets the page retarget its step line when the tab changes."""
         self._sw_shared_dots = getattr(self, "_sw_shared_dots", {})
 
-        # -- Plate & feed limit: a sub-section of Calibration settings -------- #
+        # -- Plate and speed limit: a sub-section of Calibration settings -------- #
         # A second Form under the tab's own, so `first=False`: the heading needs
         # the same air above it as any other section of the card.
         title, info = self._sw_section("plate_feed_limit")
@@ -1285,18 +1263,15 @@ class _SweepsMixin:
         self._sw_shared_dots["plate_feed_limit"] = (head.dot, title, info)
         self._sw_plate_var = tk.StringVar(value="")
         F.live(None, textvariable=self._sw_plate_var, wrap=430,
-               tip="The plate is the Printer & collector page's; the diameter is the "
-                   "Scaffold designer's (physics-predicted while the Physics "
-                   "page's Fiber diameter switch is on).")
+               tip="The plate comes from Setup, Printer & collector. The "
+                   "fiber diameter comes from Design, or from the physics "
+                   "model while Fiber diameter from physics is on.")
         self._sw_grid_rows(F, [
             ("Edge margin", "margin", "mm",
              "The layout inset from the plate edge."),
-            ("Printer max feed", "max_feed", "mm/min",
-             "Blank means no limit. When a specimen's feed exceeds it, the "
-             "page warns.\n\n"
-             "The printer model carries acceleration limits but no velocity "
-             "ceiling, so this is the only place the app knows one. It only "
-             "produces a warning, never a clamp."),
+            ("Printer max speed", "max_feed", "mm/min",
+             "Warn when a specimen's feed is above this. Blank means no "
+             "limit. Nothing is slowed down."),
         ])
         # No Appearance rows: the fibre's colour is the ribbon's Color tool,
         # as in Design, and Design has no drawing-only diameter multiplier.
@@ -1317,13 +1292,13 @@ class _SweepsMixin:
              "specimens start."),
         ])
         self._sw_grid_rows(SF, [
-            ("Stabilization scaffold width", "stab_w", "mm", "The pad's width."),
-            ("Stabilization scaffold height", "stab_h", "mm", "The pad's height."),
-            ("Stabilization scaffold layers", "stab_layers", "", "Layers laid in the pad."),
-            ("Stabilization scaffold stepover", "stab_stepover", "mm",
+            ("Width", "stab_w", "mm", "The pad's width."),
+            ("Length", "stab_h", "mm", "The pad's size along Y."),
+            ("Layers", "stab_layers", "", "Layers laid in the pad."),
+            ("Fiber spacing", "stab_stepover", "mm",
              "The distance between neighboring passes of the pad. Default "
              "1.7."),
-            ("Arc × spacing", "stab_arc", "",
+            ("Turnaround radius", "stab_arc", "× spacing",
              "The turnaround radius, as a multiple of the fiber spacing."),
         ], indent=1)
 
@@ -1333,9 +1308,8 @@ class _SweepsMixin:
         self._sw_count_var = tk.StringVar(value="of 1")
         self._sw_count_var.trace_add(
             "write", lambda *_a: self._sw_refresh_card_summaries())
-        slide_info = ("Every slide is on screen at once, each its own row in "
-                      "the tree. You print each slide on its own microscope "
-                      "slide. Save g-code as… writes one file per slide.")
+        slide_info = ("One microscope slide each. Save g-code as… writes one "
+                      "file per slide.")
         self._cal_page_dot("target_slide", self._cal_slide_note, "Slides",
                            slide_info)
         export = grid.add("export", title, info=info,
@@ -1370,12 +1344,8 @@ class _SweepsMixin:
         "sweep" the engine's preset kind; this box saves the calibration PRINT
         the page designs. The rig + material profile has its own box on the
         Physics page, "Physics presets"."""
-        info = ("Save this tab’s calibration print as a named preset and "
-                "reload it any time. Each tab keeps its own presets, so saving "
-                "or loading one never changes another tab’s print. Each is its "
-                "own file in the tab’s subfolder of “presets/calibration”; use "
-                "Export / Import to share one. Select a preset’s row (or "
-                "double-click it to load) and use the buttons.")
+        info = ("Named copies of this type's print. Each type keeps its own,"
+                " and Export and Import share one as a file.")
         self._sw_presets_summary = tk.StringVar(value="")
         # the one WIDE tile, as on the Scaffold designer, Physics and Machine
         # pages: its table wants the full pane
@@ -1419,7 +1389,7 @@ class _SweepsMixin:
                 v = self.sw_vars
                 if v["stab_on"].get():
                     self._sw_stab_summary.set(
-                        "%s × %s mm · %s layers" % (v["stab_w"].get(),
+                        "%s × %s mm, %s layers" % (v["stab_w"].get(),
                                                      v["stab_h"].get(),
                                                      v["stab_layers"].get()))
                 else:
@@ -1431,17 +1401,17 @@ class _SweepsMixin:
                        if self.sw_vars["write_csv"].get() else "G-code")
                 if self.sw_vars["g2g3"].get() and \
                         self.sw_vars["kind"].get() not in self._SW_ROTARY_KINDS:
-                    csv += " · arcs"
+                    csv += ", arcs"
                 # a mandrel print is one print: no slide to name
                 if self.sw_vars["kind"].get() in self._SW_ROTARY_KINDS:
                     self._sw_export_summary.set(csv)
                 else:
                     k = int(n or 1)
                     self._sw_export_summary.set(
-                        "%s · %d slide%s" % (csv, k, "s" * (k != 1)))
+                        "%s, %d slide%s" % (csv, k, "s" * (k != 1)))
             if getattr(self, "_sw_quality_summary", None) is not None:
                 lbl = {val: name for name, val in SAG_SOLVER_CHOICES}
-                self._sw_quality_summary.set("%s facets · %s sag" % (
+                self._sw_quality_summary.set("%s facets, %s sag" % (
                     self.sw_vars["faces"].get(),
                     lbl.get(self.sw_vars["sag_mode"].get(), "?")
                     .split(" ")[0].lower()))
@@ -1546,26 +1516,24 @@ class _SweepsMixin:
         #
         # `sw_show_depo` itself STAYS -- it is a persisted key (`sw.show_depo`)
         # that saved presets carry and `test_ui_shell.py`'s parity guard counts.
-        # `sync_visibility` no longer READS it: a preset saved while the toggle
-        # existed can hold False, and there is no control left to undo that.
+        # `sync_visibility` does not READ it: an old preset can hold False, and
+        # there is no control to undo that.
         body.add_toggle("G-code path", self.sw_show_gcode,
-                        "The COMMANDED toolpath, as a wire. With physics on, the "
-                        "gap between it and the deposited fiber IS the jet lag.")
+                        "Draw the commanded nozzle path as a line. The gap "
+                        "between it and the fiber is the jet lag.")
         body.add_toggle("Travels", self.sw_show_travel,
                         "The G0 repositioning hops. Continuous-flow MEW lays "
                         "fiber on these too.")
         body.add_toggle("Labels", self.sw_show_labels,
                         "The ε or feed value floating over each specimen.")
-        body.add_toggle("3-D tubes", self.sw_show_tubes,
-                        "Draw fibers as round 3-D tubes. Off = flat centerlines, "
+        body.add_toggle("3D tubes", self.sw_show_tubes,
+                        "Draw fibers as round 3D tubes. Off = flat centerlines, "
                         "which read more clearly at plate scale.")
         body.add_toggle(
             "Jet lag", self.sw_show_lag,
-            "Draw the fiber where the jet lands: it trails the nozzle and "
-            "rounds every corner. Preview only: it changes nothing that is "
-            "generated or exported.\n\n"
-            "Needs Jet lag on in its Physics-page card, which is what the "
-            "generated STL follows.")
+            "Draw the fiber where the jet lands, trailing the nozzle and "
+            "rounding corners. Needs Jet lag on in Setup > Physics, which is"
+            " also what the STL follows.")
 
         title, info = self._sw_section("preview_options")
         dot = gui_tips.info_dot(panel.title_row, info, title=title)
@@ -1583,9 +1551,9 @@ class _SweepsMixin:
                 "around every specimen, so the polymer that keeps flowing "
                 "after the last move lands off the print."),
         True: ("Run nozzle off the end of the tube when done",
-               "A final travel this far past whichever END of the tube the "
-               "print finishes on, along the mandrel axis, so trailing "
-               "polymer flow misses the wall."),
+               "A final travel this far past the nearer end of the tube, "
+               "along the mandrel, so polymer that keeps flowing misses the "
+               "wall."),
     }
 
     def _sw_build_output(self, F):
@@ -1602,10 +1570,9 @@ class _SweepsMixin:
         calibration export does not re-base onto that datum at all."""
         v = self.sw_vars
         F.check("Also write the measurement-CSV template", v["write_csv"],
-                "When on, “Save g-code as…” writes a «basename»_measure.csv "
-                "next to the per-slide g-code files, in the schema the "
-                "data-folder scripts used. Jet lag (plate)'s “Load CSV…” "
-                "reads it back.")
+                "Write a «basename»_measure.csv next to the g-code files, "
+                "for you to fill in. Jet lag (plate)'s “Load CSV…” reads it "
+                "back.")
         text, tip = self._SW_EXIT_TEXT[False]
         row = F.check(text, v["exit_move"], tip, inline=True,
                       command=self._sw_toggle_exit)
@@ -1615,37 +1582,22 @@ class _SweepsMixin:
         self._sw_toggle_exit()
         self._sw_g2g3_row = F.check(
             "Write curves as G2/G3 arcs", v["g2g3"],
-            "Writes each lag circle's lap as four true G3 arcs, and the "
-            "stabilization scaffold's turnaround loops as arcs, instead of a fan "
-            "of straight G1 chords. For printers that interpolate arcs "
-            "(Klipper needs [gcode_arcs]).\n\n"
-            "The commanded circle is the same either way, and so is the "
-            "layout. The preview, the STL and the simulation re-expand each "
-            "arc at least as finely as the chord file would have drawn it "
-            "(the circle tab's Arc tolerance), so the fit reads the same "
-            "circle.\n\nPlate prints only: a tube is written in G1.\n\n"
-            "THE PRINTER'S setting, on Setup and saved with the printer "
-            "preset: one box, two places. The printer either interpolates "
-            "arcs or it does not.")
+            "Write circles and turnaround loops as G2/G3 arcs instead of "
+            "short G1 lines, for printers that interpolate arcs (Klipper "
+            "needs [gcode_arcs]). The path is the same. Plate prints only: a"
+            " tube is written in G1.")
         # the printer's spelling is ONE setting, Setup's: these rows act on
         # its vars (`_sw_spelling_vars`), as the G-code window's Output menu
         # does, so a printer that needs G0X gets it everywhere
         g1_var, conv_var = self._sw_spelling_vars()
         F.check(
             "Emit travel (G0) moves as G1", g1_var,
-            "THE PRINTER'S setting, on Setup and saved with the printer "
-            "preset: one box, two places.\n\n"
-            "In the g-code “Save g-code as…” writes and the g-code view "
-            "shows, every travel move is written as a G1 printing move "
-            "instead of G0. In melt-electrowriting the jet keeps depositing "
-            "while it travels.\n\nNothing on screen or in the STL changes. "
-            "Untick to keep travels as G0 in the saved g-code.")
-        conv_tip = ("THE PRINTER'S setting, on Setup and saved with the "
-                    "printer preset: one choice, two places.\n\n"
-                    "How the single-digit motion commands are spelled in the "
-                    "saved g-code. GX: G0, G1, G3. G0X: zero-padded, as G00, "
-                    "G01, G03. Some controllers require it. The same commands "
-                    "either way.")
+            "Write travel moves as G1 instead of G0 in the saved g-code, "
+            "since the jet keeps depositing while it travels. This is the "
+            "printer's setting, shared with Setup.")
+        conv_tip = ("How motion commands are spelled in the saved g-code: "
+                    "G0, G1 or G00, G01. Some controllers need the zero. "
+                    "This is the printer's setting, shared with Setup.")
         cv = F.group("G-code convention", conv_tip)
         cv.add_radio("GX", conv_var, "GX", conv_tip)
         cv.add_radio("G0X", conv_var, "G0X", conv_tip)
@@ -1653,28 +1605,22 @@ class _SweepsMixin:
         if nlz is not None:
             F.check(
                 "Don't adjust height per layer", nlz,
-                "THE MACHINE'S setting, shared with the Scaffold designer and "
-                "saved with the printer preset: one box, two places.\n\n"
-                "On: the saved g-code names its height once, at the start, "
-                "and never again, so the collector is never told to move. "
-                "Off: every layer of the base and of a multi-layer specimen "
-                "carries its own Z word.\n\nIt changes the saved spelling "
-                "only. The preview, the STL and the simulation still stack "
-                "the layers.")
+                "Write the height once at the start instead of on every "
+                "layer, so the collector is never told to move. It changes "
+                "the saved g-code only. This is the printer's setting, "
+                "shared with Setup.")
         if hasattr(self, "custom_gcode") and not hasattr(self, "_machine_grid"):
             self._build_custom_gcode_fields(F)   # the machine's; one var, two cards
         F.check(
             "Render travel (G0) fiber in the exported STL", v["travel_in_stl"],
-            "The jet never stops, so the travel between specimens is real "
-            "fiber. It is always solved, and the specimens rest on it where "
-            "they touch. This decides only whether it reaches the EXPORTED "
-            "STL. Off (the default), the mesh holds the print alone.")
+            "Include the travel between specimens in the exported STL. The "
+            "jet never stops, so that travel is real fiber, and it is solved"
+            " either way.")
         F.check(
             "Render travel (G0) as a G-code line instead of fiber",
             v["travel_gcode_line"],
-            "Draw the commanded travels in the Viewer as plain g-code lines "
-            "instead of fiber. A drawing choice only: it changes nothing "
-            "about the fiber, the STL or the g-code. Regenerate to apply.")
+            "Draw travels as plain lines instead of fiber. The STL and the "
+            "g-code do not change. Generate again to see it.")
 
     def _sw_toggle_exit(self):
         """The exit distance means nothing with the exit off."""
@@ -1713,13 +1659,10 @@ class _SweepsMixin:
              "How many flat sides approximate the round fiber in the STL. "
              "More gives a smoother surface and a larger file."),
             ("Sag solver", "sag_mode", "",
-             "Which solver computes the deposited fibers' sag for the "
-             "slide's STL and simulation.\n\nExact (the default here): the "
-             "full contact solve, the reference the others are measured "
-             "against. The sag ladder's walls only stack correctly under "
-             "it.\n\nApproximate (fast): analytic contacts, roughly 5x "
-             "faster, within a fraction of a fiber diameter of Exact.\n\n"
-             "Off: every fiber straight, as commanded.",
+             "Exact is the full contact solve; the sag ladder needs it for "
+             "its walls to stack. Approximate is roughly 5 times faster and "
+             "within a fraction of a fiber diameter. Off leaves every fiber "
+             "straight.",
              [(val, lbl) for lbl, val in SAG_SOLVER_CHOICES]),
             ("Reset sagging periodically", "sag_reset", "",
              "Lay every Nth layer straight and let sagging build up again "
@@ -1965,7 +1908,7 @@ class _SweepsMixin:
     def _sw_output_options(self, index=None, filename=None):
         """Every Machine-page output setting for a calibration print, as the
         ONE value the engine takes -- the same settings the designer's
-        `_gcode_output_options` reads: the start and end blocks, the
+        `_gcode_output_options` reads: the header and footer, the
         automatic scripts, the incremental origin, the custom line, plus this
         printer's two spelling settings and "Don't adjust height per layer",
         and Setup's "Wait to print until target temperature is reached": a rig that needs the wait needs it for every print. The
@@ -1986,7 +1929,7 @@ class _SweepsMixin:
         if wait is not None and wait.get():
             wait_temp = context.get("temperature") or None
             if mew_gcode.start_block_waits(start):
-                wait_temp = None  # the start block places the wait itself
+                wait_temp = None  # the header places the wait itself
         return mew_gcode.OutputOptions(
             travel_as_g1=g1, padded=padded, drop_layer_z=drop_z,
             boundaries=(), wait_temp=wait_temp,
@@ -2004,7 +1947,7 @@ class _SweepsMixin:
         the Machine page's output settings, in its flavor, exactly as the
         designer's Save writes a scaffold (`mew_gcode.apply_output_options`,
         then "Strip comments"). Each slide is a print of its own, so each
-        file carries the whole start and end block."""
+        file carries the whole header and footer."""
         import mew_gcode
         flavor = self._sw_export_flavor()
         text = mew_gcode.apply_output_options(
@@ -2136,6 +2079,13 @@ class _SweepsMixin:
         if pvar is not None:
             # the live values only; where each comes from is the row's tooltip
             pvar.set(f"Plate {w:g} x {h:g} mm, lower-left at ({ox:g}, {oy:g})")
+        cond = getattr(self, "_sw_cond_var", None)
+        if cond is not None:
+            cts = getattr(self, "_cal_cts_phrase", None)
+            cond.set(gui_widgets.facts(
+                "%g mm gap" % self._sw_gap(), cts() if cts else "",
+                gui_units.show("fiber_d", "%.4g" % self._sw_diam_mm(), "mm")
+                + " fiber"))
         # the specimen table's radii are functions of the gap and the sizing
         # dials, so it refreshes on this beat
         self._sw_circ_refresh_table()
@@ -2351,7 +2301,7 @@ class _SweepsMixin:
         "margin": "Edge margin",
         "stab_w": "Stabilization scaffold width", "stab_h": "Stabilization scaffold height",
         "stab_layers": "Stabilization scaffold layers", "stab_stepover": "Stabilization scaffold fiber spacing",
-        "stab_arc": "Arc × spacing",
+        "stab_arc": "Stabilization scaffold turnaround radius",
         "cts_start": "Fastest speed", "cts_stop": "Slowest speed",
         "cts_step": "Speed step", "cts_reps": "Lines per speed",
         "cts_pitch": "Line spacing", "cts_col_gap": "Stabilization scaffold to first line",
@@ -2373,17 +2323,62 @@ class _SweepsMixin:
         "circ_spacing": "Specimen spacing",
         "circ_travel_offset": "Travel clearance",
         "circ_lead_mult": "Lead-in ×lag", "circ_lead_min": "Lead-in minimum",
-        "diam_speed": "Print feed", "diam_reps": "Lines per temperature",
-        "diam_pitch": "Line pitch", "diam_col_gap": "Stabilization scaffold → lines gap",
+        "diam_speed": "Print speed", "diam_reps": "Lines per temperature",
+        "diam_pitch": "Line spacing", "diam_col_gap": "Stabilization scaffold to lines gap",
         "circ_chord_tol": "Arc tolerance", "circ_layers": "Layers per circle",
         "circ_stab_eps": "Stabilization scaffold speed ×CTS",
         "exit_margin": "Exit distance", "faces": "Tube facets",
         "sag_reset_layers": "Reset sagging every",
-        "feed_speed": "Print feed", "feed_reps": "Lines on each slide",
-        "feed_pitch": "Line pitch",
-        "feed_col_gap": "Stabilization scaffold → lines gap",
+        "feed_speed": "Print speed", "feed_reps": "Lines on each slide",
+        "feed_pitch": "Line spacing",
+        "feed_col_gap": "Stabilization scaffold to lines gap",
         "feed_line_len": "Line length",
-        "feed_base_speed": "Stabilization scaffold feed",
+        "feed_base_speed": "Stabilization scaffold print speed",
+        # in the words their rows use: a key with no label here is shown raw
+        "cts_base_speed": "Stabilization scaffold print speed",
+        "cts_bottom_up": "First line at bottom",
+        "cts_line_len": "Line length",
+        "cts_loops_on": "Linking loops",
+        "cts_slowest_first": "Start at slowest speed",
+        "diam_base_speed": "Stabilization scaffold print speed",
+        "diam_bottom_up": "First line at bottom",
+        "diam_line_len": "Line length",
+        "feed_bottom_up": "First line at bottom",
+        "feed_temp": "Print temperature",
+        "sag_base_speed": "Stabilization scaffold print speed",
+        "sag_col_gap": "Stabilization scaffold to ladder gap",
+        "sag_inset": "Fiber inset",
+        "sag_lead": "Lead-in / lead-out",
+        "sag_mirror": "Print each span twice",
+        "sag_reset": "Reset sagging periodically",
+        "sag_speed": "Print speed",
+        "sag_visit": "Layers per wall visit",
+        "sag_wall_len": "Wall length",
+        "visc_base_speed": "Stabilization scaffold print speed",
+        "visc_bottom_up": "First line at bottom",
+        "visc_col_gap": "Stabilization scaffold to lines gap",
+        "visc_line_len": "Line length",
+        "visc_pitch": "Line spacing",
+        "sag_resolution": "Sag resolution",
+        "mesh_tol": "Mesh detail",
+        "g2g3": "Write curves as G2/G3 arcs",
+        "write_csv": "Measurement CSV",
+        "gcode_convention": "G-code convention",
+        "travel_as_g1": "Write travel as G1", "exit_move": "Exit move",
+        "circ_reps_eps": "Reps per speed ratio",
+        "sag_mode": "Sag solver",
+        "travel_in_stl": "Travel fiber in the STL",
+        "travel_gcode_line": "Travel drawn as a line",
+        "diam_temps": "Temperatures",
+        "sag_spans": "Spans",
+        "sag_layers": "Wall height",
+        "sag_lane": "Travel lane",
+        "tube_angles": "Winding angles",
+        "feed_rate": "Feeder rate",
+        "visc_reps": "Lines on the slide",
+        "visc_speed": "Print speed",
+        "visc_temp": "Print temperature",
+        "max_feed": "Printer max speed",
     }
 
     # ------------------------------------------------------------------ #
@@ -3030,14 +3025,14 @@ class _SweepsMixin:
         # too short to settle): on a fixed rod that is the expected outcome,
         # not an error, so only what it could not fit is said
         if res.kind in self._SW_ROTARY_KINDS:
-            self._sw_warn_var.set("  ·  ".join(res.oversize))
+            self._sw_warn_var.set("; ".join(res.oversize))
             return
         parts = list(res.oversize) + list(res.warnings)
         # a tube's own warning already names the rod it runs off
         if (not res.all_on_slide and res.kind not in self._SW_ROTARY_KINDS
                 and not any("plate" in w for w in res.warnings)):
             parts.append("some geometry falls off the plate")
-        self._sw_warn_var.set("  ·  ".join(parts))
+        self._sw_warn_var.set("; ".join(parts))
 
     def _sw_show_all(self):
         """Show the slide the ribbon's Slide tool has picked, with its plate
@@ -3151,10 +3146,8 @@ class _SweepsMixin:
         """The preview's one short line: which print, and -- only when there
         is more than one slide -- which of them Generate builds.
 
-        It used to open with the engine's full summary ("CTS sweep 600 -> 240
-        mm/min, step 60 (1.000 mm/s) x 3 reps: 7 speeds, 21 lines @ 43.3 mm,
-        ..."), a paragraph restating the form beside it. That text is now the
-        Calibration settings tile's summary, next to the fields it describes."""
+        The engine's full summary is the Calibration settings tile's, next to the
+        fields it describes."""
         res = self._sw_result
         if res is None:
             return ""
@@ -3169,7 +3162,7 @@ class _SweepsMixin:
             parts.append(f"Generate builds slide {sel + 1} of {res.n_slides}")
         if self._sw_physics_on():
             parts.append("physics path")
-        return " · ".join(parts)
+        return ", ".join(parts)
 
     def _sw_status_line(self):
         res = self._sw_result
@@ -3180,10 +3173,12 @@ class _SweepsMixin:
         off = sum(1 for m in res.prints if not m.on_slide)
         if res.kind == "tube":
             # a tube is on a rod, not a slide
-            warn = "  ·  ⚠ longer than the mandrel" if off else ""
-            return f"{total} bands · {travels} travels{warn}"
-        warn = f"  ·  ⚠ {off} slide(s) off plate" if off else ""
-        return (f"{total} specimens · {res.n_slides} slide(s) · "
+            warn = "; longer than the mandrel" if off else ""
+            return f"{total} bands, {travels} travels{warn}"
+        warn = (f"; {off} slide{'s' * (off != 1)} off the plate" if off
+                else "")
+        return (f"{total} specimens, {res.n_slides} "
+                f"slide{'s' * (res.n_slides != 1)}, "
                 f"{travels} travels{warn}")
 
     def _sw_on_select(self):
@@ -3244,7 +3239,7 @@ class _SweepsMixin:
             with open(path, "w", newline="") as fh:
                 fh.write(self._sw_slide_source(idx, res.gcode_texts[idx]))
         except OSError as exc:
-            self.status.set(f"could not stage g-code: {exc}")
+            self.status.set(f"Could not open the g-code in Design: {exc}")
             return None
         return path
 
@@ -3586,8 +3581,7 @@ class _SweepsMixin:
         if not self._sw_ensure_fresh():
             return
         if self._sw_result is None:
-            self.status.set("Waiting for valid sweep parameters. "
-                            "Nothing to generate yet.")
+            self.status.set("Not generated: a setting is blank or out of range")
             return
         gco = self._sw_selected_slide_gcode()
         if gco is None:
@@ -3643,10 +3637,9 @@ class _SweepsMixin:
         #   --plate-top-z the print's floor. Left out, a plate thicker or
         #                thinner than the default put the slide's fibres at
         #                the wrong Z relative to the collector.
-        #   --origin-offset the g-code-origin re-base. This one was WORSE than
-        #                missing: `gui_viewers._player_args` sends the player
-        #                `--origin` to UNDO an offset the calibration export
-        #                never applied, so any non-zero origin datum moved the
+        #   --origin-offset the g-code-origin re-base. `gui_viewers._player_args`
+        #                sends the player `--origin` to UNDO this offset, so an
+        #                export that never applied it would play with the
         #                whole calibration scene off the plate.
         #
         # Guarded because the Build-plate page is a sibling mixin the headless
@@ -3690,9 +3683,7 @@ class _SweepsMixin:
         except Exception:  # noqa: BLE001  (play_gcode falls back to a live read)
             self._frozen_origin_arg = None
         self.status.set(
-            "Building slide STL (physics-deposited)…" if self._sw_physics_on()
-            else "Building slide STL (plain). Turn on Jet lag on the Physics "
-                 "page for jet-lag rounding…")
+            "Building the slide STL…")
         # Print history: a calibration print is one entry like any Generate
         # (gui_run.run makes the same call), finished in _sw_generate_done
         start = getattr(self, "_history_on_run_start", None)
@@ -3740,16 +3731,7 @@ class _SweepsMixin:
         # build reports a real fraction, and a bounce read as a glitch.
         self._progress_idle()
         creationflags = 0x08000000 if IS_WINDOWS else 0
-        # the log opens on THIS run, headed by the command, exactly as gui_run.run
-        # does (gui_run:100). A partial build in a headless test has no log widget.
-        try:
-            self.log.configure(state="normal")
-            self.log.delete("1.0", "end")
-            self.log.configure(state="disabled")
-            self.append_log(
-                "$ " + " ".join(f'"{a}"' if " " in a else a for a in args) + "\n\n")
-        except (AttributeError, tk.TclError):
-            pass
+        self._log_run(args)
         # re-arm the one-shot [GCODE-READY] handler for this run, like gui_run.run:
         # left set from an earlier run it would swallow this build's announcement,
         # and it is never re-armed anywhere else.
@@ -3769,7 +3751,8 @@ class _SweepsMixin:
                 # pipe, which is what communicate() was here for.
                 for line in proc.stdout:
                     self.out_q.put(("line", line))
-                ok = (proc.wait() == 0 and os.path.isfile(out))
+                box["code"] = proc.wait()
+                ok = (box["code"] == 0 and os.path.isfile(out))
             except Exception as exc:  # noqa: BLE001
                 self.out_q.put(("line", f"\n[reader error: {exc}]\n"))
                 ok = False
@@ -3783,10 +3766,11 @@ class _SweepsMixin:
             if worker.is_alive() or not self.out_q.empty():
                 self.root.after(SWEEP_POLL_MS, poll)
                 return
-            self._sw_generate_done(box.get("ok", False), gco, out)
+            self._sw_generate_done(box.get("ok", False), gco, out,
+                                   box.get("code"))
         self.root.after(SWEEP_POLL_MS, poll)
 
-    def _sw_generate_done(self, ok, gco, out):
+    def _sw_generate_done(self, ok, gco, out, code=None):
         self._sw_build_busy = False
         refresh = getattr(self, "_refresh_viewer_idle", None)
         if callable(refresh):
@@ -3798,30 +3782,19 @@ class _SweepsMixin:
             self.cancel_btn.configure(state="disabled")
         except (AttributeError, tk.TclError):
             pass
-        # close the log the way gui_run._on_finished closes a scaffold run's, so a
-        # log pasted into a bug report says how the build ENDED and not just what
-        # it printed on the way
-        def _close(note):
-            try:
-                self.append_log(note)
-            except (AttributeError, tk.TclError):
-                pass
         finish = getattr(self, "_history_on_run_finish", None)
         if not callable(finish):
             finish = lambda *_a: None  # noqa: E731
         if getattr(self, "cancelled", False):
             self.cancelled = False
-            self.status.set("Build cancelled.")
-            _close("\n[cancelled by user]\n")
+            self.status.set("Generate cancelled")
             finish("cancelled", None)
             return
         if not ok:
-            self.status.set("Slide STL build failed. Check the fiber diameter "
-                            "and the plate, and see the log.")
-            _close("\n[slide build failed]\n")
+            self.status.set("Generate failed: "
+                            + self._failure_message(code))
             finish("failed", None)
             return
-        _close("\n[finished successfully]\n")
         self.last_gcode = gco
         # the g-code view rewrites a slide with THIS page's Export options
         # (`_gcode_emit_opts`), never with a scaffold run's left-over ones
@@ -3848,25 +3821,7 @@ class _SweepsMixin:
         # index the Machine-link reveal matches against (gui_core.register_export)
         self.register_export(gco, self.last_depo)
         self.last_fiber_params = self._sw_fiber_params()
-        res = self._sw_result
-        what = ("every slide" if res is not None and res.n_slides > 1
-                else "the print")
-        # The operator is still in Calibrate -- a Generate never navigates --
-        # so the line names the NEXT step of the procedure in the bottom row's
-        # own words, not the scratch file it wrote (direction page, step 2).
-        try:
-            proc = self._cal_procedures().get(self._cal_type())
-            name = "the “%s” print" % proc.tab if proc is not None else what
-        except Exception:  # noqa: BLE001 -- a status line, never a blocker
-            name = what
-        # a send's notice is about the print before this one
-        hide = getattr(self, "_gce_notice_hide_if", None)
-        if callable(hide):
-            hide("send")
-        self.status.set(
-            f"Generated {name}. Press “Save g-code as…” and print "
-            f"{'each slide' if what == 'every slide' else 'it'}, then type "
-            f"what you measure under Measurements. Simulation shows it first.")
+        self.status.set(self._generated_text())
         try:
             self._sync_result_buttons()
         except Exception:  # noqa: BLE001
@@ -3901,8 +3856,6 @@ class _SweepsMixin:
             return []
         written = []
         # one print is saved under the name typed; several are numbered.
-        # Reported: "cal.gcode" typed for a one-file print wrote
-        # cal_print1.gcode
         single = len(res.gcode_texts) == 1
         for i, text in enumerate(res.gcode_texts, 1):
             path = os.path.join(folder, f"{base}.gcode" if single
@@ -3982,45 +3935,33 @@ class _SweepsMixin:
             rows = "\n".join("    %s    feeder rate %s" % (fn, r)
                              for (fn, _text, _t), r in zip(files, rates))
             t = files[0][2] if files else None
-            return messagebox.askokcancel(
-                "Send the feeder plate",
-                "This plate goes to %s as %d files, one per feeder rate:\n\n"
-                "%s\n\nEach file's start block sets its own feeder rate. "
-                "None of them starts on its own. Set the nozzle heater "
-                "(extruder) to %s °C before the first."
-                % (host, len(files), rows,
-                   "%g" % float(t) if t not in (None, "") else "?"))
+            return self._confirm(
+                "Send feeder plate",
+                "%d files to %s, one per feeder rate, none started:\n\n%s"
+                "\n\nThe nozzle temperature (%s °C) is not set by the files."
+                % (len(files), host, rows,
+                   "%g" % float(t) if t not in (None, "") else "?"), "Send")
         rows = "\n".join(
             "    %s    %s °C" % (fn, "%g" % float(t) if t not in (None, "")
                                 else "?") for fn, _text, t in files)
-        return messagebox.askokcancel(
-            "Send the temperature ladder",
-            "This ladder goes to %s as %d files, one per temperature:\n\n%s"
-            "\n\nNone of them starts on its own. Before you start a file, "
-            "set the nozzle heater (extruder) to that file's temperature."
-            % (host, len(files), rows))
+        return self._confirm(
+            "Send temperature ladder",
+            "%d files to %s, one per temperature, none started:\n\n%s"
+            "\n\nThe files do not set the temperature: set the nozzle to "
+            "each file's own before starting it."
+            % (len(files), host, rows), "Send")
 
     def _sw_rung_note(self, files, host):
         """What Send says for a ladder: how many files, which temperature
         each one is for, and that nothing starts on its own."""
         rates = self._sw_rung_rates(files)
         if rates is not None:
-            return ("Sending %d files to %s, one per feeder rate: %s. Each "
-                    "sets its own rate. Nothing starts on its own. On the "
-                    "Printer link page, select a file under G-code files and "
-                    "press Start print."
-                    % (len(files), host, ", ".join(
-                        "%s at %s" % (fn, r)
-                        for (fn, _text, _t), r in zip(files, rates))))
-        rungs = ", ".join(
+            return "Sending %d files to %s: %s" % (len(files), host, ", ".join(
+                "%s at %s" % (fn, r)
+                for (fn, _text, _t), r in zip(files, rates)))
+        return "Sending %d files to %s: %s" % (len(files), host, ", ".join(
             "%s at %s °C" % (fn, "%g" % float(t) if t not in (None, "")
-                             else "?") for fn, _text, t in files)
-        return ("Sending %d files to %s, one per temperature: %s. Nothing "
-                "starts on its own. On the Printer link page, set the nozzle "
-                "heater (extruder) to a file's temperature under "
-                "Temperatures, then "
-                "select that file under G-code files and press Start print."
-                % (len(files), host, rungs))
+                             else "?") for fn, _text, t in files))
 
     def _sw_export_gcode_dialog(self):
         """Shared 'Save g-code as…' for the sweeps page: one save dialog picks
@@ -4030,7 +3971,7 @@ class _SweepsMixin:
         so the shell routes Save g-code here when the sweeps page is active."""
         res = self._sw_result
         if res is None:
-            self._refuse("Nothing to save yet: press Generate first, then save its g-code.")
+            self._refuse("Not saved: nothing has been generated")
             return
         default = self._sw_default_name()
         dest = filedialog.asksaveasfilename(
@@ -4046,13 +3987,13 @@ class _SweepsMixin:
             written = self._sw_export_gcode(
                 folder, base, bool(self.sw_vars["write_csv"].get()))
         except OSError as exc:
-            self._refuse("Not saved: %s. Pick another folder and save again." % exc)
+            self._refuse("Not saved: %s" % exc)
             return
         note = "Saved " + ", ".join(written)
         if res.oversize:
-            note += "  ·  ⚠ some specimens do not fit the plate"
+            note += ". Some specimens do not fit the plate"
         elif not res.all_on_slide:
-            note += ("  ·  ⚠ the print does not fit the mandrel. Check before "
-                     "printing" if res.kind in self._SW_ROTARY_KINDS else
-                     "  ·  ⚠ a slide exceeds the plate. Check before printing")
+            note += (". The print does not fit the mandrel"
+                     if res.kind in self._SW_ROTARY_KINDS else
+                     ". A slide is larger than the plate")
         self.status.set(note)

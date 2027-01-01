@@ -53,6 +53,9 @@ SPEEDS = (0.25, 0.5, 1, 2, 4, 8, 16, 32, 64)
 DEFAULT_SPEED = 8
 #: the frame tick, ms. The blit is the ceiling (gui_preview.PreviewPanel._render)
 TICK_MS = 16
+#: the most wall time one frame may play, s, so that after a stall the
+#: playback resumes instead of jumping ahead
+MAX_FRAME_S = 0.25
 #: the jet never draws thinner than this many pixels
 MIN_PX = 2.5
 
@@ -430,10 +433,7 @@ class PlayButton(GlyphButton):
     """The bar's Play / Pause glyph. Greyed, with the reason in its tooltip,
     while Play cannot act (`set_why`)."""
 
-    TIP = ("Play: watch the jet print this text in the picture, carrying "
-           "on from the layer the slider is on (layer 0 is the empty "
-           "collector). Press again to pause (Space). Drag the slider to go "
-           "back to the picture.")
+    TIP = ("Play or pause (Space). It carries on from the layer shown.")
 
     def __init__(self, parent, command):
         super().__init__(parent, "▶", command, size=13)
@@ -494,10 +494,8 @@ class _GcodeJetMixin:
         self._jet_scale = MoveScrub(bar, self._jet_on_layer)
         self._jet_scale.pack(side="left", fill="x", expand=True, padx=8)
         add_tip(self._jet_scale,
-                "The layers shown, one step a layer. Drag it, or click it and "
-                "use the arrow keys (Shift for ten at a time). The left end is "
-                "layer 0, the empty collector; the right end shows the whole "
-                "print. Play carries on from the layer it is on.")
+                "The layers shown. The arrow keys step one layer, or ten "
+                "with Shift.")
         self._jet_time_var = tk.StringVar(value="")
         lab = ttk.Label(bar, textvariable=self._jet_time_var,
                         style="BarHint.TLabel", width=24, anchor="center")
@@ -672,7 +670,7 @@ class _GcodeJetMixin:
         span = max(row["t1"] - row["t0"], 1e-9)
         frac = min(max((t - row["t0"]) / span, 0.0), 1.0)
         self._jet_scale.set_progress(k + frac)
-        self._jet_time_var.set(f"Layer {k + 1} / {n}  ·  {_fmt(t)}")
+        self._jet_time_var.set(f"Layer {k + 1} / {n}   {_fmt(t)}")
 
     # -- the loop ----------------------------------------------------------- #
     def _jet_frame(self):
@@ -707,7 +705,8 @@ class _GcodeJetMixin:
             self._jet = scene
         now = time.perf_counter()
         if self._jet_playing:
-            self._jet_t += (now - self._jet_wall) * self._jet_speed
+            self._jet_t += (min(now - self._jet_wall, MAX_FRAME_S)
+                            * self._jet_speed)
             if self._jet_t >= scene.t_end:
                 self._jet_t = scene.t_end
                 self._jet_set_playing(False)

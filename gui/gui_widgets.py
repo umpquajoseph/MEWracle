@@ -2,9 +2,12 @@
 """gui_widgets.py -- MODERN-UI ONLY: the flat typographic primitives of the shell.
 
 One designed surface instead of boxed widgets: pages are built from
-  section_header()  small-caps letterspaced overline (the group voice)
+  section_header()  a group heading: sentence case, bold, body size
   hairline()        1-px divider
-  Disclosure        collapsible group (chevron + title + live On/Off badge)
+  facts()           several facts on one line, comma-separated
+  PropertyList      name / value rows, for results and read-only facts
+  Disclosure        collapsible section (rule, chevron, title; an optional check
+                    box in the header switches the feature the section holds)
   ModuleCard        one module's tile: title + badge + a one-line "how is this
                     set" summary, clickable anywhere
   ModuleGrid        a page's modules as a REFLOWING grid of those tiles over a
@@ -67,6 +70,38 @@ def palette():
     return dict(_PAL)
 
 
+# a drawing pad's ink on white -> on a dark ground (`pad_theme`)
+_PAD_DARK = {"#ececec": "#45494d", "#eeeeee": "#45494d", "#f0f0f0": "#45494d",
+             "#9a9a9a": "#7d8389", "#999999": "#7d8389", "#cccccc": "#5a5f64",
+             "#dddddd": "#4c5156", "#666666": "#a9afb5", "#777777": "#a9afb5",
+             "#333333": "#e4e6e8", "#a8d5a8": "#2f5a35", "#a9c4e0": "#2d4a66",
+             "#2ca02c": "#5cc05c", "#1f77b4": "#6aa9e6", "#d62728": "#ee6a63"}
+
+
+def pad_theme(canvas, redraw=None):
+    """Repaint a drawing pad (the footprint, wave and custom-cell editors) for
+    dark mode: its ink is meant for white. Call it after each drawing; `redraw`,
+    given once as the pad is built, draws it again when the theme changes."""
+    if redraw is not None:
+        canvas.retheme = redraw
+        register(canvas)
+        return
+    dark = sum(canvas.winfo_rgb(_PAL["bg"])) < 3 * 32768
+    canvas.configure(
+        background=_PAL.get("field", _PAL["bg"]) if dark else "white",
+        highlightbackground=_PAD_DARK["#cccccc"] if dark else "#cccccc")
+    if not dark:
+        return
+    for item in canvas.find_all():
+        for opt in ("fill", "outline"):
+            try:
+                ink = _PAD_DARK.get(canvas.itemcget(item, opt))
+            except tk.TclError:         # a line has no outline
+                continue
+            if ink:
+                canvas.itemconfigure(item, **{opt: ink})
+
+
 def register(widget):
     """Add a widget with a `retheme()` method to the theme registry, so the
     dark/light toggle reaches it like any composite primitive. Returns it."""
@@ -74,19 +109,143 @@ def register(widget):
     return widget
 
 
-def _track(text):
-    """Fake small-caps letterspacing (Tk fonts have no tracking): uppercase
-    joined with hair spaces."""
-    return " ".join(text.upper())
+def facts(*parts):
+    """Several facts on one line: "3.5 mm gap, 5 kV, 3 psi". Empty parts are
+    dropped. For more than about three, use a PropertyList."""
+    return ", ".join(str(p).strip() for p in parts if p and str(p).strip())
+
+
+_CHEVRONS = {}
+
+
+def chevron_image(widget, direction, colour, px=9, gap=0):
+    """A thin chevron ("right", "down" or "up") as an image, drawn at 4x and scaled
+    down; None without PIL. `gap` is clear space on its left, for one that
+    follows a button's text."""
+    try:
+        from PIL import Image, ImageDraw, ImageTk
+    except ImportError:
+        return None
+    side = gui_fonts.dpi_px(widget, px)
+    left = gui_fonts.dpi_px(widget, gap) if gap else 0
+    key = (id(widget.tk), direction, colour, side, left)
+    if key not in _CHEVRONS:
+        n = side * 4
+        rgb = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        im = Image.new("RGBA", (n, n), rgb + (0,))
+        a, b, m = n * .30, n * .70, n * .14
+        pts = ([(a, m), (b, n / 2), (a, n - m)] if direction == "right" else
+               [(m, a), (n / 2, b), (n - m, a)] if direction == "down" else
+               [(m, b), (n / 2, a), (n - m, b)])
+        ImageDraw.Draw(im).line(pts, fill=rgb + (255,), joint="curve",
+                                width=max(4, round(n * .13)))
+        im = im.resize((side, side), Image.LANCZOS)
+        if left:
+            wide = Image.new("RGBA", (side + left, side), rgb + (0,))
+            wide.paste(im, (left, 0))
+            im = wide
+        _CHEVRONS[key] = ImageTk.PhotoImage(im, master=widget)
+    return _CHEVRONS[key]
+
+
+def lamp_image(widget, colour, filled=True, px=8):
+    """A status lamp as an image, drawn at 4x and scaled down: a filled disc,
+    or a ring when `filled` is off. None without PIL."""
+    try:
+        from PIL import Image, ImageDraw, ImageTk
+    except ImportError:
+        return None
+    side = gui_fonts.dpi_px(widget, px)
+    key = (id(widget.tk), "lamp" if filled else "ring", colour, side)
+    if key not in _CHEVRONS:
+        n = side * 4
+        rgb = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        im = Image.new("RGBA", (n, n), rgb + (0,))
+        ImageDraw.Draw(im).ellipse(
+            (1, 1, n - 2, n - 2), outline=rgb + (255,), width=max(4, round(n * .14)),
+            fill=rgb + (255,) if filled else None)
+        _CHEVRONS[key] = ImageTk.PhotoImage(
+            im.resize((side, side), Image.LANCZOS), master=widget)
+    return _CHEVRONS[key]
+
+
+def _set_chevron(label, is_open, colour):
+    img = chevron_image(label, "down" if is_open else "right", colour)
+    if img is None:
+        label.configure(text="▾" if is_open else "▸", fg=colour)
+    else:
+        label.configure(image=img)
 
 
 def section_header(parent, text, **grid_kw):
-    """The overline group header. Returns the label (caller grids/packs it
-    unless grid_kw is given)."""
-    lbl = ttk.Label(parent, text=_track(text), style="SectionHeader.TLabel")
+    """A group heading, in the case it is given (sentence case). Returns the
+    label (caller grids/packs it unless grid_kw is given)."""
+    lbl = ttk.Label(parent, text=text, style="SectionHeader.TLabel")
     if grid_kw:
         lbl.grid(**grid_kw)
     return lbl
+
+
+class _MenuButton(ttk.Button):
+    """A button that opens a menu under it."""
+
+    def __init__(self, parent, text, menu, **kw):
+        super().__init__(parent, text=text, compound="right", command=self._drop,
+                         takefocus=False, **kw)
+        self.menu = menu
+        register(self)
+        self.retheme()
+
+    def _drop(self):
+        self.menu.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+
+    def retheme(self):
+        img = chevron_image(self, "down", _PAL["fg"])
+        if img is not None:
+            self.configure(image=img)
+
+
+def menu_button(parent, text, menu, **kw):
+    """A ttk.Button with a chevron that opens `menu` below itself."""
+    return _MenuButton(parent, text, menu, **kw)
+
+
+class AutoScrollbar(ttk.Scrollbar):
+    """A scrollbar that is there only while there is something to scroll.
+    Grid it once; it leaves and comes back in the same cell."""
+
+    def set(self, first, last):
+        super().set(first, last)
+        need = float(first) > 0.0 or float(last) < 1.0
+        if need != bool(self.winfo_manager()):
+            self.grid() if need else self.grid_remove()
+
+
+class _NoteBox(tk.Text):
+    """A few lines of free text that looks like the entries beside it."""
+
+    def __init__(self, parent, text="", height=4):
+        super().__init__(parent, width=48, height=height, wrap="word", bd=0,
+                         font="TkTextFont", highlightthickness=1,
+                         padx=5, pady=4, undo=True)
+        self.insert("1.0", text)
+        self.edit_reset()
+        # Tab leaves it, as it leaves every other field
+        self.bind("<Tab>", lambda e: (e.widget.tk_focusNext().focus_set(),
+                                      "break")[1])
+        register(self)
+        self.retheme()
+
+    def retheme(self):
+        p = _PAL
+        self.configure(bg=p.get("field", p["card"]), fg=p["fg"], insertbackground=p["fg"],
+                       highlightbackground=p.get("border", p["hairline"]),
+                       highlightcolor=p["select_bg"])
+
+
+def note_box(parent, text="", height=4):
+    """A multi-line field for notes, drawn like an entry."""
+    return _NoteBox(parent, text, height)
 
 
 def hairline(parent, **grid_kw):
@@ -109,7 +268,7 @@ def ask_string(parent, title, prompt, initialvalue=None, check=None):
     simpledialog drew a sunken classic entry and grey classic buttons that
     belonged to no page of the app. Returns the text, or None on Cancel.
 
-    `check(text)` may return a sentence saying what is wrong; the prompt
+    `check(text)` may return a few words on what is wrong; the prompt
     then stays open and shows it under the field.
 
     A harness or test that replaces `simpledialog.askstring` still answers
@@ -149,7 +308,8 @@ def ask_string(parent, title, prompt, initialvalue=None, check=None):
 
     def cancel(_e=None):
         top.destroy()
-    ttk.Button(row, text="OK", command=ok, width=9).pack(side="left")
+    ttk.Button(row, text="OK", command=ok, width=9,
+               style="Default.TButton").pack(side="left")
     ttk.Button(row, text="Cancel", command=cancel, width=9).pack(
         side="left", padx=(gui_fonts.dpi_px(top, 6), 0))
     top.bind("<Return>", ok)
@@ -192,10 +352,10 @@ def ask_float(parent, title, prompt, minvalue=None, initialvalue=None):
         try:
             v = float(text.strip())
         except ValueError:
-            return "Type a number."
+            return "Not a number"
         if minvalue is not None and v < minvalue:
-            return "Type a number above zero." if minvalue <= 1e-9 else \
-                "Type a number of at least %g." % minvalue
+            return "Must be above zero" if minvalue <= 1e-9 else \
+                "Must be at least %g" % minvalue
         return None
     text = ask_string(parent, title, prompt, initialvalue=initialvalue,
                       check=check)
@@ -389,38 +549,107 @@ def scroll_guard(widget):
     return widget
 
 
+class PropertyList(ttk.Frame):
+    """Read-only facts as name / value rows.
+
+    `rows` is [(key, name)] or [(key, name, value)]. `set(key, value, tone)`
+    fills one; an empty value hides its row unless `keep_empty`. `tone` is
+    ok / warn / err or None. `text()` gives the rows to a caller's copy
+    command."""
+
+    def __init__(self, parent, rows=(), keep_empty=False, wrap=None,
+                 name_style="Hint.TLabel", value_style="TLabel"):
+        super().__init__(parent)
+        self._keep = bool(keep_empty)
+        self._wrap = wrap
+        self._styles = (name_style, value_style)
+        self._rows = {}
+        self.columnconfigure(1, weight=1)
+        for row in rows:
+            self.add(*row)
+        register(self)
+
+    def add(self, key, name, value=""):
+        n = len(self._rows)
+        kw = {"wraplength": self._wrap} if self._wrap else {}
+        lab = ttk.Label(self, text=name, style=self._styles[0])
+        val = ttk.Label(self, style=self._styles[1], justify="left", **kw)
+        for w in (lab, val):
+            w._form = "live"            # not a parameter row (gui_form.TAG)
+        lab.grid(row=n, column=0, sticky="nw", pady=1,
+                 padx=(0, gui_fonts.SP["l"]))
+        val.grid(row=n, column=1, sticky="nw", pady=1)
+        self._rows[key] = [lab, val, None]
+        self.set(key, value)
+
+    def set(self, key, value, tone=None):
+        lab, val, _t = self._rows[key]
+        value = "" if value is None else str(value)
+        self._rows[key][2] = tone
+        val.configure(text=value or ("–" if self._keep else ""))
+        self._paint_row(key)
+        for w in (lab, val):
+            if value or self._keep:
+                w.grid()
+            else:
+                w.grid_remove()
+
+    def text(self):
+        return "\n".join("%s\t%s" % (l.cget("text"), v.cget("text"))
+                         for l, v, _t in self._rows.values()
+                         if v.winfo_manager())
+
+    def _paint_row(self, key):
+        _l, val, tone = self._rows[key]
+        val.configure(foreground=_PAL.get("st_" + tone, "") if tone else "")
+
+    def retheme(self):
+        for key in self._rows:
+            self._paint_row(key)
+
+
 class Disclosure(ttk.Frame):
-    """A collapsible group: a full-width clickable header (chevron + title + live
-    On/Off badge) over a `.body` frame. The body is hidden with grid_remove(), so
-    every widget inside keeps its identity. `status_var` drives the badge and the
-    open-state on .sync() (called after preset loads); the user can still open a
-    group whose feature is off.
+    """A collapsible section: a hairline rule, then a full-width clickable header
+    (chevron + title + live On/Off word) over a `.body` frame.
+
+    `check_var` (a BooleanVar) puts a check box in the header, in place of the
+    On/Off word, for a section whose feature can be switched off. `rule=False`
+    leaves the hairline out, for the first section of a panel.
+
+    The body is hidden with grid_remove(), so every widget inside keeps its
+    identity. `status_var` drives the badge and the open-state on .sync() (called
+    after preset loads); the user can still open a group whose feature is off.
 
     `info` puts a click-to-open ⓘ dot on the header, for a paragraph too long
     to read as a hover. `tip` is the short alternative: a hover tooltip on the
     whole header, with no dot."""
 
     def __init__(self, parent, title, status_var=None, open=None,
-                 command=None, info=None, tip=None):
+                 command=None, info=None, tip=None, check_var=None, rule=True):
         super().__init__(parent)
         self.columnconfigure(0, weight=1)
+        if rule:
+            hairline(self).grid(row=0, column=0, sticky="ew")
         self._status_var = status_var
         self._command = command        # called with the new open state
         self._trace = None
 
         self._head = tk.Frame(self, cursor="hand2")
-        self._head.grid(row=0, column=0, sticky="ew")
-        self._head.columnconfigure(2, weight=1)
-        self._chev = tk.Label(self._head, text="▸", font="MewSection",
-                              cursor="hand2")
+        self._head.grid(row=1, column=0, sticky="ew")
+        self._head.columnconfigure(3, weight=1)
+        self._chev = tk.Label(self._head, bd=0, cursor="hand2")
+        self.check = None
+        if check_var is not None:
+            self.check = ttk.Checkbutton(self._head, variable=check_var)
+            self.check.grid(row=0, column=1, sticky="w")
         self._chev.grid(row=0, column=0, sticky="w",
                         padx=(0, gui_fonts.SP["s"]), pady=gui_fonts.SP["xs"])
         self._title = tk.Label(self._head, text=title, font="MewSection",
                                cursor="hand2")
-        self._title.grid(row=0, column=1, sticky="w", pady=gui_fonts.SP["xs"])
+        self._title.grid(row=0, column=2, sticky="w", pady=gui_fonts.SP["xs"])
         self._badge = tk.Label(self._head, text="", font="MewHint",
                                cursor="hand2")
-        self._badge.grid(row=0, column=3, sticky="e",
+        self._badge.grid(row=0, column=4, sticky="e",
                          padx=(gui_fonts.SP["s"], gui_fonts.SP["xs"]))
         # one info dot per expandable, on the header: its Button-1 handler returns
         # "break" and the toggle bindings live only on head/chev/title/badge, so
@@ -429,14 +658,14 @@ class Disclosure(ttk.Frame):
         self.info_dot = None
         if info:
             self.info_dot = gui_tips.info_dot(self._head, info, title=title)
-            self.info_dot.grid(row=0, column=2, sticky="w",
-                               padx=(gui_fonts.SP["xs"], 0),
+            self.info_dot.grid(row=0, column=3, sticky="w",
+                               padx=(gui_fonts.SP["s"], 0),
                                pady=gui_fonts.SP["xs"])
 
         self.body = ttk.Frame(self)
-        self.body.grid(row=1, column=0, sticky="ew",
+        self.body.grid(row=2, column=0, sticky="ew",
                        padx=(gui_fonts.INDENT, 0),
-                       pady=(gui_fonts.SP["xs"], 0))
+                       pady=(gui_fonts.SP["xs"], gui_fonts.SP["m"]))
         self.columnconfigure(0, weight=1)
 
         for w in (self._head, self._chev, self._title, self._badge):
@@ -496,7 +725,7 @@ class Disclosure(ttk.Frame):
                 pass
 
     def _apply_open(self):
-        self._chev.configure(text="▾" if self._open else "▸")
+        _set_chevron(self._chev, self._open, _PAL["hint"])
         if self._open:
             self.body.grid()
         else:
@@ -566,7 +795,7 @@ class Disclosure(ttk.Frame):
             except tk.TclError:
                 on = False
             self._badge.configure(text="On" if on else "Off",
-                                  fg=_PAL["select_bg"] if on else _PAL["hint"])
+                                  fg=_PAL["fg"] if on else _PAL["hint"])
         else:                     # a text var: show its value as the status
             try:
                 val = str(self._status_var.get())
@@ -577,9 +806,12 @@ class Disclosure(ttk.Frame):
     def _paint(self):
         bgc = _PAL["hover"] if self._hovered else _PAL["bg"]
         self._head.configure(background=bgc)
-        self._chev.configure(background=bgc, fg=_PAL["hint"])
+        self._chev.configure(background=bgc)
+        _set_chevron(self._chev, self._open, _PAL["hint"])
         self._title.configure(background=bgc, fg=_PAL["fg"])
         self._badge.configure(background=bgc)
+        if self.info_dot is not None:
+            self.info_dot.repaint()
 
     def retheme(self):
         self._paint()
@@ -653,12 +885,9 @@ class ModuleCard(tk.Frame):
             self.info_dot.grid(row=0, column=1, sticky="w",
                                padx=(gui_fonts.SP["xs"], 0))
 
-        # A CHIP, not bare text: a card is a surface of its own, so a status that
-        # is only grey words floats in it and reads as part of the title. The
-        # border is a 1-px highlight ring (Tk labels have no radius; the ring plus
-        # the padding is as close to a pill as tk gets without a Canvas).
+        # a word, not a filled pill, which outshouts the values on the tiles
         self._badge = tk.Label(head, text="", font="MewHint", cursor="hand2",
-                               padx=6, pady=1, bd=0, highlightthickness=1)
+                               padx=0, pady=1, bd=0, highlightthickness=0)
         self._badge.grid(row=0, column=2, sticky="e",
                          padx=(gui_fonts.SP["s"], 0))
         self._badge.grid_remove()        # nothing to say -> no empty ring
@@ -824,12 +1053,8 @@ class ModuleCard(tk.Frame):
 
     # -- painting ----------------------------------------------------------- #
     def _paint_badge(self):
-        """Three chip states, and the difference between them is what the tile is
-        FOR: a module you can switch off reads On (filled accent) or Off (quiet
-        outline); a module that is always active but has a setting worth naming
-        reads that value in a neutral outline; a module that is neither -- Export,
-        Presets, Geometry -- shows NO chip, because a chip on every card makes the
-        ones that mean something invisible. Its summary line carries its state."""
+        """A module you can switch off reads On or, greyed, Off; one that is
+        always active reads a setting worth naming; any other shows nothing."""
         bgc = _PAL["hover"] if (self._hovered or self._focused) else _PAL["card"]
         if self._status_var is None:
             self._badge.configure(text="")
@@ -840,14 +1065,8 @@ class ModuleCard(tk.Frame):
                 on = bool(self._status_var.get())
             except tk.TclError:
                 on = False
-            if on:
-                self._badge.configure(text="On", fg=_PAL["select_fg"],
-                                      background=_PAL["select_bg"],
-                                      highlightbackground=_PAL["select_bg"])
-            else:
-                self._badge.configure(text="Off", fg=_PAL["hint"],
-                                      background=bgc,
-                                      highlightbackground=_PAL["hairline"])
+            self._badge.configure(text="On" if on else "Off", background=bgc,
+                                  fg=_PAL["fg"] if on else _PAL["hint"])
         else:
             try:
                 val = str(self._status_var.get())
@@ -858,8 +1077,7 @@ class ModuleCard(tk.Frame):
                 self._badge.grid_remove()
                 return
             self._badge.configure(text=val.capitalize(), fg=_PAL["fg"],
-                                  background=bgc,
-                                  highlightbackground=_PAL["hairline"])
+                                  background=bgc)
         self._badge.grid()
 
     def _paint_summary(self):
@@ -890,9 +1108,9 @@ class ModuleCard(tk.Frame):
         self._head.configure(background=bgc)
         self._title.configure(background=bgc, fg=_PAL["fg"])
         self._summary.configure(background=bgc, fg=_PAL["hint"])
-        # the badge's own background depends on its STATE (a filled "On" chip
-        # keeps the accent under hover), so _paint_badge owns it, not this.
         self._paint_badge()
+        if self.info_dot is not None:
+            self.info_dot.repaint()
 
     def retheme(self):
         self._paint()
@@ -943,88 +1161,6 @@ def _on_any_focus(event):
             return
 
 
-class StatusChip(tk.Label):
-    """One setup status in the Machine page's Instructions checklist: a symbol
-    plus a word or an item name ("✓ Done", "✗ Collector seat"), coloured by
-    state. The checklist is the ONLY place statuses are shown; the cards and
-    their tile summaries carry none.
-
-    NEVER COLOUR ALONE. The symbol carries the state, so the chip reads the same
-    to a colour-blind user and in a grayscale screenshot; the colour only
-    repeats it. With a `command` the chip is a keyboard-reachable link: click,
-    Enter or Space runs it. States and words come from `machine_setup`."""
-
-    _COLOUR = {"done": "st_ok", "missing": "st_err", "auto": "st_warn",
-               "default": "st_info", "waiting": "hint", "optional": "hint"}
-
-    def __init__(self, parent, title="", command=None, font="MewHint"):
-        super().__init__(parent, text="", font=font, anchor="w",
-                         takefocus=command is not None,
-                         cursor="hand2" if command else "", bd=0, padx=2)
-        self._state = None
-        self._tip = ""
-        self._title = title
-        self._command = command
-        self._label = ""
-        for seq in ("<Button-1>", "<Return>", "<space>"):
-            self.bind(seq, self._invoke, add="+")
-        if command is not None:
-            self.bind("<Enter>", lambda _e: self._underline(True), add="+")
-            self.bind("<Leave>", lambda _e: self._underline(False), add="+")
-        _REGISTRY.add(self)
-        self.retheme()
-
-    def set(self, state, tip="", label=None):
-        """`label` replaces the state's word, for a checklist item."""
-        import machine_setup
-        self._state = state
-        self._tip = tip or ""
-        self._label = label or ""
-        text = ("%s %s" % (machine_setup.SYMBOL[state],
-                           label or machine_setup.WORD[state])
-                if state in machine_setup.SYMBOL else "")
-        self.configure(text=text)
-        self.retheme()
-
-    def state_key(self):
-        return self._state
-
-    def invoke(self):
-        if self._command is not None:
-            self._command()
-
-    def _invoke(self, _e=None):
-        self.invoke()
-        return "break"
-
-    def _underline(self, on):
-        # the named font is restored on leave, so a font-size change still
-        # reaches the chip
-        try:
-            if on:
-                import tkinter.font as tkfont
-                self._base_font = self.cget("font")
-                self._ufont = tkfont.Font(font=self._base_font, underline=True)
-                self.configure(font=self._ufont)
-            elif getattr(self, "_base_font", None):
-                self.configure(font=self._base_font)
-        except tk.TclError:
-            pass
-
-    def retheme(self):
-        try:
-            bg = self.master.cget("background")
-        except tk.TclError:
-            bg = _PAL["bg"]
-        try:
-            self.configure(background=bg, fg=_PAL.get(
-                self._COLOUR.get(self._state, "hint"), _PAL["hint"]),
-                highlightthickness=1, highlightbackground=bg,
-                highlightcolor=_PAL["select_bg"])
-        except tk.TclError:
-            pass
-
-
 class ModuleGrid(ttk.Frame):
     """A page's modules as a reflowing grid of ModuleCards, over one shared detail
     host that COVERS the grid when a card is opened.
@@ -1054,13 +1190,6 @@ class ModuleGrid(ttk.Frame):
     Read those as pairs: one click is about half. Nothing in this file is quick by
     the standard of the Disclosure rows the grid replaced, which toggle in 8 ms --
     a Disclosure moves one small body, not a whole page of form.
-
-    Two variants were tried and rejected. Unmapping the covered half on a timer is
-    strictly SLOWER (138 ms against 124 ms on the same run): deferring the unmap
-    does not defer the re-map, which lands back in the visible path on the way out.
-    And a 36-ms pure-lift number measured in a separate process was an artefact --
-    that probe never re-gridded anything, and this machine drifts 3x between runs,
-    which is why every number above comes from one interleaved process.
 
     What covering costs, and how each cost is paid:
 
@@ -1258,7 +1387,7 @@ class ModuleGrid(ttk.Frame):
         # only the opened body is a grid slave: the OTHERS really are unmapped,
         # because stacking nine invisible forms would make the cell as tall as
         # the tallest of them and hand every page resize nine extra layouts. It
-        # is one map, against the ten unmaps the tiles used to cost.
+        # is one map.
         for k, c in self._cards:
             if c.body is not None and k != key:
                 c.body.grid_remove()
@@ -1333,15 +1462,12 @@ class ModuleGrid(ttk.Frame):
         field walks into a tile nobody can see and the focus ring appears to
         vanish.
 
-        The first version swept -takefocus over every widget in the covered subtree
-        and restored each one's own value on the way back. It was correct and it
-        was HALF THE COST OF THE SWAP: 38-51 ms per direction, because a ttk
-        `configure -takefocus` schedules a redisplay and there are 109 of them in
-        the Geometry body alone. Batching the sweep into one Tcl eval saved 8 ms of
-        109, which is what says the cost is Tcl-side work rather than round trips.
-        So nothing is configured at all now: one app-wide <FocusIn> binding notices
+        One app-wide <FocusIn> binding notices
         focus landing under a covered frame and sends it to the visible half's
-        first stop. O(1) per swap, and per keystroke it is a string prefix test."""
+        first stop. Sweeping -takefocus over the covered subtree would work too,
+        at 38-51 ms per direction: a ttk
+        `configure -takefocus` schedules a redisplay for every widget. This is
+        O(1) per swap, and per keystroke it is a string prefix test."""
         _FOCUS_GUARD[str(covered)] = weakref.ref(self)
         _FOCUS_GUARD.pop(str(self._tiles if covered is self._detail
                              else self._detail), None)
@@ -1387,12 +1513,12 @@ class DesignSummary(tk.Frame):
     padding -- but never clickable, because nothing in it is a setting. Every
     value is text the owner formats; this widget only lays it out.
 
-    The checks follow StatusChip's rule, NEVER COLOUR ALONE: each line leads
-    with a symbol ("!" a problem, "✓" all clear) and the colour repeats it."""
+    Each check line says in words whether it is a problem; the warning colour
+    only repeats it."""
 
     PAD_X = ModuleCard.PAD_X
     PAD_Y = ModuleCard.PAD_Y
-    _NOTE = {"warn": ("!", "st_warn"), "ok": ("✓", "st_ok")}
+    _NOTE = {"warn": "st_warn", "ok": "hint"}
 
     def __init__(self, parent, title, metrics, columns=3):
         super().__init__(parent, highlightthickness=1, takefocus=False)
@@ -1460,9 +1586,8 @@ class DesignSummary(tk.Frame):
                     pady=(0 if not self._notes else 2, 0))
             self._notes.append([lb, None])
         for slot, (state, text) in zip(self._notes, notes):
-            sym, _c = self._NOTE[state]
             slot[1] = state
-            slot[0].configure(text="%s  %s" % (sym, text))
+            slot[0].configure(text=text)
         self._notes_host.grid() if notes else self._notes_host.grid_remove()
         self.set_wrap(self._wrap)
         self._paint_notes()
@@ -1480,7 +1605,7 @@ class DesignSummary(tk.Frame):
     # -- painting ----------------------------------------------------------- #
     def _paint_notes(self):
         for lb, state in self._notes:
-            _s, colour = self._NOTE.get(state, ("", "hint"))
+            colour = self._NOTE.get(state, "hint")
             lb.configure(background=_PAL["card"],
                          fg=_PAL.get(colour, _PAL["hint"]))
 
@@ -1658,14 +1783,19 @@ class SegmentedBar(tk.Frame):
     `options` is [(value, label), ...] and `variable` is the StringVar the rest
     of the app already reads. A click writes the variable and THEN calls
     `command`; a programmatic set of the variable only restyles -- the same
-    split the radios had, so loading a preset cannot re-enter the mode-swap."""
+    split the radios had, so loading a preset cannot re-enter the mode-swap.
+
+    `repeat=False`: a click on the segment already lit does nothing, for a
+    `command` that replaces work (the collector switch)."""
 
     PAD_X = 14
     PAD_Y = 4
 
-    def __init__(self, parent, options, variable, command=None):
+    def __init__(self, parent, options, variable, command=None,
+                 repeat=True):
         super().__init__(parent, bd=0, highlightthickness=1)
         self._var = variable
+        self._repeat = repeat
         self._command = command
         self._opts = [(str(v), str(t)) for v, t in options]
         # NOT `self._options`: tkinter.Misc._options is the method
@@ -1723,6 +1853,8 @@ class SegmentedBar(tk.Frame):
             return
         if self._var.get() != value:
             self._var.set(value)
+        elif not self._repeat:
+            return
         self._paint()
         if self._command is not None:
             self._command()
@@ -1851,7 +1983,7 @@ def _paint_ring(row):
 class ActionRow(ttk.Frame):
     """Home's flat task row: title, one-line hint, a trailing chevron; the
     whole row is the hit target. set_enabled(False) greys the text and drops
-    the click/hover (replaces the old card button's state=disabled)."""
+    the click/hover."""
 
     def __init__(self, parent, title, hint, command):
         super().__init__(parent)
@@ -1913,7 +2045,7 @@ class ActionRow(ttk.Frame):
         self._title.configure(background=bgc, fg=fg)
         self._hint.configure(background=bgc, fg=hint)
         self._chev.configure(background=bgc,
-                             fg=_PAL["select_bg"] if self._enabled
+                             fg=_PAL.get("st_info", _PAL["select_bg"]) if self._enabled
                              else _PAL["disabled"])
         _paint_ring(self)
 
@@ -2055,7 +2187,7 @@ class StepRow(ttk.Frame):
         self._state.configure(background=base,
                               fg=p.get("st_ok", p["fg"]) if self._done
                               else p["fg"])
-        self._chev.configure(background=base, fg=p["select_bg"])
+        self._chev.configure(background=base, fg=p.get("st_info", p["select_bg"]))
         self._tagl.configure(background=p["select_bg"], fg=p["select_fg"])
 
     def retheme(self):

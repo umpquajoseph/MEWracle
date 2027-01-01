@@ -956,8 +956,7 @@ def layer_starts_from_motion(lines, comment=";"):
     that comes back down to the height it left (a travel hop) is not one,
     nor is a first height left for a lower one (the approach); the first
     layer starts at its first move in X/Y, so a ``G1 Z0`` lead-in stays
-    above it. A file with no hops reads as the old one-layer-per-Z-change
-    guess did.
+    above it. A file with no hops starts a layer at every Z change.
 
     CROSSINGS. A file that names its height once ("Don't adjust height per
     layer") says nothing about layers in Z. What it still says is in the
@@ -1574,12 +1573,12 @@ class LineEdit(Change):
     Carried over while a line with that key exists in the new base.
 
     `at`: a line that is not a generated line of its own -- a join travel,
-    the move to G-code zero, an output option's line, a Start/End block
+    the move to G-code zero, an output option's line, a header or footer
     line, the flavor's header, one place a rule fills in, an array copy of
     an insert, one line of a split -- is edited by its rendered identity
     (`RLine.uid`), on the rendered lines. `stage` "" applies it before the
     export re-spells the lines (the text is G-code, in `flavor`); "export"
-    after (a line only the export has: the Start/End blocks, the zero
+    after (a line only the export has: the header and footer, the zero
     move, the custom line; the text is as typed). `key`, when set on such
     an edit, only says where it sits (the tree, its label): the generated
     line it belongs to.
@@ -1653,7 +1652,7 @@ PLACEHOLDERS = (
     ("temperature_command", "flavor's temperature setpoint"),
 )
 #: Placeholders only a RULE can fill: they take the value at the moment the
-#: rule fires (a layer, a move). The start and end blocks are written once,
+#: rule fires (a layer, a move). The header and footer are written once,
 #: before any move exists, so they know only the rest.
 RULE_ONLY_PLACEHOLDERS = frozenset(
     ("layer", "z", "piece", "time_s", "x", "y", "n"))
@@ -1769,11 +1768,11 @@ TRANSFORM_FIELDS = {
 #: The form shows the labels; the chip stores the value.
 TRANSFORM_CHOICES = {
     "layer_shift": {"profile": (
-        ("ramp", "Ramp: layer n moves n steps"),
-        ("constant", "Constant: every layer moves one step"),
-        ("alternate", "Alternate: +1, -1, +2, -2 ... (branching)"),
-        ("wave", "Wave: a sine of one step, per period"),
-        ("cycle", "Cycle: your list of steps, repeating"))},
+        ("ramp", "Ramp (n steps at layer n)"),
+        ("constant", "Constant (one step)"),
+        ("alternate", "Alternate (+1, -1, +2, -2)"),
+        ("wave", "Wave (one step, per period)"),
+        ("cycle", "Cycle (your list of steps)"))},
 }
 
 #: A field's tooltip when its label alone does not say enough.
@@ -1807,12 +1806,13 @@ TRANSFORM_TIPS = {
                    "amplitude per step (Liashenko 2020: +2% per layer "
                    "stood a sinusoidal wall up straight). Adds to the µm "
                    "amplitude above.",
-        "radius": "Grow each layer about its own centre so its farthest "
+        "radius": "Grow each layer about its own center so its farthest "
                   "point moves out this much per step, in µm: a circle's "
                   "radius grows by exactly this. Negative tapers inward "
                   "(domes).",
         "profile": "How the step grows from layer to layer, counting the "
-                   "selected layers from 0.",
+                   "selected layers from 0. Alternate makes a branching "
+                   "wall; Wave follows a sine.",
         "period": "Wave only: the number of layers in one full sine.",
         "cycle": "Cycle only: the steps for layers 0, 1, 2 ... as a list, "
                  "e.g. 0, 1, 3, 6. It repeats past its end, like an angle "
@@ -1844,9 +1844,9 @@ def parse_shift_cycle(text):
 def layer_shift_factor(profile, n, period=10, cycle=()):
     """How many steps the selection's `n`-th layer (0-based) moves.
 
-    "ramp" n -- Devlin 2024's ``pha*(n-1)`` and Liashenko 2020's
+    "ramp" n -- [S38]'s ``pha*(n-1)`` and [S40]'s
     layer-on-layer shift, the first layer the reference; "constant" 1;
-    "alternate" 0, +1, -1, +2, -2 ... -- Liashenko's branching, where tilted
+    "alternate" 0, +1, -1, +2, -2 ... -- [S40]'s branching, where tilted
     layers alternate between the two branches so both grow at the same
     rate; "wave" ``sin(2 pi n / period)`` -- the periodic dome radius;
     "cycle" ``cycle[n % len]``, the user's own list."""
@@ -2499,7 +2499,7 @@ class Document:
         are: relative stretches (G91) and arc centres (I/J), Scale (about
         zero by definition), an edit typed in an incremental export (its
         `shift` is a delta) and an export-stage line (the zero move, the
-        Start/End blocks: written in the file's own terms)."""
+        header and footer: written in the file's own terms)."""
         if not (dx or dy):
             return 0
         moved = 0
@@ -2875,7 +2875,7 @@ class Document:
         # the parse form leaves out comment-only, option and block-comment
         # lines; one the user typed over still needs its place there, or the
         # typing vanishes from the picture with the line it replaced
-        # (select all, type `G1 X15 Y2`: the start block's first comment
+        # (select all, type `G1 X15 Y2`: the header's first comment
         # took it, and the preview had no moves to draw). Such a line is
         # kept as an empty placeholder its edit fills; any left are dropped
         want = set() if form != "parse" else {
@@ -3784,30 +3784,27 @@ class Document:
         """MICROSCALE LAYER SHIFTING: each selected layer's path offset by its
         own amount, so a fibre lands beside the one below instead of on top
         of it -- the vertical stacking the jet's electrostatic AUTOFOCUSING
-        onto the last fibre otherwise enforces. Liashenko, Hrynevich &
-        Dalton, Adv. Mater. 2020, 32, 2001874 introduced it (tilted,
-        branched, textured and overhanging walls, tapered domes); Devlin et
-        al., Adv. Mater. Technol. 2024, 9, 2400419 built its "phase" and
-        "amplitude" offsets into a g-code generator. Both are ported here,
-        not re-derived:
+        onto the last fibre otherwise enforces. [S40] introduced it (tilted,
+        branched, textured and overhanging walls, tapered domes); [S38] built its
+        "phase" and "amplitude" offsets into a g-code generator:
 
           * the selected layers are counted 0, 1, 2 ... in file order and
             layer n moves `layer_shift_factor(profile, n)` STEPS. Ramp is
-            both papers' rule: the first layer is the reference (Devlin's
-            ``pha*(n-1)``; Liashenko's "first layer had the same pattern").
+            both papers' rule: the first layer is the reference ([S38]'s
+            ``pha*(n-1)``; [S40]'s "first layer had the same pattern").
           * X / Y step -- the whole layer, rigidly (tilted walls,
-            overhangs; Alternate gives Liashenko's branching).
-          * Along -- Devlin's phase: "displaces each node in the print
+            overhangs; Alternate gives [S40]'s branching).
+          * Along -- [S38]'s phase: "displaces each node in the print
             direction". Each pass slides along ITS OWN travel direction
             (the chord from its start to its end), so a serpentine's
             opposite passes slide opposite ways and negative is always
-            backward -- Liashenko's correction of a forward-tilting wall.
-          * Amplitude -- Devlin's amplitude: "shifts nodes in the direction
+            backward -- [S40]'s correction of a forward-tilting wall.
+          * Amplitude -- [S38]'s amplitude: "shifts nodes in the direction
             perpendicular to the print". The pass's offset from its chord
             is scaled so its peak grows by the µm step, plus the % step of
-            its own amplitude (Liashenko's 2% per layer).
+            its own amplitude ([S40]'s 2% per layer).
           * Radius -- the layer scaled about its own bounding-box centre so
-            its farthest point moves out by the step (Liashenko's domes,
+            its farthest point moves out by the step ([S40]'s domes,
             "radius varied both linearly and periodically").
 
         A PASS ENDS WHERE ITS TURNAROUND BEGINS (the generator's "link"
@@ -4335,7 +4332,7 @@ class Document:
         """Turn the page's edited text into chips. `new_text` is the export
         form after the user typed in it. Every change lands as a chip in
         structural terms. A line that is not a generated line of its own (a
-        join, the zero move, an option line, a Start/End block line, one
+        join, the zero move, an option line, a header or footer line, one
         place a rule fills in) is kept as an edit on that line
         (`LineEdit.at`). Returns an `EditResult`."""
         res = EditResult()
@@ -4391,7 +4388,7 @@ class Document:
         return None
 
     def _at_stage(self, rl):
-        """"export" for a line only the export has (the Start/End blocks,
+        """"export" for a line only the export has (the header and footer,
         the zero move, the custom line, a line the export split in two),
         typed and kept in the export's own spelling; "" for the rest."""
         if rl.origin in ("machine", "origin") \
@@ -4918,7 +4915,7 @@ class Document:
         where = describe_key(self, rl.key)
         if rl.origin in ("edit", "transform"):
             try:
-                where += " -- changed by: %s" % chip_label(self,
+                where += ", changed by: %s" % chip_label(self,
                                                            self.get(rl.chip))
             except KeyError:
                 pass
@@ -4931,7 +4928,9 @@ class Document:
             return ""
         what = explain(r.lines[line_no].text, self.flavor)
         where = self.describe_line(line_no, r)
-        return what + ((" (%s.)" % where) if where else "")
+        if not where:
+            return what
+        return "%s (%s)" % (what.rstrip("."), where)
 
     def export_to_parse_line(self, line_no):
         """The parse-form line export line `line_no` is, or None (a line only
@@ -5085,7 +5084,7 @@ def machine_placeholder_context(context, flavor="klipper"):
 
 
 #: Heat commands any file may carry whatever its flavor: what a researcher
-#: typed into a start block or an Insert (the Printer link's own test).
+#: typed into a header or an Insert (the Printer link's own test).
 _ANY_HEAT = re.compile(r"(?:M104|M109|SET_HEATER_TEMPERATURE)\b", re.I)
 
 
@@ -5116,7 +5115,7 @@ def process_setpoints(text, flavor="klipper", feed_mode="pressure"):
     flavor's extrusion word).
 
     Read off the TEXT, not the settings, so a command a researcher put in
-    by hand (an Insert, their own start block line) counts too."""
+    by hand (an Insert, their own header line) counts too."""
     fl = get_flavor(flavor)
     melt = fl.feed if feed_mode == "speed" else fl.pressure
     words = {"voltage": [_template_word(fl.hv_level),
@@ -5178,7 +5177,7 @@ def _join_and(items, last="and"):
 def process_gap_text(setpoints, flavor="klipper", where="Setup's G-code card"):
     """Plain sentences for what `setpoints` (`process_setpoints`) says the
     file leaves out, with the place each is set; "" when it sets all three.
-    `where` names the card that holds the start block and the heat-wait box,
+    `where` names the card that holds the header and the heat-wait box,
     as the page saying this would send the researcher to it."""
     fl = get_flavor(flavor)
     missing = [n for n in ("voltage", "pressure", "temperature")
@@ -5205,8 +5204,8 @@ def process_gap_text(setpoints, flavor="klipper", where="Setup's G-code card"):
         tags = ["[[%s]]" % setpoints[n].get("tag", n + "_command")
                 for n in has_word]
         one = len(has_word) == 1
-        out.append("%s has a %s command%s, but the start block does not use "
-                   "%s: add %s to the start block on %s."
+        out.append("%s has a %s command%s, but the G-code header does not "
+                   "use %s: add %s to the G-code header on %s."
                    % (fl.label, _join_and([lab(n) for n in has_word]),
                       "" if one else "s",
                       "it" if one else "them", _join_and(tags), where))
@@ -5223,7 +5222,7 @@ def process_gap_text(setpoints, flavor="klipper", where="Setup's G-code card"):
 
 
 def start_block_waits(start_block):
-    """True when the start block places the heat wait itself
+    """True when the header places the heat wait itself
     (``[[temperature_command]]``): the export then writes no wait line of
     its own above it, so a ticked box gives one wait, never two."""
     return "[[temperature_command]]" in str(start_block or "")
@@ -5337,7 +5336,7 @@ def describe_key(doc, key):
 
 def describe_at(doc, c):
     """Plain words for the line an `at` edit is on: "the travel joining
-    two pieces", "line 3 of the Start block", "the move to G-code zero"."""
+    two pieces", "line 3 of the G-code header", "the move to G-code zero"."""
     at = tuple(c.at)
     head = at[0] if at else ""
     if head == "join":
@@ -5349,16 +5348,15 @@ def describe_at(doc, c):
     if at[:2] == ("opt", "custom_line"):
         return "the custom line"
     if head == "machine" and len(at) > 2:
-        return "line %d of the %s block" % (
-            int(at[2]) + 1, "Start" if at[1] == "start" else "End")
+        return "line %d of the G-code %s" % (
+            int(at[2]) + 1, "header" if at[1] == "start" else "footer")
     if head == "flavor":
         return "the flavor's %s" % ("footer" if at[1:2] == ("footer",)
                                     else "first line")
     if head in ("rule", "ins", "rep") and len(at) > 1:
         try:
             other = doc.get(at[1])
-            name = (other.label or chip_label(doc, other)).partition(
-                " · ")[0]
+            name = other.label or chip_parts(doc, other)[0]
         except KeyError:
             name = "an automatic script"
         if head == "rule" and len(at) > 2:
@@ -5414,22 +5412,27 @@ def anchor_label(doc, a):
 
 
 def chip_label(doc, c):
-    """What a chip says in Changes, e.g. ``G4 S2 · after layer 7``."""
+    """What a chip says in Changes, e.g. ``G4 S2, after layer 7``."""
+    return ", ".join(p for p in chip_parts(doc, c) if p)
+
+
+def chip_parts(doc, c):
+    """`chip_label`'s two halves: what the change is, and where (or "")."""
     if isinstance(c, Insert):
         first = (_render_insert_lines(c, doc.flavor) or [""])[0]
         more = " (+%d)" % (len(c.lines) - 1) if len(c.lines) > 1 else ""
-        return "%s%s · %s" % (first, more, anchor_label(doc, c.anchor))
+        return first + more, anchor_label(doc, c.anchor)
     if isinstance(c, LineEdit):
         where = describe_at(doc, c) if c.at else describe_key(doc, c.key)
         if c.op == "delete":
             if c.more or c.unit:
-                return delete_phrase(doc, c)
-            return "%s: removed" % where
+                return delete_phrase(doc, c), ""
+            return "%s: removed" % where, ""
         if c.op == "replace":
-            return "%s: -> %s" % (where, c.text)
-        bits = ["%s -> %s" % (L, v) for L, v in c.set.items()]
+            return "%s: now %s" % (where, c.text), ""
+        bits = ["%s to %s" % (L, v) for L, v in c.set.items()]
         bits += ["%s removed" % L for L in c.drop]
-        return "%s: %s" % (where, ", ".join(bits))
+        return "%s: %s" % (where, ", ".join(bits)), ""
     if isinstance(c, Rule):
         name = c.name or (_rule_lines(c, doc.flavor) or [""])[0]
         where = _WHERE_LABEL.get(c.where, c.where).lower()
@@ -5439,7 +5442,7 @@ def chip_label(doc, c):
             where = "when Z first reaches %s mm" % fmt_num(c.n)
         elif (c.every or 1) > 1:
             where = where.replace("each", "every %s" % _nth(c.every))
-        return "%s · %s" % (name, where)
+        return name, where
     if isinstance(c, Transform):
         label = _TRANSFORM_LABEL.get(c.op, c.op)
         p = c.params or {}
@@ -5473,26 +5476,25 @@ def chip_label(doc, c):
                 label = "Repeat " + repeat_where_label(p)
             try:
                 parent = doc.get(str(sc.first))
-                on = (parent.label or chip_label(doc, parent)).partition(
-                    " · ")[0]
+                on = parent.label or chip_parts(doc, parent)[0]
             except KeyError:
                 on = "an edit that is gone"
-            return "%s · on %s" % (label, on)
+            return label, "on %s" % on
         if sc and sc.kind == "lines":
             n = len(sc.first or ())
-            return "%s · %d line%s" % (label, n, "" if n == 1 else "s")
+            return label, "%d line%s" % (n, "" if n == 1 else "s")
         if sc and sc.kind == "set":
             n = len(sc.first or ())
-            return "%s · %d selections" % (label, n)
+            return label, "%d selections" % n
         if sc and sc.kind != "all":
             lo = sc.first or 1
             hi = sc.last if sc.last is not None else lo
             noun = {"layers": "layers", "group": "scaffolds",
                     "piece": "pieces"}[sc.kind]
-            label += " · %s %s" % (noun, lo if lo == hi else
-                                   "%s-%s" % (lo, hi))
-        return label
-    return c.kind
+            return label, "%s %s" % (noun, lo if lo == hi else
+                                     "%s-%s" % (lo, hi))
+        return label, ""
+    return c.kind, ""
 
 
 _SHIFT_WORDS = (("dx", "X", "µm"), ("dy", "Y", "µm"), ("along", "along", "µm"),
@@ -5530,7 +5532,7 @@ def layer_shift_summary(doc, c):
         return ""
     p = c.params or {}
     if not _layer_shift_bits(p, 1.0):
-        return "Set a step to move the layers."
+        return "No step set: nothing moves."
     if st["refused"] == "rotary":
         return ("Nothing moves: the layer shift is for flat (3-axis) "
                 "prints, and this file turns a rotary axis.")
@@ -5757,7 +5759,7 @@ def _inches_and_radius_arcs(lines):
     if n_inch:
         notes.append("inches converted to mm")
     if n_arc:
-        notes.append("%d radius-form arc(s) given their centre (I/J)" % n_arc)
+        notes.append("%d radius-form arc(s) given their center (I/J)" % n_arc)
     return out, notes
 
 
@@ -5986,13 +5988,13 @@ INSERT_FORMS = (
       ("mm_s", "Speed", "mm/s", None))),
     ("arc_cw", "Arc, clockwise",
      (("x", "End X", "mm", 0.0), ("y", "End Y", "mm", 0.0),
-      ("i", "Centre X from start", "mm", 1.0),
-      ("j", "Centre Y from start", "mm", 0.0),
+      ("i", "Center X from start", "mm", 1.0),
+      ("j", "Center Y from start", "mm", 0.0),
       ("mm_s", "Speed", "mm/s", None))),
     ("arc_ccw", "Arc, counter-clockwise",
      (("x", "End X", "mm", 0.0), ("y", "End Y", "mm", 0.0),
-      ("i", "Centre X from start", "mm", 1.0),
-      ("j", "Centre Y from start", "mm", 0.0),
+      ("i", "Center X from start", "mm", 1.0),
+      ("j", "Center Y from start", "mm", 0.0),
       ("mm_s", "Speed", "mm/s", None))),
     ("move_to", "Move to", (("x", "X", "mm", None), ("y", "Y", "mm", None),
                             ("z", "Z", "mm", None),
@@ -6087,7 +6089,7 @@ def make_command(kind, flavor="klipper", **fields):
         if kind != "line_to" and not any(
                 fields.get(L) not in (None, "") and num(L) != 0
                 for L in ("i", "j")):
-            raise CommandUnavailable("An arc needs its centre: give Centre "
+            raise CommandUnavailable("An arc needs its center: give Center "
                                      "X or Y (from the start) other than 0.")
         if fields.get("mm_s") not in (None, ""):
             words.append("F%s" % fmt_num(num("mm_s") * 60.0))
@@ -6294,7 +6296,7 @@ def explain(line, flavor="klipper"):
         return "An empty line."
     cmd, words = parse_words(body, fl.comment)
     if not cmd:
-        return "A comment. The printer ignores it."
+        return "A comment, ignored by the printer."
     c = canon_cmd(cmd)
 
     def mm(L):
@@ -6427,7 +6429,7 @@ def problems(doc, plate=None, limits=None, skipped_lines=(), cts_mm_s=None):
         if "[[" in text and _PLACEHOLDER.search(text):
             hit = _PLACEHOLDER.search(text)
             why = ("%s is only known to a rule, at the layer or move it "
-                   "fires on; the header and end blocks are written once, "
+                   "fires on; the G-code header and footer are written once, "
                    "before any move." % hit.group(0)
                    if hit.group(1) in RULE_ONLY_PLACEHOLDERS else
                    "%s is not a placeholder MEWracle knows." % hit.group(0))
@@ -6685,7 +6687,7 @@ def adopt_file(design, file_doc, name=""):
     as its FIRST piece, the design printing after it: how a scaffold is
     added to a file (New scaffold on an opened file). The file's own start
     and end lines are left out (`Piece.drop_frame`) -- the printer's Start
-    and End blocks run once, around the whole print -- and every edit made
+    and footer run once, around the whole print -- and every edit made
     on the file comes with it, moved onto the piece's lines. Returns
     ``(piece, notes)``, the notes saying in plain words what changed."""
     notes = []
@@ -6971,7 +6973,7 @@ FLAVOR_FIELDS = (
     ("abs_word", "Absolute positions (G90)", "G90 or ABSOLUTE"),
     ("inc_word", "Incremental positions (G91)", "G91 or INCREMENTAL"),
     ("home", "Home line(s)", "G28, or HOME Z; HOME A; HOME X Y"),
-    ("units_word", "Millimetre units (G21)", "G21, or empty when units are "
+    ("units_word", "Millimeter units (G21)", "G21, or empty when units are "
                                              "a controller setting"),
     ("dwell_cmd", "Dwell command (G4)", "G4 or DWELL"),
     ("rotary_feed", "Rotary feed", "combined (one F) or split (F linear, "
@@ -7029,7 +7031,7 @@ FLAVOR_TIPS = {
                 "Marlin, Klipper and RepRapFirmware). Empty: Insert greys "
                 "out Set temperature. Heat and wait is the one that waits.",
     "feed": "MEWracle writes this once at the start, through "
-            "[[feed_command]] in the start block, with the Feeder rate "
+            "[[feed_command]] in the G-code header, with the Feeder rate "
             "for {value}. A MEWron takes OCTO1 {value}.",
     "e_rule": "marlin: the last of G90, G91, M82 and M83 decides. "
               "klipper: E is relative when G91 or M83 is in force. "

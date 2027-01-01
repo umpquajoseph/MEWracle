@@ -15,10 +15,7 @@ nowhere else:
     (`MEWModel.bridge_sag_depth`), which a c edited on the Physics card replaces.
 
 So at the defaults the two are the same law by construction, not by two
-literals agreeing. Until 2026-12-02 the solver's built-in law was a different
-one, 0.01 * span**2 / d, left over from before the paper's law existed: at a
-10 um fibre it drooped 2.9 times deeper, and the paths that installed nothing
-(main's live preview among them) used it for five months unnoticed.
+literals agreeing.
 
 c is ONE rig calibration (a single-condition visual anchor), NOT fitted to sag
 data; the span**2 exponent is grounded (a viscous catenary). The provenance and
@@ -29,7 +26,7 @@ physics-free solver can both read it.
 """
 
 # c in depth = c * span**2, mm^-1. 6 significant figures so it round-trips the
-# profile store (= the old 0.004 / sag_diam_ref 0.01171, folded).
+# profile store.
 SAG_COEFF = 0.341588
 
 # The span exponent. 2 = the viscous catenary: developed sag (>> d) is

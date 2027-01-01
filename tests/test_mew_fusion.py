@@ -185,7 +185,7 @@ def test_make_fusion_law_thermal_hook_hotter_fuses_more():
 def test_junction_sink_diam_exp_hook_superlinear():
     """A positive diameter exponent makes delta grow FASTER than linearly with d
     (delta/d increases with d) -- the optional super-linear diameter hook (off by
-    default; kept at 0, which Lamb supports for HEIGHT: 9um == 31um compaction)."""
+    default; kept at 0, which [S36] supports for HEIGHT: 9um == 31um compaction)."""
     m = _model(fusion_diam_exp=1.0, fusion_diam_ref=_D)
     assert m.junction_sink(2 * _D) / (2 * _D) > m.junction_sink(_D) / _D
 
@@ -364,12 +364,12 @@ def test_self_crossing_contact_also_fuses():
 
 
 def test_every_other_tower_fuses_onto_its_lower_strand():
-    """REGRESSION (loop/turnaround tip stacked too tall): a self-crossing whose
+    """A self-crossing whose
     LOWER strand rests on a fibre below must fuse at BOTH junctions -- the inter-layer
     rest under the lower strand AND the self-cross on top of it -- not just the self-
-    cross. The bug: the self-crossing read the RAW (full-diameter) all_lower height, so
-    the rest UNDER a turnaround/loop tip never compacted; the tower fused at half the
-    grid's rate and the tip peak stuck up. Here a single self-crossing 'X' sits one
+    cross. Reading the RAW (full-diameter) all_lower height would leave the rest UNDER
+    a turnaround/loop tip uncompacted, so the tower fuses at half the
+    grid's rate and the tip peak sticks up. Here a single self-crossing 'X' sits one
     diameter above a flat support fibre: geometric top = 2d over the support, so a
     fully-fused tip must drop by 2*delta (both junctions), not 1*delta (self-cross only)."""
     law = _law()

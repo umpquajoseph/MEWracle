@@ -26,9 +26,9 @@ fail loudly rather than silently revert -- so it must not reach the engine until
 the user says so. `Check` compiles it and evaluates it at the live operating
 point first, and prints the number.
 
-The second half was the reported defect. Pressing Apply without editing a
-character stored an override and swapped the card's typeset `depth = c span^p`
-for a machine-rendered version of the source. `apply` now asks first whether the
+Pressing Apply without editing a character must not store an override, which
+would swap the card's typeset `depth = c span^p` for a machine-rendered version
+of the source. `apply` asks first whether the
 text is the text WE seeded -- a comparison that needs no calibration and is made
 on the parsed shape, so re-indenting is not an edit either. `mew_lawlang.
 is_shipped` is the second opinion behind it, not the first, because it re-folds
@@ -57,15 +57,12 @@ equation on the page names (`stable_window`, the retired
 
 **The panel body holds ONE line of prose.** Everything else -- the law's physics
 note, the open-source stance, what Apply and Check do -- is in the header's info
-dot. The body used to print four paragraphs, on a page where the card above had
-already spent three of its own; nine cards of that is what made the Physics page
-unreadable. The dot is one click and holds as much as it likes.
+dot, because nine cards of paragraphs make the Physics page unreadable.
 
-The guard-laden original is NOT shown. It was, in a collapsed disclosure, for
-about an hour; the reaction was "I will never want the full shipped law as a
-visible box". A hook that is off is reachable by fitting its exponent on the
-card, at which point the fold puts its term back in the box on its own -- which
-is the same information without a wall of `else 1` beside the law.
+The guard-laden original is NOT shown. A hook that is off is reachable by
+fitting its exponent on the card, at which point the fold puts its term back in
+the box on its own -- the same information without a wall of `else 1` beside the
+law.
 
 That fold is against the calibration AS IT STANDS, so the box re-seeds every
 time it becomes readable: on the disclosure's own open callback (it is born
@@ -114,7 +111,7 @@ class _ThemedText(tk.Text):
     ones it knows about are the worker-log and Moonraker consoles, which are
     always dark by design. This one is a FIELD the user types into, so it has to
     take the palette itself; without that it renders as white paper on a dark
-    page, which is what the first version of this panel did."""
+    page."""
 
     def __init__(self, parent, **kw):
         super().__init__(parent, **kw)
@@ -330,14 +327,9 @@ def _probe(app, key):
 # --------------------------------------------------------------------------- #
 # the vocabulary table -- ONE table, IDENTICAL on every card
 # --------------------------------------------------------------------------- #
-# Every card used to print its own list: `spec.args` plus the process values. So
-# the Material card offered `eta` and the Fiber-diameter card did not, although
-# both laws are evaluated by the same engine at the same operating point. The
-# difference was real -- `eta` was not one of the diameter law's arguments -- but
-# it was a difference in PLUMBING, and reading it off two cards it looked like a
-# statement about the physics. `MEWModel._law_scope` now derives the quantities a
-# law is not handed, so the list is the same everywhere and the table is what
-# says so.
+# `MEWModel._law_scope` derives the quantities a law is not handed, so every law
+# can use every name, and a list that differed between two cards would read as a
+# statement about the physics.
 #
 # It is a table of VALUES, not a glossary. The number beside the name is what
 # that name evaluates to at the rig as the fields currently read it, which is the
@@ -471,15 +463,11 @@ def build(app, parent, key, strip=None, shipped_markup=None, named=False,
     if not _HAVE or key not in mew_lawlang.LAWS:
         return None
     spec = mew_lawlang.LAWS[key]
-    header = "Try a different form"
+    header = "Custom law"
     if named and spec.symbol:
         header += " for %s" % _SYMBOL_TEXT.get(spec.symbol, spec.symbol)
-    # EVERYTHING that is not a control lives in the info dot. The panel used to
-    # print four paragraphs above the box -- the result, the arguments, the
-    # law's physics note and the open-source stance -- on a page where the card
-    # above had already spent three paragraphs of its own. Nine cards of that is
-    # what made the Physics page unreadable. The dot is one click and holds as
-    # much as it likes; the body holds one line and the controls.
+    # EVERYTHING that is not a control lives in the info dot, which holds as much
+    # as it likes; the body holds one line and the controls.
     disc = gui_widgets.Disclosure(
         parent, header, open=False,
         info=("Replace the default law with your own expression, using the "
@@ -493,7 +481,7 @@ def build(app, parent, key, strip=None, shipped_markup=None, named=False,
               "The box starts from the law as it runs at your calibration: the "
               "default form without the terms you have not fitted, so it reads "
               "like the equation above it, in the same letters. Fit a term on "
-              "the card and it reappears here. Applying the text unchanged "
+              "this page and it reappears here. Applying the text unchanged "
               "does nothing.\n\n"
               "Nothing reaches the model until you press Apply. Check compiles "
               "the expression and evaluates it at your current process "
@@ -598,7 +586,7 @@ def build(app, parent, key, strip=None, shipped_markup=None, named=False,
             line.destroy()
             if rec in entries:
                 entries.remove(rec)
-        ttk.Button(line, text="✕", width=3, command=drop).pack(
+        ttk.Button(line, text="Remove", command=drop).pack(
             side="left", padx=(gui_fonts.SP["s"], 0))
         entries.append(rec)
         return rec
@@ -661,13 +649,13 @@ def build(app, parent, key, strip=None, shipped_markup=None, named=False,
             fn = probe._law(key)
             value = fn(probe._law_scope(key, **args))
         except mew_lawlang.LawError as exc:
-            verdict.configure(text="✕  %s" % exc)
+            verdict.configure(text="Not valid: %s" % exc)
             return None
         at = ", ".join("%s = %s" % (k, mew_calibration.fmt_value(v))
                        for k, v in sorted(args.items()))
         if not quiet:
             verdict.configure(
-                text="✓  %s = %s\n     at %s"
+                text="%s = %s\nat %s"
                      % (spec.result, mew_calibration.fmt_value(value), at))
         return src
 
@@ -717,10 +705,8 @@ def build(app, parent, key, strip=None, shipped_markup=None, named=False,
             # Say WHICH of the two things happened. "law applied" after an
             # untouched Apply reads as "I have just changed your physics",
             # which is the opposite of what was stored.
-            app.status.set("%s: %s" % (
-                spec.title,
-                "your own law is now in use." if override
-                else "unchanged. The default law still runs."))
+            app.status.set("%s: %s" % (spec.title, "custom law in use" if override
+                                   else "default law in use"))
 
     def reset():
         seed(force=True)
@@ -758,5 +744,5 @@ def summary(app, key):
     if not src:
         return "default law"
     n = len(law_consts(app, key))
-    return "your own law" + (" · %d coefficient%s" % (n, "" if n == 1 else "s")
+    return "your own law" + (", %d coefficient%s" % (n, "" if n == 1 else "s")
                              if n else "")

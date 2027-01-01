@@ -1,7 +1,6 @@
-"""Slice 2 of `20260911-132550-arbitrary-collector-surfaces` (`docs/specs/` in
-the ops repo): `_SegIndex` stops binning a doubly-curved collector's contacts
-by the `(u, v)` chart and bins by the point's own WORLD footprint instead
-(`gcode_to_fibers._footprint_frame`), and `_SegIndex.rest_heights` measures the
+"""`_SegIndex` bins a doubly-curved collector's contacts by the point's own
+WORLD footprint (`gcode_to_fibers._footprint_frame`), not by the `(u, v)` chart,
+and `_SegIndex.rest_heights` measures the
 exact WORLD distance to each candidate rather than a chart offset
 (`_world_aug_array`).
 
@@ -16,9 +15,8 @@ share its machinery.
 THE RED CONTROL (`test_the_seam_is_missed_without_a_frame`) mirrors
 `test_mandrel_seam.py`'s pattern for a cylinder: a design wrapping most of the
 LOCAL period at its own `u` is found across the seam by the frame-enabled
-index and missed by the historical raw-chart one, which is the failure
-`RevolutionFrame.period_v` being `None` off a cylinder (no scalar to ghost by)
-leaves unfixed without this slice.
+index and missed by the raw-chart one, because
+`RevolutionFrame.period_v` is `None` off a cylinder (no scalar to ghost by).
 """
 
 import os as _os, sys as _sys
@@ -188,12 +186,10 @@ def test_the_seam_is_missed_without_a_frame():
     """RED CONTROL. A fibre wrapping to within a hair of a full LOCAL
     revolution at its own `u` (`RevolutionFrame.period_v_at`, which varies
     with `u` -- `period_v` itself is None off a cylinder, so there is no
-    single period for the historical index to ghost by even if it tried).
+    single period for a raw-chart index to ghost by).
 
-    The historical raw-chart index (`frame=None`, exactly what
-    `_SagState` built before this slice) must MISS the wrap-around contact --
-    proving the defect existed -- and the frame-enabled index must find it,
-    proving the fix. Both run on the IDENTICAL geometry."""
+    The raw-chart index (`frame=None`) must MISS the wrap-around contact and the
+    frame-enabled index must find it. Both run on the IDENTICAL geometry."""
     u_mid = 3.0
     per = abs(DOME.period_v_at(u_mid))
     eps = 0.001
@@ -245,9 +241,8 @@ def test_a_point_far_around_is_still_far():
 def test_apply_sag_completes_for_an_apex_centred_design():
     """`apply_sag` -- the batch driver `_SagState`'s callers use -- must
     complete, with no exception, on a two-layer design that passes through the
-    near-apex band, and produce finite output. This is the 'whole file ->
-    fibres -> STL chain completes' bar in the spec's Slice 2 read literally at
-    the solver level (the file/STL plumbing is `main`'s, untouched here)."""
+    near-apex band, and produce finite output (the file/STL plumbing is
+    `main`'s)."""
     lower = _fiber_world(0.02, 1.5, 0.0, 0.0, 0.0, n=80)
     upper = _fiber_world(0.02, 1.5, 0.0, 0.4, DIAM, n=80)
     try:
@@ -307,9 +302,8 @@ def test_self_pairs_across_the_seam_are_folded():
 
 
 def test_self_contact_does_not_widen_k_by_the_chart_overstatement():
-    """RED/GREEN, the fix of 2026-09-12: a design that
-    self-crosses close to the pole used to blow `_self_contact_pairs`'s
-    candidate-search radius `kq` up by the RAW CHART's overstatement even
+    """A design that self-crosses close to the pole must not blow
+    `_self_contact_pairs`'s candidate-search radius `kq` up by the RAW CHART's overstatement even
     though candidates there are already found by WORLD footprint -- and that
     overstatement is UNBOUNDED approaching the pole, not merely large. Measured
     on the merged `collector-surfaces`: k reached ~5462 and a 9.49 TiB
@@ -325,9 +319,8 @@ def test_self_contact_does_not_widen_k_by_the_chart_overstatement():
     local_of = gf._local_chart(DOME)
     local = local_of(0.0)
 
-    # RED: the historical formula (`_self_contact_pairs` before this fix),
-    # reconstructed by hand off the SAME overstatement this design actually
-    # produces -- not re-run, since the buggy branch no longer exists to call.
+    # RED: the overstated formula, reconstructed by hand off the SAME
+    # overstatement this design actually produces.
     abc = tuple(np.broadcast_to(
         np.atleast_1d(np.asarray(m, dtype=np.float64)), base[:, 0].shape)
         for m in local(base[:, 0], base[:, 1]))
@@ -463,9 +456,8 @@ def test_CTL_the_flattened_chords_really_track_the_surface():
 
     EACH PIECE'S CHART SPAN COMES BACK FROM ITS OWN WORLD ENDS, via
     `from_world`. The pieces are returned level by level, not in path order,
-    and they are not all the same length -- an earlier version of this case
-    assumed they tiled the segment evenly and reported 6.4 mm of error that was
-    entirely its own bookkeeping.
+    and they are not all the same length, so a case that assumes they tile the
+    segment evenly measures its own bookkeeping.
     """
     idx = gf._SegIndex(CELL, frame=DOME)
     u0, v0, u1, v1 = (np.array([0.5]), np.array([-1.0]),

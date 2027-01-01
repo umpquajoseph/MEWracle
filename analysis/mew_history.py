@@ -24,6 +24,7 @@ import json
 import os
 import secrets
 import shutil
+from xml.sax.saxutils import escape
 
 # The four preset kinds, in display order, with a human heading for each.
 PARAM_GROUPS = ("scaffold", "machine", "calibration", "sweep")
@@ -78,6 +79,10 @@ HEADLINE_UNITS = {
     "s.diameter": ("fiber_d", "mm"),
 }
 
+# How the stored delivery mode reads on Setup (gui_calibration.DELIVERY_MODES).
+_DELIVERY_WORDS = {"pressure": "Pressure", "speed": "Filament rate",
+                   "e": "Per line (E)"}
+
 # Angles, in degrees (direction page §5). The layer rotation is stored as text
 # with its pattern name, "90 (square)", so the sign goes after the number.
 DEGREE_KEYS = frozenset({"s.rotation"})
@@ -88,6 +93,8 @@ def _with_unit(key, v):
     chose on the Settings panel, with that unit. Non-numbers pass through."""
     quantity, unit = HEADLINE_UNITS.get(key, (None, ""))
     text = _fmt(v)
+    if key == "cal.feed_mode":
+        return _DELIVERY_WORDS.get(text, text)
     if key in DEGREE_KEYS:
         # stored humanised ("90 (square)"), so the unit goes after its number
         return re.sub(r"^(-?\d+(?:\.\d+)?)(?![\d.°])", r"\g<1>°", text, count=1)
@@ -150,8 +157,11 @@ def _flat_params(record):
 
 def headline_rows(record):
     """The curated headline parameters as [(section, [(label, value)])], skipping
-    any section whose keys are all absent."""
+    any section whose keys are all absent, and the feeder rate of a pressure-fed
+    run, which has no feeder."""
     flat = _flat_params(record)
+    if flat.get("cal.feed_mode") == "pressure":
+        flat.pop("cal.feed_setting", None)
     out = []
     for section, keys in HEADLINE_SECTIONS:
         rows = [(label, _with_unit(key, flat[key]))
@@ -583,14 +593,15 @@ def export_run_csv(record, out_path):
             w.writerow(["notes", "note", record["note"]])
 
 
-_STATUS_WORDS = {"ok": "Done", "failed": "Failed", "cancelled": "Cancelled"}
+_STATUS_WORDS = {"ok": "Done", "failed": "Failed", "cancelled": "Cancelled",
+                 "manual": ""}      # added by hand: only what was typed
 
 # what made the run, in the words of the top row; older records carry only
 # `mode` (the run() dispatch word), which cannot tell the G-code window from
 # the Scaffold designer -- both build through "scaffold"
-_SOURCE_WORDS = {"gcode_window": "G-code window",
+_SOURCE_WORDS = {"gcode_window": "Design",
                  "scaffold": "Scaffold designer",
-                 "gcode": "G-code window",
+                 "gcode": "Design",
                  "calibration": "Calibrate",
                  "manual": "Added by hand"}
 _COLLECTOR_WORDS = {"plate": "plate", "mandrel": "mandrel"}
@@ -614,7 +625,7 @@ def _result(record):
 
 
 def mode_label(record):
-    """Where a run came from, as a person reads it: "G-code window, mandrel".
+    """Where a run came from, as a person reads it: "Design, mandrel".
     A record from before `source` existed falls back to its `mode` word."""
     src = record.get("source") or record.get("mode", "")
     words = _SOURCE_WORDS.get(src, src)
@@ -639,7 +650,7 @@ def _param_table_style():
 
 def build_run_sheet_pdf(record, out_path, thumb_path=None):
     """Render a compact 1-2 page run sheet: the scaffold THUMBNAIL at the top (only
-    when one exists -- i.e. the run generated a scaffold), a one-line header, the
+    when one exists -- i.e. the run generated a scaffold), what the run was, the
     curated HEADLINE parameters (process + geometry), and the note. The full
     parameter set is deliberately NOT dumped (that is what Reproduce is for).
     Requires reportlab -- raises RuntimeError with a plain-language hint when it is
@@ -651,7 +662,7 @@ def build_run_sheet_pdf(record, out_path, thumb_path=None):
     # lazy imports: keep reportlab off the app-startup path (see HAS_REPORTLAB)
     from reportlab.lib.pagesizes import LETTER
     from reportlab.lib.units import mm
-    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.platypus import (SimpleDocTemplate, Table, Paragraph, Spacer,
                                      Image)
     styles = getSampleStyleSheet()
@@ -663,29 +674,34 @@ def build_run_sheet_pdf(record, out_path, thumb_path=None):
     if thumb_path and os.path.isfile(thumb_path):
         try:
             flow.append(Image(thumb_path, width=64 * mm, height=64 * mm,
-                              hAlign="CENTER"))
+                              hAlign="LEFT"))
             flow.append(Spacer(1, 3 * mm))
         except Exception:  # noqa: BLE001 -- a bad PNG must not sink the whole sheet
             pass
-    flow.append(Paragraph("MEWracle Run Sheet", styles["Title"]))
-    title = record.get("title") or record.get("id", "run")
-    meta = "  ·  ".join(x for x in (
-        title, record.get("ts", "").replace("T", "  "), mode_label(record),
-        _result(record),
-        ("op: " + record["operator"]) if record.get("operator") else "",
-        ("build " + record["app_version"]) if record.get("app_version") else "",
-    ) if x)
-    flow.append(Paragraph(meta, styles["Normal"]))
-    if record.get("tags"):
-        flow.append(Paragraph("tags: " + ", ".join(record["tags"]), styles["Normal"]))
-    flow.append(Spacer(1, 5 * mm))
+    heading = ParagraphStyle("RunTitle", parent=styles["Title"], alignment=0)
+    when = record.get("ts", "").replace("T", " ")[:16]
+    flow.append(Paragraph(escape(str(record.get("title") or "Run sheet")), heading))
+    about = [(label, val) for label, val in (
+        ("Run", record.get("id", "")),
+        ("Date", when),
+        ("Made in", mode_label(record)),
+        ("Result", _result(record)),
+        ("Operator", record.get("operator", "")),
+        ("Tags", ", ".join(record.get("tags") or ())),
+        ("MEWracle version", record.get("app_version", "")),
+    ) if val]
+    flow.append(Table([[label, str(val)] for label, val in about],
+                      colWidths=[85 * mm, 70 * mm], hAlign="LEFT",
+                      style=_param_table_style()))
+    flow.append(Spacer(1, 3 * mm))
     for section, rows in headline_rows(record):
         flow.append(Paragraph(section, styles["Heading2"]))
         flow.append(Table([[label, val] for label, val in rows],
-                          colWidths=[85 * mm, 70 * mm], style=_param_table_style()))
+                          colWidths=[85 * mm, 70 * mm], hAlign="LEFT",
+                          style=_param_table_style()))
         flow.append(Spacer(1, 3 * mm))
     if record.get("note"):
         flow.append(Paragraph("Notes", styles["Heading2"]))
-        flow.append(Paragraph(record["note"].replace("\n", "<br/>"),
+        flow.append(Paragraph(escape(record["note"]).replace("\n", "<br/>"),
                               styles["BodyText"]))
     doc.build(flow)

@@ -130,7 +130,7 @@ def test_hello_and_frame():
         try:
             hello = c.expect("hello")
             assert hello.get("has_transport") is False, "should have NO transport"
-            # the sidebar readout was removed for machine-live (the page form owns it)
+            # no sidebar readout for machine-live (the page form owns it)
             assert not hello.get("has_readout"), "machine-live should have no readout"
             frame = c.expect("frame", keep={})
             data = c.frame_bytes(frame)

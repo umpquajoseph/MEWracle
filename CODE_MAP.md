@@ -72,7 +72,7 @@ the automatic scripts). `_machine_recipes()` fills `OutputOptions.rig_recipes`
 from the library at every render; the G-code tree shows each as a locked
 `a:rig:i:j` row (kind `"auto"`). There is no second copy: the old
 `machine_gcode_rules` JSON is only imported once (`_automatic_import_legacy`).
-Header placeholders: `mew_gcode.BLOCK_PLACEHOLDERS` (header, end, scripts) vs
+Header placeholders: `mew_gcode.BLOCK_PLACEHOLDERS` (header, footer, scripts) vs
 `RULE_PLACEHOLDERS` (`[[layer]]`, `[[z]]`… scripts only); the Machine card
 previews the real header and flags a name that will not fill.
 `gui/gui_flavor_editor.py` — the ONE flavor editor window, opened from the Machine
@@ -81,7 +81,8 @@ Details in §2.23.
 
 ### Modern UI shell (§2.12)
 `mewracle_gui.py`, `gui/gui_splash.py`, `gui/gui_shell.py`, `gui/gui_home.py`, `gui/gui_fonts.py`, `gui/gui_tips.py`,
-`gui/gui_summary.py`, `gui/gui_tour.py`, `assets/tips/` (the tip pictures and their generator),
+`gui/gui_summary.py`, `gui/gui_tour.py`, `gui/gui_recent.py`, `gui/gui_preset_tiles.py`, `gui/gui_help.py`,
+`engine/recent_designs.py`, `engine/design_picture.py`, `assets/home/` (Home's and the splash's pictures), `assets/tips/` (the tip pictures and their generator),
 `gui/gui_modern_theme.py`, `gui/gui_widgets.py`, `gui/gui_pages.py`, `gui/gui_preview.py`, `engine/preview_sag.py`,
 `gui/gui_viewer_shell.py`, `viewers/viewer_embed.py`, `gui/gui_embed.py`, `viewers/viewer_sidebar_spec.py`,
 `viewers/view_cube.py`, with tests `test_ui_shell.py`, `test_gui_preview.py`, `test_preview_sag.py`,
@@ -127,7 +128,6 @@ verbatim with MEWracle Lite; `engine/preview_sag.py` is not, and the two must no
 ### Core (build-agnostic) modules
 `gui/gui_common.py`, `gui/gui_theme.py`, `machine/machine_model.py`, `machine/machine_setup.py`, `engine/array_travel.py`,
 `engine/gcode_exit.py`, `machine/bed_calibrator.py`, and the geometry/generator tests (`test_machine_model.py`,
-`test_machine_setup.py`,
 `test_build_plate.py`, `test_footprint_shapes.py`, `test_scaffold_gcode.py`,
 `test_layer_rotation.py`, `test_link_loop_sag.py`, `test_vtk_helpers.py`,
 `test_depo_render.py`).
@@ -1487,7 +1487,7 @@ The mesh/output core of `engine/gcode_to_fibers.py` — this section is its home
   live-edit sim re-lays geometry incrementally with no matching per-print sidecar, so the button is hidden there
   (`_build_buttons` gates on `not live_adjust`) and a stray GUI push is ignored (`_apply_deviation` early-returns).
   Colour-key = `stl_viewer._deviation_scalar_bar`.
-- **View section — "Snap top-down" (`_snap_top`):** a camera preset in the sidebar's `"View"` group
+- **View section — "Top view" (`_snap_top`):** a camera preset in the sidebar's `"View"` group
   (`_build_buttons`), the micrograph viewer's snap ported into the unified sim viewer after the viewers merged.
   Points the camera straight down `-Z` (`+Y` up), then reuses `_frame_camera` to re-fit the zoom + clipping on
   the scaffold footprint — so it lands centred and filling the view under the player's parallel projection.
@@ -1990,7 +1990,7 @@ and remains the "developer build" (`gui/gcode_to_fibers_gui.py`, or
 `mewracle_gui.py --classic`); `MEWracle.bat` launches the modern UI.
 
 Since the 2026-07-01 DEEP REDESIGN (U6): **no inner notebooks anywhere in the modern UI**
-— every page is one scrolling surface built from overline section headers + a contiguous
+— every page is one scrolling surface built from section headings + a contiguous
 stack of collapsible `Disclosure` rows; the scaffolds are a numbered, wrapping `PillRail` (a
 selector, not tabs). The classic UI still uses the notebooks.
 
@@ -2000,7 +2000,7 @@ over the whole form pane, so the page reads as a set of swappable modules rather
 long column.
 
 Since **2026-09-16 (U12)** the **Machine & collector** page is a module grid too
-(`gui_pages._build_machine_grid`, two columns), under **the Scaffold designer's own
+(`gui_pages._build_machine_grid`), under **the Scaffold designer's own
 3/4/5-axis toggle — the same `s_collector` variable**, drawn a second time by
 `_finish_machine_page` (it waits for the scaffold page, which creates the var).
 The classic tab's "a rotary stage is installed" tick and kind radios are **not
@@ -2012,25 +2012,23 @@ for a flat print writes a plain 3-axis profile. No persist key moved.
 Since the setup-flow rework it is six cards (G-code was added later), in the
 order a printer is set up, and "Stage rides" is gone (`_ROTARY_ROLE = "bed"`):
 
-| card (key) | 3 axis | 4 axis | 5 axis |
+| Printer section (key) | 3 axis | 4 axis | 5 axis |
 |---|---|---|---|
-| Instructions (`setup`) | the checklist, `_render_setup_tile` `gui/gui_pages.py:1904` | same | same |
-| Machine (`machine`) | `_build_machine_stl_fields` `gui/gui_buildplate.py:567` (travel-range rows built into an ungridded frame: not editable here, still persisted) | + `_build_rotary_holder_hint`, `_build_rotary_mount_fields` (letter) | + `_build_rotary_joint_rows` `:992` (body, letter, turns about) |
-| Calibrate (`calibrate`) | nozzle tip + bed top face, each Pick in 3D… with "Enter by hand" collapsed | tip + mandrel axis | tip + joint 1/2 axis |
-| Collector (`collector`) | `_build_plate_fields` `:347` + `_build_bed_offset_row` `:720`; G-code zero face/corner | `_build_rotary_rod_row` `:1158` + offset; zero along the rod / radially | `_build_rotary_seat_row` `:978`; `_build_rotary_home_row` `:1085` |
-| Presets (`presets`, wide) | unchanged | | |
+| Collector (`collector`, opens first) | `_build_plate_fields` + `_build_bed_offset_row`; G-code zero face/corner | `_build_rotary_rod_row` + offset; zero along the rod / radially | `_build_rotary_seat_row`; `_build_rotary_home_row`, each with its point beside the button (`_pick_readout`) |
+| G-code (`gcode`), G-code header and footer (`blocks`), Automatic commands (`scripts`), Material delivery (`feed`) | same in every mode | | |
+| Motion and limits (`limits`) | process limits, acceleration limits | + the rotary letter, rotary accel | + the rotary limits |
+| Printer model (`machine`) | `_build_machine_stl_fields` (travel-range rows built into an ungridded frame: not editable here, still persisted) | holder in the bed slot | + `_build_rotary_joint_rows` (body, letter, turns about) |
+| Alignment (`calibrate`) | nozzle tip + bed top face, each Pick in 3D… | tip + mandrel axis | tip + joint 1/2 axis |
+| Checklist (`setup`) | `_render_setup_tile` | same | same |
+| Presets (`presets`) | the comparison table and every preset button | | |
 
-**Statuses live only in the Instructions checklist.** `machine/machine_setup.py` (no Tk)
-turns the page's vars, keyed by persist key, into four steps of items with one
-state each (`setup_steps` `:101`); `gui_pages._refresh_machine_summaries` `:1986`
-reads it once per coalesced trace and hands it to `_render_setup_tile` (the list,
-each item a `gui_widgets.StatusChip` `:662` coloured by state that opens its card
-and focuses its row via `_setup_go`; one six-symbol key above the list; a
-one-line Optional/Required note under each step) and `_render_setup_statuses`
-(the Calibrate card's bed-face info text). A card's tile summary is
-`card_summary`: the item names, never a status. The exported-Z options moved to
-Scaffold → Export. The acceleration limits (`_build_machine_motion_limits`, once on
-Physics → Visualisation) are back on the Machine card, Rotary accel on 4 axis only.
+`machine/machine_setup.py` (no Tk) turns the page's vars, keyed by persist key,
+into sections of items with one state each (`setup_steps`);
+`gui_pages._refresh_machine_summaries` reads it once per coalesced trace. The
+Checklist shows each state in words (`machine_setup.WORD`), split by what a print
+needs and what only the simulation reads; a name there opens its section and
+focuses its row (`_setup_go`). A section with an unset item says so in the list
+(`not_set`). The exported-Z options moved to Scaffold → Export.
 
 The same section builders are what the classic `_build_buildplate_tab` stacks, so a
 field added to one appears in both UIs. Two things to know: `_collector_register`
@@ -2041,8 +2039,7 @@ fire in the other order. Tests: **`test_machine_grid.py`** (page) + **`test_mach
 (the status engine, headless).
 
 Since **2026-09-15 (U11, Phase 3)** the **Physics** page is the second, at
-**`columns=3`** — there is no preview panel on it, so the whole window width is the
-form pane, and a card's BODY gets that width whatever the column count is. One card
+a section list since 2026-12-31 (above). One section
 per physical LAW rather than per field group, each printing its law **typeset by
 `gui_math`** in a tinted strip above its parameters and carrying its own
 **Calibrate…** jump into that quantity's `calibration_procedures` card:
@@ -2051,14 +2048,13 @@ per physical LAW rather than per field group, each printing its law **typeset by
 |---|---|---|
 | Process parameters | nozzle–collector gap, voltage, pressure, temperature (`gui_sim`) | — |
 | Critical translation speed | `cts_ref` only | `cts` |
-| Material and machine parameters | Nozzle (measured) + Material (melt) + Jet (the Taylor cone switch from `gui_sim._sim_cone_field`, its knee height, the base named as the bore radius), the one card keeping its section headers; typesets eta(T) only | `viscosity`, `activation_energy` |
+| Needle and melt (`material`) | Needle + Melt (with the polymer name) + Drawn jet (the Taylor cone switch from `gui_sim._sim_cone_field`, its knee height, the base named as the bore radius), the one card keeping its section headers; typesets eta(T) only | `viscosity`, `activation_energy` |
 | Jet lag | the six `lag_*`; typesets `lag = H A (1 - eps^-b)` — the PUBLISHED distance form, not a chord angle led by k | `lag3`, `lag4` |
 | Fiber sagging | `sag_coeff` (c), `sag_span_exp` (p) | `sag` |
 | Fiber fusion | the ON/OFF (`gui_sim`) above `fusion_overlap` / wall / clamp | `fusion` |
 | Fiber diameter | NO parameters — BOTH laws (d over Q), the override toggle, the live readout (`gui_sim`) | — |
-| Visualisation | coiling wave + amp/len (the cone moved to the Material card's Jet section) | — |
-| Advanced | the mandrel per-ply switch, Reset (no registry fields — see `_PHYS_RETIRED`) | — |
-| Physics presets | the one WIDE tile, the `calibration` kind's only box | — |
+| Coiling wave | on/off + amp/len (the cone is in Needle and melt) | — |
+| Presets | the comparison table for the `calibration` kind, its buttons, and Reset all physics to defaults. The mandrel per-ply switch is in Jet lag, on 4 axis | — |
 
 The cards' pictures (CTS, Material, Jet lag, Sagging, Fusion, Diameter,
 Visualization, and Process) are 3D renders with dimension lines, one PNG per
@@ -2152,20 +2148,20 @@ still asserts the shared ORDER, which is unchanged).
   mixin stack unchanged. `_open_boot_splash()` runs at IMPORT time, above the heavy
   imports, and only when the file is launched as the app (not imported, not a frozen
   worker relaunch); `main()` then builds on the splash's Tk root.
-- **`gui/gui_splash.py`** `BootSplash` — the boot card (logo, stage text, stepped bar) on
+- **`gui/gui_splash.py`** `BootSplash` — the boot card (a scaffold picture, logo, version, stage text, stepped bar) on
   screen ~0.8 s after launch, where the withdrawn main window takes ~10 s warm. An
   import hook (`_ImportPump`) redraws it during the module imports and is removed before
   the page build, so no full `update()` ever runs mid-build. Stdlib + tkinter only.
 - **`gui/gui_legacy.py`** `_LegacyMixin` — More's **Legacy UI**: the old sidebar over the same pages, for the session. `_gce_text_only` (gui_gcode_editor) puts the CAD page away but for its text; Calibration still opens the CAD window. Guarded by `test_ui_shell.legacy_ui_round_trip`.
 - **`gui/gui_shell.py`** `_ShellMixin` — overrides `_build_widgets`. Since 2026-10-31 **one top
   row** replaced the left sidebar: `NAV_TABS` is Home | Setup (Machine, Physics) | Calibrate |
-  Design (CAD page, Scaffold designer) | Simulation | More (Print history, Machine link, Log).
-  `_build_top_row` draws row 0 (`_nav_row`: wordmark, `_nav_btns`, `_nav_gear`, `_nav_context`,
+  Design (CAD page, Scaffold designer) | Simulation | More (Print history, Printer link, Log).
+  `_build_top_row` draws row 0 (`_nav_row`: `_nav_btns`, `_nav_gear`, `_nav_context`,
   which the CAD page fills with undo, redo, Tutorial and Help) and row 1 (`_nav_strip`, the
   `SegmentedBar` of a two-page tab, hidden on the CAD page). `_finish_top_row` builds
   `_page_frames` / `_page_labels` / `_nav_tab_of` / `_nav_bars` / `_nav_more_menu`, `_nav_open(tab)`
-  opens a tab at its last page, `_nav_refresh` lights it. Off the CAD page the row carries
-  `gui_summary`'s design line. The bar's **Send to printer** sits beside Save g-code and greys
+  opens a tab at its last page, `_nav_refresh` lights it. The title bar names the design
+  ("ring* - MEWracle", `gui_summary`); the bottom row is `gui_status`. The bar's **Send to printer** sits beside Save g-code and greys
   with it (`_SaveGcodeButton.follower`); `send_to_printer` sends the CAD page's own text there
   (`_gce_send`), else the last result, and with no printer connected it opens Machine link.
   `_generate` with no CAD text, off the page, opens Design. The row drives a
@@ -2520,10 +2516,10 @@ still asserts the shared ORDER, which is unchanged).
     ONLY inside `set_hud`, so a viewer with no readout omits it.
   - **Native fullscreen = `gui_viewer_shell.RailChrome`** (a `ViewerChrome` subclass,
     2026-10-04), built by `viewer_embed._build_fs_chrome` from the child's `EmbedChrome`.
-    It draws the EMBEDDED rail's layout in VTK: title + Paused/Playing chip, the readout
-    table card (knob −/+ steppers + Reset), the tabs (`SegmentedBar` look) over one card
-    as tall as the tallest tab, switches for `toggle=` buttons, and the key legend in a
-    card at the bottom (the page keeps it behind its toolbar's Controls popup). The
+    It draws the EMBEDDED rail's layout in VTK, one flat surface: the readout table under
+    bold group headings (knob −/+ steppers + Reset), the tabs (`SegmentedBar` look) over
+    a block as tall as the tallest tab, check boxes for `toggle=` buttons, and the key
+    legend at the bottom (the page keeps it behind the transport bar's Shortcuts). The
     transport roles leave the sidebar for the bottom bar (restart / play / − speed + /
     track / time, the panel's order). Grouping comes from the SAME functions the ttk rail
     uses — `viewer_sidebar_spec.rail_tabs` / `readout_knobs` / `legend_rows` /
@@ -2532,8 +2528,12 @@ still asserts the shared ORDER, which is unchanged).
     both ways in the `native_fs` messages (`tab`). Guard:
     `test_viewer_embed.fullscreen_rail_parity`.
   - **Minimized renderer = ttk.** `gui_embed.ViewerPanel._build_rail` draws the embedded
-    page rail as real ttk widgets from the `hello` spec — wordmark, gated READOUT block,
-    sectioned **`ViewerBtn.TButton`** cards (bordered, centred), footers. Wrapped in the
+    page rail as real ttk widgets from the `hello` spec: the gated readout (one value per
+    row under Print / Process / Jet), the tabs Scene / Analysis / View (+ Micrograph), a
+    check box (`_RailCheck`, which follows the viewer's answer) per `toggle=` button and
+    **`ViewerBtn.TButton`** for the rest, footers. No title and no Paused tag: the play
+    button shows the state. With `rail_tools` Shortcuts and Fullscreen sit on the
+    transport bar, whose icons `_transport_icon` draws. Wrapped in the
     shared `VScrollFrame` (`gui_common`) so a tall rail (the live sim's long key legend)
     SCROLLS instead of clipping — the bar auto-hides when it fits and `_retheme_rail_canvas`
     keeps the scroll canvas the sidebar tone across theme toggles.
@@ -2579,17 +2579,33 @@ still asserts the shared ORDER, which is unchanged).
     viewer** (§2.13) is the reference consumer of the slider/typing controls. Do NOT restyle
     inside the viewer — the two shared renderers own the look; a per-viewer override is the
     thing that breaks the sync.
-- **`gui/gui_home.py`** `_HomeMixin` — the Home page (overhauled 2026-07-21): a guided
-  **"Get started"** path of four `gui_widgets.StepRow`s walking the row (Setup → Calibrate →
-  Design → Simulation) whose recommended step is highlighted live by `_refresh_home` (the
-  first tab not yet opened, "Start here" or "Next", then Simulation "Ready" on a result;
-  every step is always clickable), a compact
-  feature-gated **"More tools"** list (`ActionRow`s: physics, g-code import, the Scaffold
-  designer, Machine link), and a one-line keyboard footer. Deliberately NOT the old
-  sidebar-mirror, preset quick-load strip, prose quick-start, or font-report footer.
-  Under the welcome line, a **"Take the tour"** link (`start_tour`, below).
+- **`gui/gui_home.py`** `_HomeMixin` — the Home page (rebuilt 2026-12-31), a start screen: New
+  design (one `StartButton` per collector) and Open, **Recent** and **Examples** as
+  `DesignTile`s in a `TileRow`, and beside them the printer the next design is made for (what is
+  unset is named there), Setup / Calibrate, and the Help links. `_refresh_home` runs on every
+  visit and rebuilds only what moved (`_home_sig`). It draws; what a tile holds and does is:
+- **`gui/gui_recent.py`** `_RecentMixin` — recent work. Hears every load, save, rename and g-code
+  open through `_preset_load` / `_commit_presets` / `_preset_rename` / `_gce_load_file`, and draws a
+  picture of saved work when its preview lands (`_gce_pv_apply` → `_recent_capture`, on a thread).
+  `home_open(item)`, `home_new(mode)`; New and an example open untied, so Ctrl+S asks for a name.
+  Only the real app keeps the list (`GW_INTERACTIVE`).
+  A picture is stored only while the shared preview holds the open design's own text (`_recent_shown`).
+  A design for another collector loads that collector's default printer first (`gui_presets._preset_load`),
+  and asks if the printer has unsaved changes (`_preset_printer_ok`, as the collector switch does).
+- **`engine/recent_designs.py`** `RecentDesigns` — the list, `<user data>/recent/recent.json` and
+  its PNGs, and the saved designs' pictures in `recent/designs/`, found by `design_stamp` (a hash of
+  the preset's data) so a changed design never shows its old picture. **`engine/design_picture.py`**
+  `render` — a small picture of fiber paths (numpy + PIL, no Tk or VTK), also behind `assets/home/`.
+  Raise `design_picture.STYLE` when the drawing changes.
+- **`gui/gui_preset_tiles.py`** — the Design page's Presets panel (`gui_gcode_panels._gce_panel_presets`):
+  `DesignTiles`, the saved designs as picture tiles on one canvas with Find, Sort, the keyboard and a
+  right-button menu, and `PrinterTable` for the printers. Both stand in for the preset table
+  (`fill_presets`), so the preset buttons run on them unchanged. Pictures are read on a thread and
+  flattened first (`gui_home.picture_face`, `flattened`): Tk takes 130 ms for a see-through one.
+- **`gui/gui_help.py`** `_HelpMixin` — `open_shortcuts` (F1; `SHORTCUTS` is the one list of keys)
+  and `open_about` (version, license, notices, source).
 - **`gui/gui_tour.py`** `_TourMixin` — the guided tour: `STEPS` (page id, anchor resolver,
-  title, text), eight steps along the top row. Each goes to its page, rings its anchor with
+  title, text), seven steps along the top row. Each goes to its page, rings its anchor with
   four borderless windows OUTSIDE it in screen coords (`_tour_ring`; not
   `gui_finder.ring`, whose in-master band landed over card titles on a scrolling grid),
   and places a withdrawn-then-shown callout beside it (`_tour_reposition`, re-run on the
@@ -2607,7 +2623,7 @@ still asserts the shared ORDER, which is unchanged).
   after the worker exits; a 1 s tick (~1.5 ms) compares. Persists nothing. Probe:
   `.../cottonwood/probe_summary.py`.
 - **`gui/gui_fonts.py`** — the Helvetica type ramp as NAMED fonts (`MewBody`/`MewTitle`/
-  `MewSection`/`MewHint`/`MewNav`/`MewOverline`/`MewMono`), family resolved from
+  `MewSection`/`MewHeading`/`MewHint`/`MewNav`/`MewMono`), family resolved from
   Helvetica Neue → Helvetica → the bundled Liberation Sans (`fonts/`, SIL OFL)
   → Arial; why the bundled face must be a hinted .ttf is in its docstring; the 4-px
   spacing scale (`SP`, `PAD` — the modern `self.pad`; classic keeps 6/4 —
@@ -2621,7 +2637,12 @@ still asserts the shared ORDER, which is unchanged).
   `Pill/PillSel.TButton`, `Hairline.TFrame`, `ViewerBtn.TButton` — the viewer rail's
   bordered centred card button). Same `dark_mode` var + `gui_prefs.json` as
   classic; ends by calling `gui_widgets.set_palette`.
-- **`gui/gui_tips.py`** — `Tooltip`/`add_tip`/`info_dot` + the `GLOSSARY` dict (palette-aware
+- **`gui/gui_widgets.py`**, the parts every page is built from: `section_header` (sentence
+  case, bold), `PropertyList` (read-only name / value rows), `facts` (two or three on a line),
+  `Disclosure` (hairline + chevron section; `check_var=` puts the feature's switch in the
+  header), `AutoScrollbar`, `note_box`. A question before something irreversible is
+  `gui_run._confirm(title, text, verb)`, whose button names the action.
+- **`gui/gui_tips.py`** — `Tooltip`/`add_tip`/`info_dot` (a drawn "i") + the `GLOSSARY` dict (palette-aware
   via `set_tip_palette`). **Pictures in tips:** `pic(name, text)` returns a `TipText` (a
   str naming `assets/tips/<name>.png`); the hover tip and the ⓘ popup draw it above the
   words (`tip_image` caches one PhotoImage per interpreter). The PNGs are rendered from
@@ -3015,7 +3036,7 @@ preset carrying `kind="lag"` degrades to the CTS sweep rather than crashing.
 - **Shared print cards per tab** (2026-09-25): `calibration_procedures.Procedure.
   shared_cards` lists the shared sections a tab shows; `gui_calibration.
   _cal_show_shared` hides the rest. The two mandrel tabs take `MANDREL_CARDS` (no
-  Plate & feed limit, Stabilization scaffold or Target slide).
+  Plate and speed limit, Stabilization scaffold or Target slide).
 - **MANDREL-ONLY CALIBRATION** (2026-09-25). A mandrel Apply never touches the flat
   profile: the lag tab writes `m_lag_axial/_circ/_speed`, CTS (4-axis) `m_cts`
   (`gui_mandrel._MANDREL_CAL_VARS`, folded into a 4-axis run's profile by
@@ -3095,7 +3116,7 @@ preset carrying `kind="lag"` degrades to the CTS sweep rather than crashing.
   `test_circle_sweep.py` (28) + `test_mew_sweeps.py`.
 - **`gui/gui_sweeps.py`** — `_SweepsMixin` (the print ENGINE + the field builders the
   cards mount: `_sw_build_protocol` (cts / circle knobs), `_sw_add_print_cards`
-  (Plate & feed limit incl. machine max-feed, the Stabilization scaffold card,
+  (Plate and speed limit incl. machine max-feed, the Stabilization scaffold card,
   the Export card = CSV opt-in + the designer's file options + Target slide
   pager, and the Quality card), `_sw_add_presets_card`,
   `_sw_build_warnings` (the red readout under the grid), and every generator
@@ -3171,9 +3192,9 @@ place is its `start_x/y` field on the Scaffold designer and the Move tool on the
 ### 2.17 Print History page
 
 - **What:** a lab-notebook layer. Every Generate is auto-recorded; the good runs
-  get promoted into a curated saved log; a run opens a **detail sheet** (double-click
-  / Preview) showing its thumbnail + **headline** parameters + notes; it reproduces
-  (re-arms the fields), diffs against another, is edited (saved runs), and exports as
+  get promoted into a curated saved log; the selected run's thumbnail, **headline**
+  parameters and notes show in the pane beside the table; it reproduces (**Load
+  settings** re-arms the fields), diffs against another, is edited (saved runs), and exports as
   a compact CSV or **1-2 page PDF run sheet**.
 - **`analysis/mew_history.py`** — the headless engine (NO Tk/VTK), unit-tested by
   `test_mew_history.py` (29). `HistoryStore(base_dir)` over a git-ignored
@@ -3187,7 +3208,7 @@ place is its `start_x/y` field on the Scaffold designer and the Move tool on the
   `thumbs/<id>.png` (kept even past prune — a saved run may still reference it). **`HEADLINE_SECTIONS`** is the
   curated set that reaches a sheet (Process: speed/CTS/pressure/voltage/gap/temp/
   **humidity**/nozzle; Scaffold geometry: layers/W/H/fibre-diam/rotation) — `headline_rows(rec)`
-  pulls them across all groups; `set_param(rec,key,val,add_if_missing=False)` edits one (the full 400+
+  pulls them across all groups (no feeder rate on a pressure-fed run); `set_param(rec,key,val,add_if_missing=False)` edits one (the full 400+
   snapshot stays for Reproduce and is NEVER dumped to a sheet). **`MANUAL_HEADLINE_KEYS`**
   ({`env.humidity`}) are headline keys with NO capture field — manual lab annotations
   (blank on every auto-recorded run); the edit dialog (saved-log runs) always offers
@@ -3195,7 +3216,8 @@ place is its `start_x/y` field on the Scaffold designer and the Move tool on the
   group. `diff_runs(a,b)` →
   `{changed/added/removed}` over the four `PARAM_GROUPS` (full, not headline).
   `export_run_csv` (stdlib, headline+meta+note) + `build_run_sheet_pdf` (OPTIONAL
-  reportlab; thumbnail at TOP only if it exists, then headline tables + note;
+  reportlab; thumbnail at TOP only if it exists, then the run's title, a table of
+  what the run was, the headline tables + note;
   `HAS_REPORTLAB` guard raises a plain-language `RuntimeError` when absent — the
   GUI greys the button). **`new_manual_record(params,title,mode,result,note,now)`**
   builds a MANUAL run record (same shape a captured run has, `mode="manual"`,
@@ -3224,39 +3246,21 @@ place is its `start_x/y` field on the Scaffold designer and the Move tool on the
   column, renaming `status`) shows the user's edited value or the auto
   ok/failed/cancelled. **Reproduce** = `_apply_preset_for_kind`
   per kind (the preset-load path — `_loading_preset` muting + per-kind re-sync come
-  free). The tab: a segmented **History ⇄ Saved log** toggle over two STACKED tree
-  frames — **NOT an inner ttk.Notebook** (`test_ui_shell.no_inner_notebooks` forbids
-  any notebook but `self.nb`) — a lean list bar (**New** / Preview / Reproduce /
-  Diff (2) / Save to log… / Delete / Refresh) and NO side preview panel, plus a
-  top-bar **Auto-record new prints** checkbox beside the view toggle. The **Saved-log
-  view is split in half vertically** (`_hist_make_saved_pane`, `uniform` grid rows —
-  History view stays a plain full list): the runs list on top, a **time-series graph
-  panel** below (`_hist_build_graph_panel`) — a Process-variable dropdown
-  (`mew_history.process_headline_keys`) + **Graph** button over an embedded figure.
-  `_hist_graph_selected` pulls `mew_history.series_points(selected, key)` (→
-  time-sorted run-identified points — `{t,v,id,title}`, blank/non-numeric/undateable
-  runs skipped; `series_for_key` is the `(t,v)` projection) into
-  `analysis_plots.history_series_figure`, embedded via `FigureCanvasTkAgg` (the
-  optional-matplotlib plumbing — `_HAVE_MPL_TK`; absent → a hint, list
-  still works). **Click a point** → `_hist_graph_click` finds the nearest point by
-  pixel distance and names its run (on-plot callout + status line). The saved view has
-  a visible **"Sort by" dropdown** above the list (`_HIST_SORT_MODES` →
-  `_hist_apply_saved_sort`: Most recent / Oldest first / Title / Result; default
-  most-recent, re-applied on every `_hist_refresh`); the runs trees ALSO have
-  click-to-sort column headers (`_hist_sort_column`, toggles asc/desc). **New**
-  (`_hist_new_manual`) opens an all-optional manual-entry dialog (title/mode/result/
-  note + the headline params); `_hist_create_manual` drops blanks, distributes the
-  params into the four `PARAM_GROUPS` via `_hist_group_params` (the app's own
-  `_keys_for_kind` ownership, scaffold catch-all fallback), appends, and selects the
-  new row. The checkbox gates `_history_on_run_start` (off → no `_pending_history`,
-  so finish is a clean no-op) and persists via the store's `config.json`. **Delete**
-  works on the SHOWING list — `delete_run` for unlogged history, `delete_saved` for
-  the log. Double-click (or Preview) opens
-  `_hist_open_detail` — a scrolled sheet (thumbnail + headline params + notes) whose
-  own bar carries **Edit** / Reproduce / Export CSV / Export PDF.
-  **Edit** applies to SAVED runs only (`_hist_edit` → `update_saved`; on a
-  broad-history run it offers to promote first) and edits the note/tags/operator +
-  the headline values. In-tab/in-dialog buttons are correct here (a Results page) — the shared-bottom-bar rule binds only Generate pages.
+  free). The page (rebuilt 2026-12-31): **Record every
+  Generate** in the header, a toolbar over a **sortable table** (All runs / Saved, Load
+  settings = Reproduce, Compare, Save run, Delete, Add print; `_hist_new_tree`,
+  `_hist_sort_column`) and the selected run's **details pane** beside it
+  (`_hist_build_details` / `_hist_show_details`: picture, headline parameters, notes, Edit,
+  Export). Right-click gives the same verbs (`_hist_menu`). The two tables are STACKED
+  frames, **NOT an inner ttk.Notebook** (`test_ui_shell` forbids any but `self.nb`).
+  **Saved** has a time-series graph under its table (`_hist_build_graph_panel` →
+  `mew_history.series_points` → `analysis_plots.history_series_figure`, embedded by
+  `FigureCanvasTkAgg`; without matplotlib a hint shows and the table still works; a click
+  names the nearest point's run). Add print, Edit and Save run share one form
+  (`_hist_form`); Add print is `_hist_create_manual` (drops blanks, groups the params by
+  `_hist_group_params`). **Compare** (two rows) lists what differs. Record off → no
+  `_pending_history`, so finish is a no-op; it persists in the store's `config.json`.
+  Delete works on the table that shows (`delete_run` / `delete_saved`).
 - **Thumbnail** rides a physics-free `stl_viewer.render_thumbnail` + `--thumbnail`
   CLI (shared file — offscreen fibres-only render, camera along the ViewCube
   front-face top-right corner `(1,-1,1)`; `test_thumbnail.py`).
@@ -3464,7 +3468,7 @@ entry under the top row's **More** menu.
 - **Wiring** (mirrors §2.15/§2.16): `mewracle_gui` MRO adds `_MachineLinkMixin`;
   `gui_shell` registers the page in the **Print** section via the tab-count-delta trick
   (like Print history) and joins `_noninput_frames`; `gui_embed` supplies the `machine` panel
-  role via `_make_embed_panel`; `gui_home` "More tools" card.
+  role via `_make_embed_panel`; Home links to it no longer (More does).
   **No persist-map keys** — host/port/api-key live in a per-user `machine_link_prefs.json`
   (the `gui_prefs.json` pattern, gitignored), so `test_ui_shell`'s persist-parity guard
   is UNCHANGED (only its embed-panel enumeration grew `{unified}` → `{unified, machine}`).
@@ -3811,19 +3815,20 @@ rests on; that is an open task, together with their **unchecked
 
 ### 2.22 G-code document engine
 
-**Machine G-code card:** `gui_pages._build_machine_grid` places G-code between
-Collector and Presets; `gui_buildplate._build_machine_gcode_fields` owns the
-flavor, comment stripping, start/end blocks, automatic commands and coordinate
-settings. They ride machine presets via `gui_presets._persist_map` and
+**Setup's three g-code sections:** `gui_pages._build_machine_grid` places
+`gcode` (flavor, options, height), `blocks` ("G-code header and footer") and
+`scripts` ("Automatic commands") after Collector;
+`gui_buildplate._build_machine_gcode_fields(parent, blocks, scripts)` fills all
+three. Their settings ride machine presets via `gui_presets._persist_map` and
 `gui_buildplate._machine_persist_keys`. `machine_setup.setup_steps` includes
-the card in Instructions. The default start block and placeholder expansion
+each section in Checklist. The default header and placeholder expansion
 live in `mew_gcode`; current print values come from
 `gui_buildplate._machine_gcode_context`. `Document.render` applies machine
 rules in both export and parse forms and carries a custom flavor to the worker.
 `gui_gcode_changes._gce_library` migrates older automatic recipes and
 `_gce_migrate_custom_line` moves a numbered custom line to the nearest
 structural boundary. The Design tree's Header form holds notes, and the G-code
-window's Hide/Show header button folds the start block in the text view. The one-file
+window's Hide/Show header button folds the header in the text view. The one-file
 strip override starts from the machine setting. Comment metadata stays out
 of band; comments here are for people, not for reconstructing the print.
 
@@ -3970,6 +3975,8 @@ a text glyph). Icons are drawn in code on one 24-unit grid, in the palette's
 `fg` with `st_info` as the one accent, and redrawn on retheme; a new tool
 adds a `_name(p)` function there. `python gui/gui_ribbon_icons.py out.png` draws
 the whole set in both themes.
+`ribbon_group` names a group ABOVE its tools (`_group_caption`), in Design and
+Calibrate alike; every tool packs with `TOOL_PADY`.
 `RibbonFit` keeps the ribbon inside the window: as built where it fits, then
 every tool at its label's width, then the rightmost TOOLS fold, one by one,
 into one More dropdown at the right end (each group's under its caption, the
@@ -3992,6 +3999,17 @@ own saved design it is blank. The print's time, length and volume
 (`gce_stats_var`) are in that bar's tooltip. The Quality panel opens with
 **Build quality** (`gen_render`), which the shell's bottom row no longer shows;
 Generate reads the var on every page.
+
+**One frame for every tool panel (2026-12-31).** A panel, a form or a Calibrate
+card opens under the same title bar: `_gce_host_open(title, about)` draws the
+name, what it acts on in gray (a scaffold, a layer, Calibrate's type through
+`_gce_panel_about`) and a hairline; `_gce_host_button(text, cmd, commit)` puts
+Done, Cancel or Close at its right end, the committing one in
+`Default.TButton`. A panel body therefore has no title or intro of its own. The
+Parameters table and the g-code box carry the same bar. A Calibrate card's notes
+sit on its sections; `CardBox.Card` draws an info mark of its own only for a
+card without any. The picture's corner shows the build's status and is hidden
+when there is none.
 
 **`gui/gui_gcode_changes.py` — the document and its edits** (`mew_gcode.Document`).
 The designer's g-code is the baseline; every change is an EDIT on top, and a
@@ -4226,7 +4244,7 @@ text's flavor, a built-in as the lab's edit of it) / Not a move. `save_gcode_as`
 `_gce_export_gaps`; a gap pauses Save with a notice (Save anyway / Edit
 flavors). Nothing else ever pauses Save.
 
-**Work safety (`gui/gui_gcode_work.py`, `_GcodeWorkMixin`; its docstring is the contract).** Ctrl+S saves the page's design + `gce.document` as a Design preset (first time asks a name; later Overwrite / Save as new / Cancel; built-ins never overwritten); Ctrl+O opens a file; an unsaved prompt (Save / Don't save / Cancel) guards quit, Open file and preset load; autosave (atomic, 4 s, `MEWRACLE_AUTOSAVE_DIR`) with a restore/discard offer at the next launch; page-wide Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z through `_gce_undo` (a design change waiting on typed edits is undone first); job stats (time, fibre length, volume) in the title row, stale-guarded; Ctrl+C / Ctrl+V / Ctrl+K and the tree's right-click menu (no ribbon buttons); a Send tool uploads the exact bytes Save writes. `gui_machine_link` refuses Upload / Upload & start when the page's results are out of date (`_ml_stale_reason`) and offers `_ml_send_page_version`. Dialogs go through `_gw_dialog`, which never blocks when the app is not interactive (`ModernApp.GW_INTERACTIVE`, set only by `main()`). Not undoable: Export option flips, eye visibility, flavor (not probed).
+**Work safety (`gui/gui_gcode_work.py`, `_GcodeWorkMixin`; its docstring is the contract).** Ctrl+S saves the page's design + `gce.document` as a Design preset (first time asks a name; later Overwrite / Save as new / Cancel; built-ins never overwritten); Ctrl+O opens a file; an unsaved prompt (Save / Don't save / Cancel) guards quit, Open file, preset load and the collector switch, which also asks about unsaved printer changes and asks both with the switch back on the collector the person is on (`_collector_mode_chosen`); a design loaded while Design is not showing has no text yet, so its settings are compared until it does (`_gw_await_load`, `_gw_load_edited`); autosave (atomic, 4 s, `MEWRACLE_AUTOSAVE_DIR`) with a restore/discard offer at the next launch; page-wide Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z through `_gce_undo` (a design change waiting on typed edits is undone first); job stats (time, fibre length, volume) in the title row, stale-guarded; Ctrl+C / Ctrl+V / Ctrl+K and the tree's right-click menu (no ribbon buttons); a Send tool uploads the exact bytes Save writes. `gui_machine_link` refuses Upload / Upload & start when the page's results are out of date (`_ml_stale_reason`) and offers `_ml_send_page_version`. Dialogs go through `_gw_dialog`, which never blocks when the app is not interactive (`ModernApp.GW_INTERACTIVE`, set only by `main()`). Not undoable: Export option flips, eye visibility, flavor (not probed).
 
 **Not done:** the preview is a second preview instance, not the designer's (spec §10.1).
 
@@ -4414,7 +4432,8 @@ in short:
   orbit, zoom, pan): `vtk_helpers.aim_camera` moves any 3-D view's camera
   before the picture, in the feed's camera names. Each view lends its own
   parts: its Reset view (`home`: `PreviewPanel.reset_view`,
-  `gcode_player._home_camera`, the STL viewer's opening), its Fit (the
+  `gcode_player._home_camera`, which opens Print's 3D view from
+  `OPENING_DIR_LIVE`, clear of the printer's posts; the STL viewer's opening), its Fit (the
   G-code window's `_view_fit`, else the cube's re-frame), and its ViewCube
   (`view_cube.for_scene`), so a face snaps exactly as a click does. A
   `target` is a point of the print, mapped through the matrix of the actor

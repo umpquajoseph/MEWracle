@@ -12,7 +12,7 @@ which rebuilds it while it is used:
     shader on the picture's actor DISCARDS every fragment outside the window --
     the mechanism `gui_gcode_jet.JetScene` uses for Play, here with a lower
     bound as well. Dragging a slider is therefore two uniforms and a draw. The
-    eyes (`_gce_hidden`) still cut geometry the old way, and the window works
+    eyes (`_gce_hidden`) cut geometry instead, and the window works
     on what is left, so the two combine.
   * COLOUR BY. Scaffold (the page's own colours: today's picture), Layer or
     Speed. Each is one more point array on the same polydata (`mew_layer`,

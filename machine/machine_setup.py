@@ -1,9 +1,10 @@
 """machine_setup.py -- what is set up on the Machine & collector page, and what
 is not. No Tk: the page reads its vars into a plain dict and asks this module.
 
-ONE ANSWER, ONE PLACE. Statuses are shown only in the Instructions tile's
-checklist. The cards and their tile summaries carry none: a tile names what its
-card holds (`card_summary`).
+The page's Checklist section shows every item's status, and the section list
+beside it counts the items that are not set (`not_set`). Both read
+`setup_steps`. See docs/archive/MACHINE_SETUP_PLAN.md s2 for how the items were
+chosen.
 
 `values` is keyed by the page's PERSIST keys (`machine.x_stl`, `rotary.j1_pivot`,
 ...) because those are the stable names every preset already uses. `defaults`
@@ -20,14 +21,14 @@ from collections import namedtuple
 DONE, MISSING, AUTO, DEFAULT, WAITING, OPTIONAL = (
     "done", "missing", "auto", "default", "waiting", "optional")
 
-SYMBOL = {DONE: "✓", MISSING: "✗", AUTO: "!", DEFAULT: "?", WAITING: "–",
-          OPTIONAL: "○"}
-WORD = {DONE: "Done", MISSING: "Missing", AUTO: "Auto", DEFAULT: "Default",
-        WAITING: "Waiting", OPTIONAL: "Optional"}
+#: an item's status in the checklist, in words
+WORD = {DONE: "Set", MISSING: "Not set", AUTO: "Found automatically",
+        DEFAULT: "Default", WAITING: "Needs its STL first", OPTIONAL: "Optional"}
 
-TIP_AUTO = ("Auto-detected. If results look broken in the viewer, try manual "
-            "calibration.")
-TIP_DEFAULT = "Default values loaded. Check they match your setup."
+TIP_AUTO = ("Found automatically from the STL. Pick it by hand if the "
+            "simulation looks wrong.")
+TIP_DEFAULT = ("Still the value MEWracle starts with. Check it matches your "
+               "printer.")
 #: A value that came from a SHIPPED example printer preset is a default too: it
 #: was measured on somebody else's printer, so "Done" would tell a stranger the
 #: lab's numbers are theirs.
@@ -38,14 +39,10 @@ TIP_OPTIONAL = "Optional. Only needed to see your printer in the simulation."
 
 Item = namedtuple("Item", "key label state tip card")
 
-#: The step numbers, in the order the Instructions tile lists them. REQUIRED
-#: BEFORE OPTIONAL: a first print needs the collector and the g-code settings,
-#: and on a plate it does not need the 3-D printer model at all, so the model
-#: and its alignment come after them. Every "(step N)" a hint prints reads
-#: this table, so the numbers cannot drift from the list.
-STEP_NO = {"collector": 1, "gcode": 2, "machine": 3, "calibrate": 4, "save": 5}
-_MODEL_STEP = "(step %d)" % STEP_NO["machine"]
-Step = namedtuple("Step", "key number title state items card")
+#: One section of the page: its key, its title and its items, in the order a
+#: first print needs them. `for_print` is False for the two sections only the
+#: simulation reads.
+Step = namedtuple("Step", "key title state items card for_print")
 
 MODES = ("plate", "mandrel", "surface")
 
@@ -101,7 +98,7 @@ def _pick_item(key, label, values, pkey, prereq, prereq_name, card):
     """A calibrator pick stored whole as one "z,x,y" string."""
     if prereq is not None and not prereq:
         return Item(key, label, WAITING,
-                    "Load the %s STL first %s." % (prereq_name, _MODEL_STEP),
+                    "Load the %s STL first, in Printer model." % prereq_name,
                     card)
     got = _txt(values, pkey)
     ok = len([p for p in got.split(",") if p.strip()]) == 3
@@ -128,9 +125,9 @@ def step_state(items):
 
 def setup_steps(values, mode, defaults=None, file_exists=os.path.isfile,
                 example=None):
-    """The five steps for `mode`, each with its items. Step 5 (Save) has no
-    items and no state. `example` is the field values a shipped example
-    printer preset loaded (None when the loaded preset is the user's own).
+    """The sections for `mode`, each with its items. `example` is the field
+    values a shipped example printer preset loaded (None when the loaded preset
+    is the user's own).
 
     THE PRINTER MODEL IS OPTIONAL IN EVERY MODE. Its STLs and alignment feed
     only the simulation (`_machine_args`, the player's --machine profile); a
@@ -148,8 +145,9 @@ def setup_steps(values, mode, defaults=None, file_exists=os.path.isfile,
     flat = mode == "plate"
     head = _loaded(values, "machine.x_stl", file_exists)
 
-    # -- 1 Machine ------------------------------------------------------- #
+    # -- Printer model ------------------------------------------------------- #
     m = "machine"
+    s0 = []                     # Motion and limits
     s1 = [_file_item("printhead", "Printhead STL", values, "machine.x_stl",
                      mode == "surface", file_exists, m)]
     if mode == "mandrel":
@@ -164,9 +162,10 @@ def setup_steps(values, mode, defaults=None, file_exists=os.path.isfile,
         s1.append(_default_item("kinematics", "How it moves", values, defaults,
                                 _KINEMATICS_KEYS, m))
     if mode == "mandrel":
-        s1.append(Item("letter", "Rotary axis letter",
+        s0.append(Item("letter", "Rotary axis letter",
                        DONE if _txt(values, "rotary.word") else MISSING,
-                       "" if _txt(values, "rotary.word") else TIP_MISSING, m))
+                       "" if _txt(values, "rotary.word") else TIP_MISSING,
+                       "limits"))
     if mode == "surface":
         for n in (1, 2):
             it = _file_item("joint%d" % n, "Joint %d body" % n, values,
@@ -179,13 +178,13 @@ def setup_steps(values, mode, defaults=None, file_exists=os.path.isfile,
                                      "turns about.")
             s1.append(it)
 
-    # -- 2 Calibrate ----------------------------------------------------- #
+    # -- Alignment ----------------------------------------------------- #
     c = "calibrate"
     tip_set = all(_txt(values, "machine.tip_" + a) for a in "xyz")
     if not head:
         surface = mode == "surface"
         s2 = [Item("tip", "Nozzle", WAITING if surface else OPTIONAL,
-                   "Load the printhead STL first %s." % _MODEL_STEP
+                   "Load the printhead STL first, in Printer model."
                    if surface else TIP_OPTIONAL, c)]
     else:
         s2 = [Item("tip", "Nozzle", DONE if tip_set else AUTO,
@@ -217,7 +216,7 @@ def setup_steps(values, mode, defaults=None, file_exists=os.path.isfile,
                 _loaded(values, "rotary.j%d_stl" % n, file_exists),
                 "joint %d body" % n, c))
 
-    # -- 3 Collector ----------------------------------------------------- #
+    # -- Collector ----------------------------------------------------- #
     k = "collector"
 
     def position(label):
@@ -247,58 +246,41 @@ def setup_steps(values, mode, defaults=None, file_exists=os.path.isfile,
 
     s4 = [_default_item("gcode_flavor", "Flavor", values, defaults,
                         ("origin.gcode_flavor",), "gcode"),
-          _default_item("gcode_blocks", "Start and end", values, defaults,
-                        ("origin.gcode_start", "origin.gcode_end"), "gcode"),
+          _default_item("gcode_blocks", "Header and footer", values, defaults,
+                        ("origin.gcode_start", "origin.gcode_end"), "blocks"),
           _default_item("gcode_rules", "Automatic commands", values, defaults,
-                        ("origin.gcode_rules",), "gcode")]
-    return [
-        Step("collector", STEP_NO["collector"], "Collector", step_state(s3),
-             tuple(s3), "collector"),
-        Step("gcode", STEP_NO["gcode"], "G-code", step_state(s4), tuple(s4),
-             "gcode"),
-        Step("machine", STEP_NO["machine"], "Printer model", step_state(s1),
-             tuple(s1), "machine"),
-        Step("calibrate", STEP_NO["calibrate"], "Calibrate",
-             step_state(s2), tuple(s2), "calibrate"),
-        Step("save", STEP_NO["save"], "Save as a preset", None, (), "presets"),
-    ]
+                        ("origin.gcode_rules",), "scripts")]
+    out = [Step("collector", "Collector", step_state(s3), tuple(s3),
+                "collector", True),
+           Step("gcode", "G-code", step_state(s4), tuple(s4), "gcode", True)]
+    if s0:
+        out.append(Step("limits", "Motion and limits", step_state(s0),
+                        tuple(s0), "limits", True))
+    return out + [
+        Step("machine", "Printer model", step_state(s1), tuple(s1), "machine",
+             False),
+        Step("calibrate", "Alignment", step_state(s2), tuple(s2), "calibrate",
+             False)]
 
 
-#: why a "to check" item is flagged, said on the closed Instructions tile
-_CHECK_WHY = {AUTO: "it was found automatically",
-              DEFAULT: "it still has the default values"}
+def not_set(steps, card=None):
+    """The labels of the items that must be set and are not, for one section
+    or (None) the whole page."""
+    return [it.label for st in steps for it in st.items
+            if it.state == MISSING and card in (None, it.card)]
 
 
-def next_action(steps):
-    """One line for the Instructions tile: the first thing still to do, else
-    the first thing to check, else that it is all set.
-
-    Each names the CARD to open, since a step's title is its card's title.
-    A check is a reminder, not a blocker (a Default cannot be approved, only
-    changed), so its line says first that nothing is missing: a newcomer
-    whose plate really is the default one reads that setup is finished."""
-    for st in steps:
-        for it in st.items:
-            if it.state == MISSING:
-                return "To do: “%s” on the %s card (step %d)." % (
-                    it.label, st.title, st.number)
-    for st in steps:
-        for it in st.items:
-            if it.state in _CHECK_WHY:
-                return ("Nothing missing. To check: “%s” on the %s card "
-                        "(step %d), as %s." % (it.label, st.title, st.number,
-                                              _CHECK_WHY[it.state]))
-    return "All set. Save it as a printer preset under Presets (step 5)."
+def to_check(steps):
+    """The labels still holding a default or an automatic answer."""
+    return [it.label for st in steps for it in st.items
+            if it.state in (AUTO, DEFAULT)]
 
 
-def card_summary(steps, card, optional=False):
-    """The tile line for one card: what it holds in this mode, by name. No
-    status -- statuses live only in the Instructions checklist. An `optional`
-    card says so first, so a closed tile tells a newcomer it can be skipped."""
-    text = " · ".join(it.label for st in steps for it in st.items
-                      if it.card == card)
-    return ("Optional · " + text) if optional and text else (
-        "Optional" if optional else text)
+def card_summary(steps, card):
+    """What one section holds in this mode, a line per item with its status:
+    the section's tooltip in the list."""
+    return "\n".join("%s: %s" % (it.label, WORD[it.state].lower())
+                     for st in steps for it in st.items if it.card == card)
 
 
 def item(steps, key):

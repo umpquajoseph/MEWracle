@@ -568,9 +568,8 @@ def chart_seg_accels(chart_pts, metric_pts, frame, max_accel, rotary_accel):
 # firmware keeps the same arithmetic: it divides the norm of the FULL axis
 # vector by F, with the rotary components counted in DEGREES, added in
 # quadrature with millimetres. That norm is not a length and the quotient is not
-# a speed; it is a machine convention, and it is the one Terranova 2024's own
-# files use. Measured on all six of their published
-# files: `|(dX,dY,dZ,dU,dV)| / F` is constant per file to within 1% on 83-99.6%
+# a speed; it is a machine convention, and published five-axis
+# files use it. Measured on six of them: `|(dX,dY,dZ,dU,dV)| / F` is constant per file to within 1% on 83-99.6%
 # of moves (99.999 ms on Fig3D_Wavy.g, 60.000 ms on Fig3B, 499 ms on Fig4H),
 # where the same quotient taken over dXYZ alone scatters with cv 0.78.
 #

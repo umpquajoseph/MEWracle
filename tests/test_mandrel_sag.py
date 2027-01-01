@@ -48,8 +48,7 @@ import mew_tube
 from mew_frame import CylinderFrame, PlanarFrame
 
 # Probe files (g-code, STLs and the .depo caches the converter writes beside
-# them) go to a scratch directory that is removed at exit -- not the repo root,
-# where they sat untracked after every run until 2026-09-01.
+# them) go to a scratch directory that is removed at exit -- not the repo root.
 import atexit
 import os
 import shutil
@@ -78,9 +77,7 @@ DIAM = 0.02
 #: (commanded h = 0) rests its underside on the bare mandrel and its CENTRELINE
 #: stands one radius off it; the spanning fibre, commanded at h = DIAM, rests on
 #: layer 0 at the contact distance -- one full diameter above that centreline.
-#: Every reference height in this file is the seat, never the commanded Z. The
-#: two were the same number until the bed datum was fixed (`bed_at`), which is
-#: why one symbol used to serve both.
+#: Every reference height in this file is the seat, never the commanded Z.
 SEAT = 1.5 * DIAM
 SPAN = 0.15                    # short enough that the droop never reaches the bed
 MULTS = (0.4, 1.0)
@@ -214,10 +211,9 @@ def _tube(radius=1.5, layers=4, angle=45.0, length=12.0):
 def test_a_tube_layer_crosses_itself_only_under_a_period():
     """The lattice is a CIRCUIT crossing itself once v is periodic.
 
-    A circuit, not a parsed layer: since 2026-09-03 the nozzle steps out per
-    PLY, so a path break falls at the half-circuit boundary and one parsed
-    layer is a single fibre family. A single family never crosses itself --
-    that is what makes it a family -- so the two are joined back together
+    A circuit, not a ply: half a circuit is a single fibre family, and a family
+    never crosses itself -- that is what makes it a family -- so the two halves
+    are joined back together
     here. The controls below check both halves of that: the pair crosses, one
     ply alone does not."""
     paths, frame = _tube()
@@ -389,8 +385,7 @@ def test_term_b_is_the_chord_below_the_circle():
 def test_the_span_free_ratio_is_the_plans():
     """Because both terms go as span^2 the ratio is
     span-free, `chord/droop = sin^2(psi)/(8*R*c)` with `c` the droop law's
-    coefficient, depth = c * span^2 (`gf.SAG_COEFF`; until 2026-12-02 the
-    built-in law was SAG_COEFF / diameter). Checked at psi = 90 on more than
+    coefficient, depth = c * span^2 (`gf.SAG_COEFF`). Checked at psi = 90 on more than
     one mandrel, as phase 4's bar (b) asks."""
     c = gf.SAG_COEFF
     rows = []

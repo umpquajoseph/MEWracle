@@ -12,8 +12,7 @@ same two numbers the Curved-collector page sends the generator
 
 THE CLOCK. A move lasts `60 * norm / F` seconds, `norm` being X/Y/Z in mm and
 every rotary word in degrees taken in quadrature -- the vector a controller
-divides `F` by, which `test_five_axis_gcode` confirms against Terranova's own
-files (`mew_kinematics.machine_norm`). `F` is modal. This is the convention
+divides `F` by (`mew_kinematics.machine_norm`). `F` is modal. This is the convention
 the five-axis collector checks use, so the two agree.
 
 RATE of a move is its signed rotary change over its duration. ACCELERATION at

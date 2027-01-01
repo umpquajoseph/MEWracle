@@ -1389,8 +1389,7 @@ class _MachineLinkMixin:
     def _ml_tell(self, msg):
         """An outcome or refusal said while connected. Held, because otherwise
         the next poll (a quarter second later) rewrites the line to
-        "Connected to …" and the user never reads it: an upload that worked
-        was reported to nobody."""
+        "Connected to …" and the user never reads it."""
         self._ml_say(msg, sticky=True)
 
     def _ml_handle_snapshot(self, snap):
@@ -1506,9 +1505,9 @@ class _MachineLinkMixin:
             try:
                 self._ml_recorder.write(snap)
             except (OSError, ValueError) as exc:
-                # the CSV went away (USB stick pulled, disk full). Swallowing
-                # this every tick left the box ticked and the status saying
-                # "Recording" over a trace that had quietly ended.
+                # the CSV went away (USB stick pulled, disk full). Swallowed, the
+                # box would stay ticked and the status would say "Recording"
+                # over a trace that has ended.
                 path = self._ml_recorder.path
                 try:
                     self._ml_stop_record()
@@ -1615,8 +1614,7 @@ class _MachineLinkMixin:
                       or self._ml_last_state == "paused")
             printing = self._ml_last_state == "printing"
             # Klipper's print_stats states with no job to cancel (the fake's
-            # "ready" too). Anything else, unknown included, keeps Cancel live:
-            # reported, Cancel print sat live beside an idle printer.
+            # "ready" too). Anything else, unknown included, keeps Cancel live.
             cancel = self._ml_last_state not in (
                 "standby", "ready", "complete", "cancelled", "error")
         want = (printing and not paused, paused, cancel)

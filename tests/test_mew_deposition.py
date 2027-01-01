@@ -131,8 +131,8 @@ def test_lag_amplitude_scales_the_laid_trail():
     is the guard that goes red on that; do not delete it on the strength of this one.
 
     The scale is expressed against the SHIPPED A rather than as an absolute
-    number, because `lag_amplitude` is Eq.4's amplitude itself (2.8629) and not
-    the multiplier-on-top-of-it it used to be.
+    number, because `lag_amplitude` is Eq.4's amplitude itself (2.8629), not a
+    multiplier on top of it.
 
     Read at 100 mm of a 120 mm pass, not mid-way through 30 mm: a 1.35x lag needs
     1.35x the distance to settle, and at 15 mm it is still 3.2% short of its own
@@ -258,13 +258,11 @@ def test_faster_print_rounds_more():
 
 
 def test_zeta_reaches_no_geometry():
-    """zeta damped the second-order filter the ray step replaced as the placement
-    rule, and the ray step has no damping knob. The argument survives in every
-    signature because the GUI, the Lite registry and `mew_export --zeta` all pass
-    it, so this is what says it is INERT: the laid centreline must be BYTE-identical
-    across the whole range zeta ever took, including the underdamped values that
-    used to whip the corner outward. The filter itself is not deleted --
-    `integrate_contact_path_2nd` is the comparator the swap was measured against."""
+    """zeta is accepted and INERT: the ray step has no damping knob. The argument
+    is in every signature because the GUI, the Lite registry and
+    `mew_export --zeta` all pass it, so the laid centreline must be BYTE-identical
+    across zeta's whole range, the underdamped values included. The filter zeta
+    damps, `integrate_contact_path_2nd`, stays as a comparator."""
     p, t = _l_path(speed=15.0)
     base = _run(p, t, zeta=1.0)[0][0]
     for zeta in (0.3, 0.6, 1.2, 50.0):
@@ -357,7 +355,7 @@ def test_above_cts_is_reshaped_not_coiled():
 def test_coiling_conserves_arc_length():
     """The coil absorbs the surplus delivered length: a straight fibre laid at
     v = eps*CTS deposits arc length ~ commanded/eps (= CTS/v per unit travel).
-    Grounded in arc-length conservation (Brun et al. 2015; Morris et al. 2008)."""
+    Grounded in arc-length conservation ([S27]; [S28])."""
     length = 30.0
     for eps in (0.7, 0.5, 0.3):
         p, t = _straight_at_ratio(eps, length=length)
@@ -384,7 +382,7 @@ def test_slower_print_coils_more():
 def test_coiling_is_rotation_invariant():
     """The coil is isotropic: the same sub-CTS fibre laid along +x and along +y
     deposits the same arc length and the same coil amplitude. This is the direct
-    guard against the 0 deg / 90 deg asymmetry the feature used to show."""
+    guard against a 0 deg / 90 deg asymmetry."""
     px, tx = _straight_at_ratio(0.5, axis="x")
     py, ty = _straight_at_ratio(0.5, axis="y")
     ox, _, ix = _run(px, tx, coil=True)
@@ -595,8 +593,7 @@ def test_travel_aware_transform_stamps_render_travel_meta():
     transform and never forwards it to this converter's argparse). The cache meta
     must stamp render_travel from the travel-aware seam so a consumer that asked for
     render-travel ACCEPTS the cache instead of rejecting it and falling back to the
-    commanded path. Regression for the 'viewer shows commanded not physics' bug: only
-    x_square runs with render-travel on, so it was the only preset affected."""
+    commanded path."""
     import os
     import shutil
     import tempfile
@@ -687,9 +684,9 @@ def _zigzag(n_corners, pitch=1.5, amp=0.7, speed=12.0):
 def test_point_budget_scales_with_corner_count():
     """The per-fibre point budget grows with the corner count, so a flat cap that
     suffices for a short fibre cannot thin a long one into a blocky polygon.
-    Regression for the blocky-loops bug: a big fine-stepover looping scaffold is one
+    A big fine-stepover looping scaffold is one
     fibre with thousands of corners. Quadrupling the corners keeps far more than a
-    fixed cap would -- on the old flat cap both would clip to the same value."""
+    fixed cap would -- on a flat cap both would clip to the same value."""
     flat = 400                                    # below the long fibre's natural grid
     n_small = len(_run(*_zigzag(60), max_points_per_fiber=flat)[0][0])
     n_big = len(_run(*_zigzag(240), max_points_per_fiber=flat)[0][0])
@@ -705,7 +702,7 @@ def test_dense_serpentine_keeps_full_rounding_resolution():
     p, t = _zigzag(2500)
     default = _run(p, t)[0][0]                     # adaptive cap (flat floor 20000)
     uncapped = _run(p, t, max_points_per_fiber=10**9)[0][0]
-    assert len(uncapped) > 20000                   # genuinely past the old flat cap
+    assert len(uncapped) > 20000                   # genuinely past the flat floor
     assert len(default) == len(uncapped)           # adaptive cap did not thin it
 
 
@@ -714,26 +711,26 @@ def test_long_coil_budget_scales_with_coil_length():
     coils more), so the budget must scale with the coil-period count -- not just the
     corner count -- or a long coil is thinned coarse. A near-straight fibre (almost no
     geometry corners) run well below CTS has thousands of coil periods; its grid
-    exceeds the old flat 20000 cap and must be kept (near) full so the loops stay
+    exceeds the flat 20000 floor and must be kept (near) full so the loops stay
     smooth. Pins the mid-print-slowdown case."""
     p, t = _straight(length=900.0, n=400, speed=3.0)   # 3 mm/s << CTS -> coils
     default = _run(p, t, coil=True)[0][0]
     uncapped = _run(p, t, coil=True, max_points_per_fiber=10**9)[0][0]
-    assert len(uncapped) > 20000                   # genuinely past the old flat cap
+    assert len(uncapped) > 20000                   # genuinely past the flat floor
     assert len(default) >= 0.9 * len(uncapped)     # budget scaled to hold the coil grid
 
 
 def test_linking_loop_exit_has_no_straight_span():
     """The reshaped touchdown must curve smoothly out of a linking loop -- no random
-    straight chord across the loop exit (the locked-sim artifact).
+    straight chord across the loop exit.
 
     A linking loop closes on its start vertex heading the SAME way the first pass
     then leaves, so the closure is not a sharp corner and the two long intervals
-    straddling it used to get no refinement -- the catch-up collapsed into one
-    straight chord. The refine window now extends to the NEXT CORNER, so the span
-    stays a normal step WITH OR WITHOUT the loop flag; the same fix kills the
-    equivalent collapse at a turnaround exiting into an angled-layer pass, and
-    `is_loop` is now the redundant special case of it."""
+    straddling it still need refining, or the catch-up collapses into one
+    straight chord. The refine window extends to the NEXT CORNER, so the span
+    stays a normal step WITH OR WITHOUT the loop flag; the same rule covers a
+    turnaround exiting into an angled-layer pass, and
+    `is_loop` is the redundant special case of it."""
     from gcode_to_fibers import loop_entry_flags
 
     model = _model()
@@ -767,8 +764,8 @@ def test_linking_loop_junction_has_no_diameter_bead():
     STRAIGHT through it (the loop's lead-out keeps the previous fibre's heading).
 
     The diameter is BUFFERED over the jet's lag distance (`_buffer_speed`), so a
-    sharp junction does not bead even WITHOUT loop_entry -- it was a ~CTS-clamped
-    +40% spike before the buffer. loop_entry still carries cruise THROUGH the
+    sharp junction does not bead even WITHOUT loop_entry (unbuffered it is a
+    ~CTS-clamped +40% spike). loop_entry still carries cruise THROUGH the
     junction, which the centreline LAG needs because that is not buffered. So the
     junction sits at cruise either way and loop_entry never makes it worse."""
     from gcode_to_fibers import loop_entry_flags
@@ -797,7 +794,7 @@ def test_linking_loop_junction_has_no_diameter_bead():
     d_pinned = float(np.interp(tj, tk0, dk0))      # no loop_entry: buffer still suppresses
     d_through = float(np.interp(tj, tk1, dk1))     # loop_entry: flows through
     # the buffer keeps even the no-loop_entry junction near cruise (a sharp stop barely
-    # transfers to the diameter) -- it was a ~CTS-clamped +40% spike before the buffer
+    # transfers to the diameter); unbuffered it is a ~CTS-clamped +40% spike
     assert d_pinned < cruise * 1.05
     assert abs(d_through - cruise) < 0.02 * cruise  # the through case is at cruise
     assert d_through <= d_pinned + 1e-9             # loop_entry never makes it worse
@@ -812,7 +809,7 @@ def _cts_of(model):
 def test_buffer_suppresses_sharp_corner_bead():
     """The deposited diameter is buffered over the jet's lag distance, so a SHARP 90 deg
     corner -- where the head dips to scv over only tens of um -- barely beads: the jet
-    cannot follow a sub-lag speed change (Hrynevich 2020's diameter 'buffer'). Without
+    cannot follow a sub-lag speed change ([S3]'s diameter 'buffer'). Without
     the buffer the corner would read the CTS-clamped diameter (tens of percent thick);
     with it the bead is a few percent. The buffer LENGTH is the calibrated lag distance
     -- no fitted constant of its own."""
@@ -1140,10 +1137,9 @@ def _dome_paths(frame, layers=1, length=6.0, width=4.0, spacing=0.5,
                 centre=6.0, sample_step=0.5, fd=0.02):
     """The WORLD XYZ paths one dome design projects to, in the collector frame.
 
-    It was the unrolled `(u, v, 0)` chart until R1-2 of the
-    arbitrary-collector task, and that is the currency that changed: a chart
+    World and not the unrolled `(u, v, 0)` chart: a chart
     position is not a position at a dome's pole, where `v = rho*phi` collapses.
-    `mew_deposition` takes world now and converts once, internally, through
+    `mew_deposition` takes world and converts once, internally, through
     `sag_approx.chart_for(frame)`.
     """
     import mew_project
@@ -1167,8 +1163,7 @@ def test_surface_ptimes_delivers_the_commanded_surface_speed():
     if either grew a second definition of surface length this is what would go
     red.
 
-    RED PROOF (world port, 2026-09-16): the chart-arc clock this replaced
-    (`git show cd3c2c0:mew_deposition.py`'s `surface_ptimes`) recovers
+    RED PROOF: a clock on the chart arc recovers
     4.999335-4.999507 mm/s against a commanded 5.000 at 300 mm/min -- red. The
     raw 3D chord is NOT a red injection on this dome: on a sphere a chord is
     perpendicular to the normal at its midpoint foot, so its tangential length
@@ -1245,14 +1240,13 @@ def test_a_dome_reaches_the_curved_placement_and_the_lag_grows_with_speed():
     The deviation is measured in WORLD mm from each laid vertex to the
     commanded polyline, so a refined grid stays comparable to a coarse one.
 
-    RED PROOF, and the FIRST version of this test did not have one -- dropping
-    `frame=` from the transform call left it green, because a flat relay on a
-    chart path still lags and still grows with speed. It only produces the WRONG
-    lag. So the last assert compares the two calls directly: at 900 mm/min (2x
+    RED PROOF: a flat relay on a chart path still lags and still grows with
+    speed; it only produces the WRONG lag. So the last assert compares the framed
+    and unframed calls directly: at 900 mm/min (2x
     this calibration's 7.500 mm/s CTS) the framed relay departs the commanded
     path by 0.0191 mm mean and the unframed one by 0.0278 mm -- a 46%
-    overstatement that no other assert here can see. Re-run under the injection,
-    it is red.
+    overstatement that no other assert here can see. Dropping `frame=` from the
+    transform call turns it red.
     """
     import mew_mandrel
 
@@ -1269,10 +1263,9 @@ def test_a_dome_reaches_the_curved_placement_and_the_lag_grows_with_speed():
         viscosity=model.viscosity(_T))
     assert cts > 0.0
 
-    # `_dome_paths` and the relay both speak world now, so the conversion this
-    # test used to do at every comparison is gone. Kept as a named identity
-    # rather than deleted, because every assert below reads "in WORLD mm" and
-    # that claim should still be visible at the call sites.
+    # `_dome_paths` and the relay both speak world. Kept as a named identity
+    # because every assert below reads "in WORLD mm" and
+    # that claim should be visible at the call sites.
     def world(p):
         return np.asarray(p, dtype=np.float64)
 
@@ -1295,8 +1288,7 @@ def test_a_dome_reaches_the_curved_placement_and_the_lag_grows_with_speed():
             world(np.asarray(out[0], dtype=np.float64)), commanded).mean())
 
     below, mid, fast = sorted(means)
-    # BELOW CTS: NO LAG TO DRAW. It was `== 0.0` while the relay spoke the chart
-    # and this test converted both sides with the same two calls; since R1-2 the
+    # BELOW CTS: NO LAG TO DRAW. The
     # pass-through returns the world path through the chart's round trip, so the
     # residual is that round trip and nothing else -- 2.56e-16 mm on this design,
     # against a 0.02 mm fibre. The band is 1e-12 because that is where a real lag
@@ -1319,7 +1311,7 @@ def test_a_dome_reaches_the_curved_placement_and_the_lag_grows_with_speed():
 
 
 def test_an_apex_centred_design_is_laid_on_the_collector():
-    """The relay at the POLE, which is the case R1-2 exists for.
+    """The relay at the POLE.
 
     `_dome_paths(centre=0.0)` puts the pattern over the axis of revolution,
     where the frame's own `v = rho*phi` divides by a vanishing radius. The claim
@@ -1332,8 +1324,7 @@ def test_an_apex_centred_design_is_laid_on_the_collector():
     behaves like the placement that already worked" is the actual bar and a
     band written down here would not be one.
 
-    RED PROOF, run rather than argued. Feeding the relay the CHART path this
-    fixture used to return (`pp.uv` with h = 0, the pre-R1-2 currency) puts laid
+    RED PROOF: feeding the relay the CHART path (`pp.uv` with h = 0) puts laid
     points 2.44 mm off the collector -- 122 fibre diameters, against the 0.45 mm
     of real jet lag the working 6 mm design shows -- and the approximate drape
     refused the same design outright. Both numbers were
@@ -1380,11 +1371,8 @@ def test_an_apex_centred_design_is_laid_on_the_collector():
 
 
 def test_the_flat_relay_is_untouched_by_the_five_axis_clock():
-    """`frame=None` is still the historical branch, byte for byte.
-
-    The five-axis work must not have reached the plate. This is the local
-    statement of it (the file-level digest in `test_mandrel_placement.py` was
-    removed 2026-10-30).
+    """`frame=None` is the flat branch, byte for byte: the five-axis work must
+    not reach the plate.
     """
     model = _model()
     p, t = _straight()
@@ -1400,19 +1388,13 @@ def test_a_print_at_exactly_cts_does_not_raise():
     return from `_lay_one`.
 
     At exactly CTS the steady lag is zero while `coiling` is still False, so
-    `tau_min` is 0 and `_lay_one` takes its "no motion" pass-through -- which
-    returned a 4-tuple into a 5-tuple unpack and raised `ValueError: not enough
-    values to unpack`. The branch dates from `8d7c21b` and predates the sag /
-    drawn-curve split that added `seed_times`.
+    `tau_min` is 0 and `_lay_one` takes its "no motion" pass-through, which must
+    return as many values as the other branches (`seed_times` included).
 
-    RED PROOF, run before the fix: this raised
-    `ValueError: not enough values to unpack (expected 5, got 4)` at
-    `mew_deposition.py:789`. It is NOT five-axis-specific -- the path below is
-    flat, three-axis, and passes no frame at all. It was found from a curved
-    preview and reproduced here with the collector taken away.
-
-    Both arities are checked, because the `simulate_travel` branch had the same
-    omission one element further along.
+    RED PROOF: `ValueError: not enough values to unpack (expected 5, got 4)`.
+    It is NOT five-axis-specific -- the path below is flat, three-axis, and
+    passes no frame at all. Both arities are checked, because the
+    `simulate_travel` branch returns one element more.
     """
     model = _model()
     pressure, voltage, temperature = _P, _V, _T

@@ -595,7 +595,8 @@ class Panels:
 
     def panel(self, i, title, eq=None, caption=()):
         """Draw panel i's title, equation and caption; return a context whose
-        drawing is centred in the panel's stage."""
+        drawing is centred in the panel's stage. `eq` defines the drawing's
+        symbols. It never repeats the law: the section prints it above."""
         cv, x0 = self.cv, self.x(i)
         _check(heading(cv, x0 + PAD, TITLE_Y, title), title)
         if eq:
@@ -763,10 +764,8 @@ def fig_sag(theme):
     pn = Panels(theme, 3)
     t = pn.t
     r = 0.36
-    sup = (r"$p$", "hint", 7, 0.72)
 
     with pn.panel(0, "Span and depth",
-                  eq=[(r"$depth = c\,\cdot\,span$", "hint"), sup],
                   caption=[
                       [("span", "ink"), (": between the two fibers holding it "
                                          "up", "hint")],
@@ -810,9 +809,7 @@ def fig_sag(theme):
     ch_p = _sag_pair(sc_p, specs_p, r)
     k = min(sc_c.scale_to_fit(300, 110), sc_p.scale_to_fit(300, 110))
 
-    with pn.panel(1, [(bf("c"), "ink"), ("  scales every droop", "ink")],
-                  eq=[(r"$depth = $", "hint"), (bf("c"), "ink"),
-                      (r"$\,\cdot\,span$", "hint"), sup],
+    with pn.panel(1, [(bf("c"), "ink"), ("  scales the sag depth", "ink")],
                   caption=[
                       [(it("c"), "hint"), (" is the depth of a 1 mm span.",
                                            "hint")],
@@ -827,8 +824,6 @@ def fig_sag(theme):
             cv.text((q[0], q[1] + 16), it(lab), size=14, ha="center")
 
     with pn.panel(2, [(bf("p"), "ink"), ("  makes long spans sag more", "ink")],
-                  eq=[(r"$depth = c\,\cdot\,span$", "hint"),
-                      (bf("p"), "ink", 7, 0.72)],
                   caption=[
                       [("Twice the span: depth × 2", "hint"),
                        (r"$p$", "hint", 5, 0.72), (", which is × 4 at ", "hint"),
@@ -867,8 +862,6 @@ def fig_fusion(theme):
     L = 1.1
 
     with pn.panel(0, [("How far a fiber sinks: ", "ink"), (DELTA_BF, "ink")],
-                  eq=[(r"$\Delta = $", "hint"), (bf(r"\varphi"), "ink"),
-                      (r"$\,d$", "hint")],
                   caption=[
                       "Dashed: where it would sit with no fusion.",
                       [(it(r"\varphi"), "hint"),
@@ -923,7 +916,6 @@ def fig_fusion(theme):
                 ha="center", color=t["hint"])
 
     with pn.panel(2, "Two kinds of contact",
-                  eq=[(r"$\varphi \leq \varphi_{max}$", "hint")],
                   caption=[
                       "Junction: two fibers cross at a point.",
                       [("Straight span: fibers lie along each other. It "
@@ -1006,11 +998,6 @@ def fig_lag(theme):
                 ha="center", weight="bold")
 
     with pn.panel(1, "How lag grows with speed",
-                  eq=[(r"$lag = H\,$", "hint"), (bf("A"), "ink"),
-                      (r"$\,(1 - \varepsilon$", "hint"),
-                      (r"$-$", "hint", 7, 0.72), (bf("b"), "ink", 7, 0.72),
-                      (r"$\,)$", "hint"),
-                      (r"$\quad \varepsilon = v\,/\,CTS$", "hint")],
                   caption=[
                       [(bf("A"), "ink"), (": the most lag, as a multiple of the "
                                           "gap.", "hint")],
@@ -1097,10 +1084,8 @@ def fig_diameter(theme):
     t = pn.t
 
     with pn.panel(0, "Flow out of the nozzle",
-                  eq=[(r"$Q = \pi\, r^4\, \Delta P \,/\, (8\, \eta\, L)$",
-                       "hint")],
-                  caption=["Pressure and temperature: Process card.",
-                           "r = D/2, L and η: Material card."]) as cv:
+                  caption=["ΔP and T are in Process parameters.",
+                           "r = D/2, L and η are in Needle and melt."]) as cv:
         sc, g = _bore_scene(t)
         img, proj, _ = sc.render(150, 175)
         P = place(cv, img, proj, 0, 0)
@@ -1115,8 +1100,6 @@ def fig_diameter(theme):
                                             ("  flow", "ink")], size=12)
 
     with pn.panel(1, "Faster stage, thinner fiber",
-                  eq=[(r"$d = $", "hint"), ("√", "hint"),
-                      (r"$(4Q\,/\,\pi\, v)$", "hint")],
                   caption=["Twice the speed spreads the same melt over "
                            "twice the length: the fiber is 1/√2 as thick."]
                   ) as cv:
@@ -1167,9 +1150,6 @@ def fig_material(theme):
         _bore_marks(cv, P, g, t, diameter=True)
 
     with pn.panel(1, "Viscosity and temperature",
-                  eq=[(r"$\eta(T) = \eta_{ref}\, \exp[$", "hint"),
-                      (bf("E_a"), "ink"),
-                      (r"$/R\,(1/T - 1/T_{ref})]$", "hint")],
                   caption=["One measured point anchors the curve.",
                            [(bf("E_a"), "ink"),
                             (" sets how fast the melt thins as it heats.",
@@ -1317,9 +1297,9 @@ def fig_process(theme, feed=False):
              [(it(r"\Delta P"), "ink"), (" pushes the melt out of the "
                                          "nozzle.", "hint")])
     second = ([(it("T"), "ink"), (" melts the filament.", "hint")] if feed
-              else [(it("T"), "ink"), (" sets how runny the melt is.",
+              else [(it("T"), "ink"), (" sets the melt viscosity.",
                                        "hint")])
-    with pn.panel(0, "What you set for each print",
+    with pn.panel(0, "Process parameters",
                   caption=[
                       first,
                       second,

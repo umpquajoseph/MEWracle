@@ -39,7 +39,7 @@ _SHAPE_LBL2VAL = {lbl: val for val, lbl in _SHAPE_CHOICES}
 
 #: Every letter a rotary joint may be spelled with. ISO 6983 names A/B/C for
 #: rotations about X/Y/Z and U/V/W for secondary axes, and a rig's words are a
-#: property of the rig -- Terranova's own files carry U and V -- so nothing here
+#: property of the rig -- [S66]'s own files carry U and V -- so nothing here
 #: may assume A and C. The authority is the same one the parser uses:
 #: `gcode_to_fibers._UNREAD_ROTARY_WORDS` (U, V, B, C) plus A, which that parser
 #: reads by default because a four-axis mandrel file carries it. The literal
@@ -48,7 +48,7 @@ _ROTARY_WORDS = mew_gcode.ROTARY_WORDS
 
 
 _CURVE_QUALITY_TIP = (
-    "How far the DRAWN fiber may sit from the curve it is meant to "
+    "How far the drawn fiber may sit from the curve it is meant to "
     "follow, as a fraction of the fiber's own diameter.\n\n"
     "This is the setting to reach for when curves look blocky or "
     "faceted. It matters most on a mandrel, where nearly every point "
@@ -294,7 +294,7 @@ class _ScaffoldMixin:
         head.pack(side="top", anchor="w")
         if modern:
             # The words are the AXIS COUNT alone. The long collector names plus
-            # a leading "Collector:" wanted about 570 px in a 545 px pane and
+            # a leading "Collector" wanted about 570 px in a 545 px pane and
             # clipped the third label; naming the axes says the same thing in a
             # third of the width, and the page title already says "Scaffold
             # designer", so the caption above the bar was saying nothing the
@@ -303,14 +303,14 @@ class _ScaffoldMixin:
                 head,
                 options=(("plate", "Plate (3-axis)"), ("mandrel", "Mandrel (4-axis)")),
                 variable=self.s_collector,
-                command=self._collector_mode_chosen)
+                command=self._collector_mode_chosen, repeat=False)
             # No caption is drawn in front of the bar (see the note above), so
             # the Ctrl+F finder is given the name to search it by. A searchable
             # name only -- nothing new appears on screen.
             self._collector_bar._finder_label = "Collector"
             self._collector_bar.pack(side="left")
         else:
-            ttk.Label(head, text="Collector:").pack(side="left")
+            ttk.Label(head, text="Collector").pack(side="left")
             ttk.Radiobutton(head, text="Plate — 3-axis", value="plate",
                             variable=self.s_collector,
                             command=self._collector_mode_chosen).pack(
@@ -333,7 +333,7 @@ class _ScaffoldMixin:
                 "cylindrical collector, driven by X plus rotary A moves. It "
                 "has no footprint, no turnaround and no linking loops.\n\n"
                 "Layers, speed, fiber diameter, the sag solver, tube facets, the "
-                "preview color, the export options and the presets are the SAME "
+                "preview color, the export options and the presets are the same "
                 "settings in every mode; only the geometry sections swap.",
                 title="Collector"),
                 "help for the collector mode switch (the page's mode, not a "
@@ -408,7 +408,7 @@ class _ScaffoldMixin:
         cnt = ttk.Frame(frm)
         cnt.grid(row=1, column=0, sticky="w", pady=(0, 4))
         self._collector_register(cnt, "plate")
-        ttk.Label(cnt, text="Number of scaffolds:").pack(side="left")
+        ttk.Label(cnt, text="Number of scaffolds").pack(side="left")
         self.s_count = tk.StringVar(value="1")
         # no upper limit in the design: the bound is the Spinbox's own need
         ttk.Spinbox(cnt, from_=1, to=SCAFFOLD_SPIN_MAX, width=4,
@@ -555,7 +555,7 @@ class _ScaffoldMixin:
             "interpolate arcs (Klipper needs [gcode_arcs]).\n\n"
             "The STL is always a faceted preview polyline (the exact arc only "
             "lives on the printer). With G2/G3 on, the STL re-expands every arc "
-            "at DOUBLE the \"Arc segments\" density, so an arc-mode preview reads "
+            "at double the \"Arc segments\" density, so an arc-mode preview reads "
             "visibly smoother than the equivalent chord-mode one. \"Arc segments\" "
             "still sets the base fidelity in both modes.\n\n"
             "Plate prints only: a tube is written in G1.",
@@ -603,14 +603,14 @@ class _ScaffoldMixin:
         self._wait_temp_var_make()
         F.check(
             "Emit travel (G0) moves as G1", self.s_travel_as_g1,
-            "In the g-code MEWracle SAVES and shows in the g-code tab, every travel "
+            "In the g-code MEWracle saves and shows in the g-code tab, every travel "
             "move is written as a G1 printing move instead of G0. Travels are the "
             "repositioning hops between passes, parts and layers.\n\n"
-            "This changes NOTHING on screen or in the STL: the scaffold, the "
+            "This changes nothing on screen or in the STL: the scaffold, the "
             "preview, the sagged fibers and the simulation are all computed from the "
             "same travels either way. Only the exported text differs. It reflects "
             "that in melt-electrowriting the jet keeps depositing while it travels, "
-            "so a travel is really a printing move. On a printer where G0 is an "
+            "so a travel is a printing move. On a printer where G0 is an "
             "alias of G1 (sticky feedrate) the motion is identical.\n\n"
             "Untick to keep travels as G0 in the exported g-code.")
         conv_tip = (
@@ -619,7 +619,7 @@ class _ScaffoldMixin:
             "GX: bare, as G0, G1 and the G2/G3 turnaround arcs.\n"
             "G0X: zero-padded, as G00, G01, G02, G03. Some controllers "
             "require it.\n\n"
-            "They are the SAME commands, so nothing changes on screen, in the STL "
+            "They are the same commands, so nothing changes on screen, in the STL "
             "or on the printer. Only the exported text differs. This is independent of the "
             "travels-as-G1 box above: with G0X the arcs pad to G02/G03 whether or "
             "not the travels are rewritten.")
@@ -678,7 +678,7 @@ class _ScaffoldMixin:
         exit_tips = (
             "A final travel this far past the nearest plate edge, so "
             "trailing polymer flow misses the scaffold.",
-            "A final travel this far past whichever END of the tube the print "
+            "A final travel this far past whichever end of the tube the print "
             "finishes on, along the mandrel axis, so trailing polymer flow "
             "misses the wall.")
         exit_chk_row = F.check(
@@ -750,7 +750,7 @@ class _ScaffoldMixin:
             "a layer change. You see it in the viewer, whose “Hide travel "
             "fiber” button turns it off there.\n\n"
             "This box decides one thing only: whether that fiber reaches the "
-            "EXPORTED STL. Off (the default), the mesh holds the print alone, so a "
+            "exported STL. Off (the default), the mesh holds the print alone, so a "
             "travel crossing open space does not arrive as a strut in a file you "
             "print, measure or send to someone. Ticked, it is meshed with the rest.\n\n"
             "Either way the travel is real material in the sag solve, and the "
@@ -760,14 +760,14 @@ class _ScaffoldMixin:
             "With Jet lag on (the Physics page), the travel is laid "
             "at the jet's trailing touchdown point. The fiber after it starts "
             "already carrying that lag, in magnitude and direction, instead of "
-            "from rest. That is what really happens, and it matters most where "
+            "from rest. It matters most where "
             "the lag is a large fraction of the feature size.")
         F.check(
             "Render travel (G0) as a G-code line instead of fiber",
             self.s_travel_gcode_line,
             "The simulation always lays the travel as real fiber. Tick this to "
-            "draw the commanded G0 moves as plain g-code lines INSTEAD, which is "
-            "the quickest way to see where the travels actually run without a tube "
+            "draw the commanded G0 moves as plain g-code lines instead, which is "
+            "the quickest way to see where the travels run without a tube "
             "drawn along the same path hiding them.\n\n"
             "The viewer opens that way, and its \u201cShow travel fibers\u201d button "
             "brings the fiber back. You can have either, both or neither "
@@ -850,11 +850,9 @@ class _ScaffoldMixin:
                 "renders at its own fiber diameter.")
         # NO "Sag multiplier" box. The var stays (every saved preset carries
         # `s.sag_mult`, and `--sag-multiplier` is still a worker argument) but it
-        # is pinned at 1 and no longer editable: it scaled `sag_coeff`, a
+        # is pinned at 1 and not editable: it scales `sag_coeff`, a
         # calibrated per-rig coefficient that lives on the Physics page's Fiber
-        # sagging card, from a page the user was not looking at. Two knobs on one
-        # number, and the one shown beside the law was not the one the export
-        # used. Scale the droop by editing c on that card instead.
+        # sagging card. Scale the droop by editing c on that card instead.
         # Sag solver. Combo holds the LABEL (the RENDER_CHOICES idiom);
         # _sag_solver_value maps it back for argv and validation.
         # Approximate by default -- see the note on `sag_mode` in gui_core.py.
@@ -862,7 +860,7 @@ class _ScaffoldMixin:
         self.s_sag_mode_combo = F.combo(
             "Sag solver", self.s_sag_mode,
             [lbl for lbl, _ in SAG_SOLVER_CHOICES],
-            "Which solver computes the deposited fibers' sag for the EXPORTED "
+            "Which solver computes the deposited fibers' sag for the exported "
             "files (the STL, and the geometry the simulation rides).\n\n"
             "Exact: the full contact solve. Every fiber is tested against the "
             "structure below it at half-diameter spacing. This is the reference "
@@ -871,7 +869,7 @@ class _ScaffoldMixin:
             "contacts found analytically between fiber pairs instead of by "
             "sampling. Roughly 5x faster, and its fibers land within a fraction "
             "of a fiber diameter of Exact. Good for iterating.\n\n"
-            "Two things it cannot do, both because it sags at ONE diameter: a "
+            "Two things it cannot do, both because it sags at one diameter: a "
             "multi-scaffold print whose parts differ in fiber diameter is "
             "sagged at the finest one, and with the physics diameter varying "
             "along the fiber (Physics page) the stack height departs from Exact "
@@ -879,7 +877,7 @@ class _ScaffoldMixin:
             "combination runs.\n\n"
             "Off: lay every fiber straight, as commanded. Fastest, and not "
             "physical.\n\n"
-            "This is the EXPORT solver. The live preview on the Scaffold page has "
+            "This is the export solver. The live preview on the Scaffold page has "
             "its own, much faster approximation on its own toggle. Nothing here "
             "changes it.").field
         self.s_sag_mode_combo.bind(
@@ -930,7 +928,7 @@ class _ScaffoldMixin:
             "Mesh detail", self.s_mesh_tol,
             [lbl for lbl, _ in MESH_DETAIL_CHOICES],
             "How finely the deposited centerline is sampled into tube rings for "
-            "the STL. It changes the FILE, never the solve. The simulation and "
+            "the STL. It changes the file, never the solve. The simulation and "
             "the deviation view read the full-resolution "
             "geometry either way.\n\n"
             "The sag solver samples each sagging span for its own contact "
@@ -1225,7 +1223,7 @@ class _ScaffoldMixin:
         wait_temp = self._gcode_wait_temp()
         start, end = (self._machine_blocks() if machine_blocks else ("", ""))
         if machine_blocks and mew_gcode.start_block_waits(start):
-            wait_temp = None  # the start block places the wait itself
+            wait_temp = None  # the header places the wait itself
         return mew_gcode.OutputOptions(
             travel_as_g1=g1, padded=padded, drop_layer_z=drop_z,
             boundaries=tuple(boundaries), wait_temp=wait_temp,
@@ -1575,7 +1573,7 @@ class _ScaffoldMixin:
                    "outline smoothness.",
         "polygon": "A regular polygon with 'Sides' sides, diameter = Width X "
                    "(Length Y tracks it).",
-        "custom": "Draw a CONVEX outline below: click to add a point, drag to "
+        "custom": "Draw a convex outline below: click to add a point, drag to "
                   "move one, switch to Remove to delete. Width X / Length Y "
                   "follow the drawing's bounding box. Concave outlines are not "
                   "supported yet.",
@@ -1629,7 +1627,7 @@ class _ScaffoldMixin:
         hdr.grid(row=0, column=0, sticky="w", pady=(0, 2))
         ttk.Label(hdr, text="X (mm)", width=10).grid(row=0, column=1)
         ttk.Label(hdr, text="Y (mm)", width=10).grid(row=0, column=2)
-        ttk.Button(hdr, text="+ Add point",
+        ttk.Button(hdr, text="Add point",
                    command=lambda vv=v: self._add_shape_row(vv)).grid(
             row=0, column=3, sticky="w", padx=(8, 0))
         table = ttk.Frame(tcol)
@@ -1792,13 +1790,13 @@ class _ScaffoldMixin:
             pvar = tk.StringVar(value=f"{p:g}")
             avar.trace_add("write", lambda *_a, vv=v: self._sync_shape_pattern(vv))
             pvar.trace_add("write", lambda *_a, vv=v: self._sync_shape_pattern(vv))
-            ttk.Label(table, text=f"Pt {i + 1}:").grid(
+            ttk.Label(table, text=f"Point {i + 1}").grid(
                 row=i, column=0, sticky="e", padx=(0, 4), pady=1)
             ttk.Entry(table, textvariable=avar, width=10).grid(
                 row=i, column=1, sticky="w", pady=1, padx=(0, 4))
             ttk.Entry(table, textvariable=pvar, width=10).grid(
                 row=i, column=2, sticky="w", pady=1)
-            ttk.Button(table, text="X", width=3,
+            ttk.Button(table, text="−", width=3,
                        command=lambda idx=i, vv=v: self._remove_shape_row(vv, idx)
                        ).grid(row=i, column=3, sticky="w", padx=(4, 0), pady=1)
             rows.append((avar, pvar))
@@ -1853,7 +1851,7 @@ class _ScaffoldMixin:
         head = ttk.Frame(panel)
         head.grid(row=0, column=0, sticky="ew")
         ttk.Label(head, text="Draw outline").grid(row=0, column=0, sticky="w")
-        ttk.Label(head, text="Grid (mm):").grid(
+        ttk.Label(head, text="Grid (mm)").grid(
             row=0, column=1, sticky="e", padx=(14, 2))
         ttk.Entry(head, width=5, textvariable=v["shape_grid"]).grid(
             row=0, column=2, sticky="w")
@@ -1862,7 +1860,7 @@ class _ScaffoldMixin:
 
         mode = ttk.Frame(panel)
         mode.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        ttk.Label(mode, text="Click to:").grid(row=0, column=0, sticky="w")
+        ttk.Label(mode, text="Click to").grid(row=0, column=0, sticky="w")
         ttk.Radiobutton(mode, text="Add", value="add",
                         variable=v["shape_editmode"]).grid(
             row=0, column=1, sticky="w", padx=(6, 0))
@@ -1873,7 +1871,7 @@ class _ScaffoldMixin:
                    command=lambda vv=v: self._clear_shape(vv)).grid(
             row=0, column=3, sticky="w", padx=(10, 0))
         # manual zoom (the graph no longer autoscales as points move)
-        ttk.Label(mode, text="Zoom:").grid(row=0, column=4, padx=(12, 2))
+        ttk.Label(mode, text="Zoom").grid(row=0, column=4, padx=(12, 2))
         ttk.Button(mode, text="−", width=2,
                    command=lambda vv=v: self._zoom_view(
                        vv, "shape_view", self._VIEW_ZOOM_STEP,
@@ -1893,6 +1891,8 @@ class _ScaffoldMixin:
                            takefocus=0)
         canvas.grid(row=2, column=0, sticky="nw", pady=(3, 0))
         v["shape_preview_canvas"] = canvas
+        gui_widgets.pad_theme(
+            canvas, lambda vv=v: self._redraw_shape_canvas(vv))
         canvas.bind("<Configure>",
                     lambda _e, vv=v: self._redraw_shape_canvas(vv))
         canvas.bind("<Button-1>", lambda e, vv=v: self._shape_canvas_press(vv, e))
@@ -1918,7 +1918,7 @@ class _ScaffoldMixin:
         hdr.grid(row=0, column=0, sticky="w", pady=(0, 2))
         ttk.Label(hdr, text="X (mm)", width=10).grid(row=0, column=1)
         ttk.Label(hdr, text="Y (mm)", width=10).grid(row=0, column=2)
-        ttk.Button(hdr, text="+ Add point",
+        ttk.Button(hdr, text="Add point",
                    command=lambda vv=v: self._add_shape_row(vv)).grid(
             row=0, column=3, sticky="w", padx=(8, 0))
         table = ttk.Frame(tcol)
@@ -2090,6 +2090,7 @@ class _ScaffoldMixin:
             r = 4.0
             canvas.create_oval(mx - r, my - r, mx + r, my + r,
                                fill="#1f77b4", outline="white", width=1)
+        gui_widgets.pad_theme(canvas)
 
         status = v.get("shape_status")
         if status is not None:
@@ -2131,12 +2132,12 @@ class _ScaffoldMixin:
         # the point table (left) and the live cartesian preview (right) sit side
         # by side; toggling the feature shows/hides this whole body. An EDITOR,
         # placed as one slot and exempt inside; how to write its points is its
-        # tooltip (it was a grey line and an ⓘ above it).
+        # tooltip.
         body = gui_form.exempt(
             ttk.Frame(lf), "linear-pattern editor: a point table and a "
                            "clickable preview graph with its own toolbar")
         G.slot(None, body,
-               "Points are ABSOLUTE mm in the fiber frame: X runs with the "
+               "Points are absolute mm in the fiber frame: X runs with the "
                "fiber, Y sideways. A square = (0,0) (0,1) (1,1) (1,0) with "
                "wavelength 1; add period spacing so squares tile with a gap. "
                "Zig-zag = (0,1) (0.5,-1) with wavelength 1. Every layer of "
@@ -2153,7 +2154,7 @@ class _ScaffoldMixin:
         hdr.grid(row=0, column=0, sticky="w", pady=(0, 2))
         ttk.Label(hdr, text="X (mm)", width=10).grid(row=0, column=1)
         ttk.Label(hdr, text="Y (mm)", width=10).grid(row=0, column=2)
-        ttk.Button(hdr, text="+ Add point",
+        ttk.Button(hdr, text="Add point",
                    command=lambda vv=v: self._add_linear_row(vv)).grid(
             row=0, column=3, sticky="w", padx=(8, 0))
         table = ttk.Frame(tcol)
@@ -2671,9 +2672,10 @@ class _ScaffoldMixin:
         v["angle_pattern_rows_src"] = self._angle_stamp(v)  # rows mirror all three
         angles, steps, offs = angles or [], steps or [], offs or []
 
-        for c, txt in enumerate(("Layer", "Angle°", "Spacing", "Offset")):
-            ttk.Label(table, text=txt, foreground="#777").grid(
-                row=0, column=c, sticky="w", padx=(0, 6), pady=(0, 2))
+        for c, txt in enumerate(("Layer", "Angle (°)", "Spacing (mm)",
+                                 "Offset (mm)")):
+            ttk.Label(table, text=txt, style="Hint.TLabel").grid(
+                row=0, column=c, sticky="w", padx=(4 if c > 1 else 0, 6), pady=(0, 2))
 
         a_rows, s_rows, o_rows = [], [], []
         for i, a in enumerate(angles):
@@ -2685,7 +2687,7 @@ class _ScaffoldMixin:
             for var in (avar, svar, ovar):
                 var.trace_add(
                     "write", lambda *_a, vv=v: self._sync_angle_pattern(vv))
-            ttk.Label(table, text=f"{i + 1}:").grid(
+            ttk.Label(table, text=f"{i + 1}").grid(
                 row=i + 1, column=0, sticky="e", padx=(0, 4), pady=1)
             ttk.Entry(table, textvariable=avar, width=7).grid(
                 row=i + 1, column=1, sticky="w", pady=1)
@@ -2693,7 +2695,7 @@ class _ScaffoldMixin:
                 row=i + 1, column=2, sticky="w", padx=(4, 0), pady=1)
             ttk.Entry(table, textvariable=ovar, width=7).grid(
                 row=i + 1, column=3, sticky="w", padx=(4, 0), pady=1)
-            ttk.Button(table, text="X", width=3,
+            ttk.Button(table, text="−", width=3,
                        command=lambda idx=i, vv=v: self._remove_angle_row(vv, idx)
                        ).grid(row=i + 1, column=4, sticky="w", padx=(4, 0), pady=1)
             a_rows.append(avar)
@@ -2702,7 +2704,7 @@ class _ScaffoldMixin:
         v["angle_rows"] = a_rows
         v["angle_step_rows"] = s_rows
         v["angle_off_rows"] = o_rows
-        ttk.Button(table, text="+ Add layer",
+        ttk.Button(table, text="Add layer",
                    command=lambda vv=v: self._add_angle_row(vv)).grid(
             row=len(angles) + 1, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
@@ -2822,13 +2824,13 @@ class _ScaffoldMixin:
                            lambda *_a, vv=v: self._sync_linear_pattern(vv))
             pvar.trace_add("write",
                            lambda *_a, vv=v: self._sync_linear_pattern(vv))
-            ttk.Label(table, text=f"Pt {i + 1}:").grid(
+            ttk.Label(table, text=f"Point {i + 1}").grid(
                 row=i, column=0, sticky="e", padx=(0, 4), pady=1)
             ttk.Entry(table, textvariable=avar, width=10).grid(
                 row=i, column=1, sticky="w", pady=1, padx=(0, 4))
             ttk.Entry(table, textvariable=pvar, width=10).grid(
                 row=i, column=2, sticky="w", pady=1)
-            ttk.Button(table, text="X", width=3,
+            ttk.Button(table, text="−", width=3,
                        command=lambda idx=i, vv=v: self._remove_linear_row(vv, idx)
                        ).grid(row=i, column=3, sticky="w", padx=(4, 0), pady=1)
             rows.append((avar, pvar))
@@ -2881,13 +2883,13 @@ class _ScaffoldMixin:
         head = ttk.Frame(panel)
         head.grid(row=0, column=0, sticky="ew")
         ttk.Label(head, text="Live preview").grid(row=0, column=0, sticky="w")
-        ttk.Label(head, text="Periods:").grid(
+        ttk.Label(head, text="Periods").grid(
             row=0, column=1, sticky="e", padx=(14, 2))
         combo = ttk.Combobox(head, width=3, state="readonly", values=("1", "2"),
                              textvariable=v["linear_periods"])
         combo.grid(row=0, column=2, sticky="w")
         v["linear_periods_combo"] = combo
-        ttk.Label(head, text="Grid (mm):").grid(
+        ttk.Label(head, text="Grid (mm)").grid(
             row=0, column=3, sticky="e", padx=(14, 2))
         ttk.Entry(head, width=5, textvariable=v["linear_grid"]).grid(
             row=0, column=4, sticky="w")
@@ -2895,7 +2897,7 @@ class _ScaffoldMixin:
         # click-mode toggle: Add drops/moves vertices, Remove deletes them
         mode = ttk.Frame(panel)
         mode.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        ttk.Label(mode, text="Click to:").grid(row=0, column=0, sticky="w")
+        ttk.Label(mode, text="Click to").grid(row=0, column=0, sticky="w")
         ttk.Radiobutton(mode, text="Add", value="add",
                         variable=v["linear_editmode"]).grid(
             row=0, column=1, sticky="w", padx=(6, 0))
@@ -2903,7 +2905,7 @@ class _ScaffoldMixin:
                         variable=v["linear_editmode"]).grid(
             row=0, column=2, sticky="w", padx=(6, 0))
         # manual zoom (the graph no longer autoscales as points move)
-        ttk.Label(mode, text="Zoom:").grid(row=0, column=3, padx=(12, 2))
+        ttk.Label(mode, text="Zoom").grid(row=0, column=3, padx=(12, 2))
         ttk.Button(mode, text="−", width=2,
                    command=lambda vv=v: self._zoom_view(
                        vv, "linear_view", self._VIEW_ZOOM_STEP,
@@ -2925,6 +2927,8 @@ class _ScaffoldMixin:
                            takefocus=0)
         canvas.grid(row=2, column=0, sticky="nw", pady=(3, 0))
         v["linear_preview_canvas"] = canvas
+        gui_widgets.pad_theme(
+            canvas, lambda vv=v: self._redraw_linear_preview(vv))
         canvas.bind("<Configure>",
                     lambda _e, vv=v: self._redraw_linear_preview(vv))
         canvas.bind("<Button-1>", lambda e, vv=v: self._linear_canvas_press(vv, e))
@@ -3230,9 +3234,11 @@ class _ScaffoldMixin:
 
         wl = v["linear_wavelength"].get().strip()
         sp = v["linear_spacing"].get().strip()
-        cap = f"λ={wl or '?'} mm   gap={sp or '0'} mm   grid={g:g} mm"
+        cap = (f"Wavelength {wl or '?'} mm, gap {sp or '0'} mm, "
+               f"grid {g:g} mm")
         canvas.create_text(x0 + 2, top, anchor="nw", text=cap,
                            fill="#333333", font=("TkDefaultFont", 7))
+        gui_widgets.pad_theme(canvas)
 
     @staticmethod
     def _sag_solver_value(var, default="exact"):
@@ -3245,9 +3251,9 @@ class _ScaffoldMixin:
         return SAG_SOLVER_LBL2VAL.get(var.get(), default)
 
     def _toggle_sag(self):
-        """Nothing left to grey on the classic G-code panel -- the Sag-multiplier
-        entry it switched is gone. Kept because `_build_convert_tab` and the
-        solver combo both call it, and a future sag knob belongs here."""
+        """Nothing to grey on the classic G-code panel. Kept because
+        `_build_convert_tab` and the solver combo both call it, and a future sag
+        knob belongs here."""
 
     def _toggle_scaffold_sag(self):
         """Grey the scaffold's sag knobs as its two switches flip. Sag solver "Off"

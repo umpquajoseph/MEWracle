@@ -115,7 +115,7 @@ To connect it:
 2. Double-click `Setup.bat` and press Install.
 3. Open MEWracle from the new desktop shortcut.
 
-When MEWracle opens, the Home page lists the steps along the top row, from Setup to Simulation, and ticks each one off as you finish it. Press Take the tour for a two-minute walk along that row. To see what MEWracle can do, open one of the eight demo designs in the presets list.
+The Home page starts a new design, opens a saved one or a G-code file, and shows your recent work and the example designs as pictures. Open an example to see what MEWracle can do. Under Help, *Build a first scaffold* takes you through your first design, and *Tour of the window* walks along the top row, from Setup to Simulation.
 
 ## Build on it
 

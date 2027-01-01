@@ -15,7 +15,7 @@ produces, so it drops into the `apply_sag` -> tube -> STL pipeline as a
 Contracts:
   * CENTRELINE ONLY, and XY only -- the commanded Z rides through and the sag solver
     downstream owns the Z drop. The fibre DIAMETER is left to the caller.
-  * The touchdown path is Hrynevich 2020's own ray / V_JCP step
+  * The touchdown path is [S3]'s own ray / V_JCP step
     (`integrate_contact_path_ray`), so the steady trailing offset is exactly the
     calibrated lag distance and the corner transient follows his recede-speed rule.
   * The steady lag is a constant along-travel offset: a straight run shifts
@@ -665,7 +665,7 @@ def surface_ptimes(paths, frame, speed_mm_min, t0=0.0):
     the commanded print speed.  Returns one non-decreasing time array per path,
     on a SINGLE clock continued across paths from `t0`.
 
-    IT USED TO BE `(u, v, h)` AND THAT IS THE FIVE-AXIS DEFECT. On a dome's pole
+    WORLD, NOT `(u, v, h)`. On a dome's pole
     `v = rho*phi` collapses, so a chart path there is not a position at all: the
     relay fed one to the tracker and drew a path winding 5.47 turns about the
     collector axis where the projector turns 1.02. `chart_of(frame)` converts once, here,
@@ -688,8 +688,7 @@ def surface_ptimes(paths, frame, speed_mm_min, t0=0.0):
     typed, exactly, rather than approximately.  A world-chord length would
     disagree with it wherever the sampling is coarse.
 
-    WHY NOT UNIFORM TIME.  Terranova's files are sampled uniformly in time
-    and it would be the easier clock to write, but
+    WHY NOT UNIFORM TIME.  It would be the easier clock to write, but
     the projector's sample spacing is a PROJECTION artefact -- `mew_project`
     marches ribs at the flat pattern's `sample_step` -- so the drawn lag would
     halve when a user halved Sample step with nothing physical changed.
@@ -801,13 +800,13 @@ def _buffer_speed(arcs, speeds, buffer_len):
     """Low-pass the accel-limited speed profile along ARC LENGTH with length constant
     `buffer_len` (the jet's lag distance) -- the viscoelastic jet BUFFERS the deposited
     diameter, so it does not change instantly with the head speed but relaxes over ~the
-    lag distance. Hrynevich 2020 measured exactly this -- "the viscoelastic jet acts as
+    lag distance. [S3] measured exactly this -- "the viscoelastic jet acts as
     a buffer that does not allow instant diameter change," the transition "distributed
     over a fiber segment up to 10 mm long." A sharp sub-buffer dip (a corner's tens of
     um) is therefore heavily damped -- the jet cannot follow it -- so a sharp corner
     barely beads while a long feed grade passes through. `buffer_len` is the calibrated
     jet-lag DISTANCE (model.lag_distance), NOT a new fitted constant: the smoothing
-    scale rides on the lag law's external (Hrynevich) anchor, so it needs no print
+    scale rides on the lag law's external ([S3]) anchor, so it needs no print
     sweep of its own.
 
     Returns (arcs2, speeds2). The grid is DENSIFIED first (no gap exceeds buffer_len/3)
@@ -1214,7 +1213,7 @@ def laid_fibers(paths, ptimes, model, *, pressure, voltage, temperature,
         # Regime by mean speed vs CTS. The small (1-1e-9) margin makes the
         # classification DETERMINISTIC for a fibre whose every segment sits exactly
         # at CTS -- where ~1e-14 of length-weighted-mean rounding would otherwise
-        # coin-flip it, the root of the old 0deg/90deg asymmetry and wavelength flip.
+        # coin-flip it from one layer to the next.
         below_cts = mean_v < cts * (1.0 - 1e-9)
         if below_cts:
             if not is_tv:                    # a travel is not one of the fibres
@@ -1444,7 +1443,7 @@ def _relax_offsets(off_seg, off_of, rt, tau_seg):
     """The mandrel cross-track pre-offset, RELAXED onto the refined grid.
 
     `off_seg[k]` is Eq 5's lateral deviation for commanded interval k -- a STATIONARY
-    equilibrium (Neuhaus 2025 solves a curvature balance, not a trajectory), so it is
+    equilibrium ([S73] solves a curvature balance, not a trajectory), so it is
     where the contact ends up on a long straight run at that heading, not where it is
     one sample after the heading changed. Handed the raw step, the ray tracker
     PURSUED that one-sample sideways jump and closed a small loop around it -- 144 per
@@ -1640,7 +1639,7 @@ def _lay_one(p, t, seg_len, dt, v_seg, v_eff, lag_of, zeta, settle_taus,
     # The fill step is the smallest tau -- among the taus that carry a lag. A
     # feed at EXACTLY CTS (a 480 mm/min rung at CTS = 8 mm/s) leaves a lag of
     # rounding error, a tau near 1e-17 s, and stepping a fast run's window at
-    # that asked for ~1e16 samples. A tau a millionth of the fibre's largest is
+    # that asks for ~1e16 samples. A tau a millionth of the fibre's largest is
     # a lag a millionth of its largest (nanometres), which no fill resolves
     # anyway; a fibre whose taus sit within that range is unchanged.
     pos_tau = tau_seg[tau_seg > 0.0]
@@ -1836,12 +1835,11 @@ def _lay_one(p, t, seg_len, dt, v_seg, v_eff, lag_of, zeta, settle_taus,
             nx = nx + off[:, 0]
             ny = ny + off[:, 1]
 
-        # The PLACEMENT RULE: Hrynevich 2020's ray / V_JCP step, not a linear filter.
+        # The PLACEMENT RULE: [S3]'s ray / V_JCP step, not a linear filter.
         # `lag_ceiling`/`lag_floor` are the lag law's own saturation constants in mm at
         # THIS gap; the per-interval steady lag (and with it the accel limit, the live
         # speed scale and the mandrel's anisotropy) still arrives through `sub_tau`.
-        # See `mew_physics.integrate_contact_path_ray`. `zeta` is retired: it damped the
-        # second-order filter this replaced and no longer reaches any geometry.
+        # See `mew_physics.integrate_contact_path_ray`. `zeta` reaches no geometry.
         ceiling, floor, sat_exp = model.lag_ray_constants()
         # With the adaptive corner grid on, the output is sampled far finer than
         # `fill_per_tau` alone would sample it, and the tracker's fixed 16
@@ -1934,7 +1932,7 @@ def _coil_excursion(contact, t, rt, v_seg, cts, model):
     to v -- the coil stays registered with the nozzle -- and the deposited length is
     CTS/v per unit travel. The coil is built as a CLOSED-FORM bounded local-frame
     offset (along/perp) -- the centred meander perp = 2 J1(Psi) R sin(phase)
-    (Morris et al. 2008 y=A sin(wt)) plus its 2:1 companion along ~ -J2(Psi) R sin(2
+    ([S28] y=A sin(wt)) plus its 2:1 companion along ~ -J2(Psi) R sin(2
     phase) and higher harmonics (see mew_physics.coil_offset_series) -- and only THEN
     rotated into the world by the trailing-centre tangent. Using the closed form
     (rather than INTEGRATING the coil velocity) is what guarantees the excursion
@@ -2207,7 +2205,7 @@ def diameter_by_time(paths, ptimes, model, *, pressure, voltage, temperature,
         return d
 
     # The jet's lag DISTANCE at a speed -- the arc-length over which the deposited
-    # diameter relaxes to a new value (the jet buffers the change; Hrynevich 2020).
+    # diameter relaxes to a new value (the jet buffers the change; [S3]).
     # Used as the diameter buffer length, so the smoothing scale rides on the already-
     # calibrated lag law -- NOT a new fitted constant (no print sweep of its own).
     lag_cache = {}
@@ -2285,7 +2283,7 @@ def diameter_by_time(paths, ptimes, model, *, pressure, voltage, temperature,
         # (byte-identical). Cruise stays a single sample, so flat runs still collapse.
         # buffer_len: the jet buffers the diameter change over ~its lag distance (at the
         # fibre's CRUISE feed), so a sharp corner dip barely beads while a long feed
-        # grade does (Hrynevich 2020). 0 when kinematics off -> byte-identical.
+        # grade does ([S3]). 0 when kinematics off -> byte-identical.
         cruise_v = float(v_seg.max()) if v_seg.size else 0.0
         buf_len = (lag_at(cruise_v * speed_scale)
                    if (clamp_cts and cruise_v > 0.0) else 0.0)
@@ -2428,13 +2426,13 @@ def make_transform(model, *, pressure, voltage, temperature, zeta=1.0,
         if log is not None:
             if info.get("cts_invalid"):
                 msg = ("  physics deposition: CTS <= 0 (check calibration) -- "
-                       "left all fibres as commanded")
+                       "left all fibers as commanded")
             else:
                 msg = (f"  physics deposition: reshaped {info['n_fibers']} "
-                       f"fibre(s), max lag {info['max_lag_distance'] * 1000:.0f} um")
+                       f"fiber(s), max lag {info['max_lag_distance'] * 1000:.0f} um")
                 if simulate_travel:
                     msg += (f"; continuous jet: {n_travel} travel(s) deposited "
-                            f"and their lag state carried into the next fibre")
+                            f"and their lag state carried into the next fiber")
                 if info["n_coiling"] and coil:
                     msg += (f"; {info['n_coiling']} below CTS coiled "
                             f"(sewing machine, max coil "

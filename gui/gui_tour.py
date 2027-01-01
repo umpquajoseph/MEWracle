@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
 """gui_tour.py -- MODERN-UI ONLY: a short guided tour of the software, started
-from Home's "Take the tour".
+from Home's "Tour of the window".
 
-Ten steps, in the order a print happens, left to right along the top row,
-ending back on Home. Each
-one goes to its page, rings one part of the window in the Ctrl+F finder's
-highlighter yellow and puts a small callout beside it: a title, two or three
+Seven steps, in the order a print happens. Each one goes to its page, rings one
+part of the window and puts a small callout beside it: a title, one or two
 sentences, Back / Next and Close. Right or Enter steps on, Left steps back, Esc
 closes.
 
 Tkinter has no overlay or spotlight primitive, so the callout and the ring are
 borderless Toplevels kept over the main window and re-placed when it moves. The
-tour never starts on its own. Home is where the app opens, and the link sits
-under the welcome line, so a first-time user sees it without a first-run flag
-to persist. It changes no setting and launches no worker. Every step opens the
-page it talks about (reported: Calibrate and Simulation stayed on the page
-before); Simulation then shows its last result, or says there is none yet.
+tour never starts on its own, changes no setting and launches no worker. Every
+step opens the page it talks about; Simulation then shows its last result, or says there is none
+yet.
 
 The classic (developer) UI never imports this module."""
 
@@ -24,6 +20,7 @@ from gui_common import *
 import gui_fonts
 import gui_tips
 import gui_widgets
+from gui_help import CloseMark
 
 # (page id to show first or None, anchor resolver, title, text). The resolver
 # is a method name on the app returning the widget to mark, or None to skip
@@ -33,51 +30,34 @@ import gui_widgets
 # ``(button label, callable)``, adds a button that performs the step.
 STEPS = (
     ("home", "_tour_anchor_nav",
-     "The top row is the path",
-     "MEWracle turns a scaffold design into g-code your printer can run, "
-     "and shows how the fiber will land first. The row is the job, left to "
-     "right: Setup, Calibrate, Design, Simulation."),
+     "The top row",
+     "The tabs follow a print from left to right: set up the printer, "
+     "calibrate it, design, simulate, print."),
     ("machine", "_tour_anchor_machine",
-     "Set up your printer once",
-     "Describe the collector, the G-code zero and the g-code flavor. "
-     "Instructions says what is left. Save it under Presets and it loads "
-     "at every start."),
-    ("physics", "_tour_anchor_physics",
-     "Physics: this print's settings",
-     "Gap, voltage, pressure and temperature for this print. The cards "
-     "beside them hold the jet lag, sagging and fusion values, marked "
-     "(default) while they are the lab's."),
+     "Setup",
+     "Pick a section to describe your printer: the collector, the G-code "
+     "zero, the g-code flavor. The Physics tab holds the gap, voltage, "
+     "pressure and temperature. Each has its preset at the top."),
     ("calibration", "_tour_anchor_calibrate",
-     "Calibrate to your printer",
-     "Optional for a first print. Print a test pattern, measure it, enter "
-     "the number and press Apply: the Physics card of the same name then "
-     "reads measured."),
+     "Calibrate",
+     "Print a test pattern, measure it and apply the result. Until you do, "
+     "the default values are used, so a first print can skip it."),
     ("gcode", "_tour_anchor_design",
-     "Design your print",
-     "Parameters, in the ribbon, sets the scaffold's size, layers, angles "
-     "and fiber spacing. The tree lists the print and the picture shows it. "
-     "Tutorial, top right, builds a first scaffold with you."),
+     "Design",
+     "Parameters sets the size, layers, layer angles and fiber spacing. To "
+     "change one layer, click it in the tree or in the picture."),
     ("gcode", "_tour_anchor_generate",
      "Generate",
-     "Builds the g-code and the deposited fiber of the design. Ctrl+G does "
-     "the same."),
-    ("gcode", "_tour_anchor_summary",
-     "Up to date, or not",
-     "Says whether the last Generate still matches your settings. Saving "
-     "and sending use that result."),
+     "Builds the g-code and the fiber it will lay (Ctrl+G). The status "
+     "bar says when the result no longer matches the design."),
     ("view", "_tour_anchor_simulation",
-     "Check it in Simulation",
-     "When Generate finishes, Simulation replays the print in 3-D. Press "
-     "Play to watch the printhead lay the fiber and check it lands where "
-     "you meant."),
+     "Simulation",
+     "Plays the generated print in 3D, with the jet trailing the nozzle."),
     ("gcode", "_tour_anchor_save",
-     "Save it or send it",
-     "Generated files are temporary. Save g-code as… keeps one; Send to "
-     "printer uploads it through Printer link, under More."),
-    ("home", "_tour_anchor_steps",
-     "Home keeps your place",
-     "Each step gets a ✓ when it is done, and Next points at the one to "
-     "do. Ctrl+F finds any setting by name."),
+     "Save or send",
+     "Generated files are deleted when MEWracle closes. Save g-code as… "
+     "keeps one, and Send to printer uploads it through Printer link, under "
+     "More."),
 )
 
 WRAP = 300
@@ -91,16 +71,9 @@ class _TourMixin:
         return getattr(self, "_nav_row", None)
 
     def _tour_anchor_machine(self):
-        return getattr(self, "_machine_grid", None)
-
-    def _tour_anchor_physics(self):
-        return getattr(self, "_physics_grid", None)
-
-    def _tour_anchor_steps(self):
-        steps = getattr(self, "_home_steps", None)
-        if not steps:
-            return None
-        return next(iter(steps.values())).master
+        # the section list, which leaves room beside it for the callout
+        grid = getattr(self, "_machine_grid", None)
+        return getattr(grid, "_side", grid)
 
     def _tour_anchor_calibrate(self):
         # the Calibrate ribbon (Type, Generate, Measurements, Apply), on its
@@ -111,18 +84,15 @@ class _TourMixin:
         return self._nav_btns.get("calibrate")
 
     def _tour_anchor_design(self):
+        # the Parameters button, so the callout does not cover the tree. Folded
+        # away in a narrow window, the ribbon stands in.
+        btn = (getattr(self, "_gce_dtools", None) or {}).get("params")
+        if btn is not None and btn.winfo_ismapped():
+            return btn
         return getattr(self, "_gce_ribbon", None)
 
     def _tour_anchor_generate(self):
         return getattr(self, "run_btn", None)
-
-    def _tour_anchor_summary(self):
-        # the words "Up to date" themselves, top right: ringing the whole
-        # strip put the callout at its far left, mid-row (reported)
-        lbl = getattr(self, "_sum_state_lbl", None)
-        if lbl is not None and lbl.winfo_ismapped():
-            return lbl
-        return getattr(self, "_sum_box", None)
 
     def _tour_anchor_simulation(self):
         # the Play bar on the Simulation page, which the step tells you to use
@@ -285,7 +255,7 @@ class _TourMixin:
             except tk.TclError:
                 pass
             self._tour_win = win
-            win.bind("<Escape>", lambda _e: self._tour_close())
+            win.bind("<Escape>", self._tour_key_esc)
             win.bind("<Right>", lambda _e: self._tour_next())
             win.bind("<Return>", lambda _e: self._tour_next())
             win.bind("<Left>", lambda _e: self._tour_back())
@@ -295,44 +265,44 @@ class _TourMixin:
         body = tk.Frame(border, background=pal["bg"], padx=14, pady=10)
         body.pack()
         fg, bg = pal["fg"], pal["bg"]
-        tk.Label(body, text="%d of %d" % (i + 1, n), background=bg,
-                 foreground=gui_widgets.palette().get("hint", "#646a71"),
-                 font=gui_tips._font(win, "MewHint", ("Segoe UI", 9))
-                 ).pack(anchor="w")
-        tk.Label(body, text=title, background=bg, foreground=fg,
+        head = tk.Frame(body, background=bg)
+        head.pack(fill="x")
+        tk.Label(head, text=title, background=bg, foreground=fg,
                  justify="left",
                  font=gui_tips._font(win, "MewSection",
                                      ("Segoe UI", 10, "bold"))
-                 ).pack(anchor="w", pady=(2, 4))
+                 ).pack(side="left")
+        hint = gui_widgets.palette().get("hint", "#646a71")
+        CloseMark(head, self._tour_close, ground=bg).pack(side="right")
         tk.Label(body, text=text, background=bg, foreground=fg,
                  justify="left", wraplength=WRAP,
                  font=gui_tips._font(win, "MewHint", ("Segoe UI", 9))
-                 ).pack(anchor="w")
+                 ).pack(anchor="w", pady=(4, 0))
         row = tk.Frame(body, background=bg)
-        row.pack(fill="x", pady=(10, 0))
-        ttk.Button(row, text="Close", command=self._tour_close).pack(
-            side="left")
+        row.pack(fill="x", pady=(12, 0))
+        tk.Label(row, text="%d of %d" % (i + 1, n), background=bg,
+                 foreground=hint,
+                 font=gui_tips._font(win, "MewHint", ("Segoe UI", 9))
+                 ).pack(side="left", padx=(0, gui_fonts.SP["m"]))
         if action is not None:
             label, fn = action
             self._tour_action_btn = ttk.Button(
                 row, text=label, command=lambda: self._tour_act(fn, label))
-            self._tour_action_btn.pack(side="left",
-                                       padx=(gui_fonts.SP["s"], 0))
+            self._tour_action_btn.pack(side="left")
         last = i == n - 1
-        ttk.Button(row, text="Done" if last else "Next",
-                   style="Primary.TButton",
+        ttk.Button(row, text="Done" if last else "Next", width=7,
                    command=self._tour_close if last else self._tour_next
                    ).pack(side="right")
-        back = ttk.Button(row, text="Back", command=self._tour_back)
-        back.pack(side="right", padx=(0, gui_fonts.SP["s"]))
-        if i == 0:
-            back.state(["disabled"])
+        if i:
+            ttk.Button(row, text="Back", width=7,
+                       command=self._tour_back).pack(
+                side="right", padx=(gui_fonts.SP["s"], gui_fonts.SP["s"]))
         win.focus_set()
 
     def _tour_reposition(self, _e=None):
         """Put the callout beside its anchor: right of it if there is room in
-        the window, else left, else below, else above; always inside the
-        window. Also re-run when the main window moves or resizes."""
+        the window, else left, else below, else above, else inside it; always
+        inside the window. Also re-run when the main window moves or resizes."""
         if not self._tour_open():
             return
         # every descendant's <Configure> reaches a binding on the toplevel;
@@ -365,8 +335,12 @@ class _TourMixin:
                     x, y = ax - gap - w, ay
                 elif ay + ah + gap + h <= ry + rh:
                     x, y = ax, ay + ah + gap
-                else:
+                elif ay - gap - h >= ry:
                     x, y = ax, ay - gap - h
+                else:
+                    # it fills the window (the picture on Design): inside it,
+                    # at the top, so the tabs and tools stay in sight
+                    x, y = ax + (aw - w) // 2, ay + gap
             else:
                 x, y = rx + (rw - w) // 2, ry + (rh - h) // 2
             x = max(rx + 8, min(x, rx + rw - w - 8))
@@ -393,7 +367,7 @@ class _TourMixin:
             if not self._tour_open() or self._tour_i != i:
                 return
             try:
-                btn.configure(text="Done ✓" if ok else label)
+                btn.configure(text="Done" if ok else label)
                 if not ok:
                     btn.state(["!disabled"])
             except tk.TclError:
@@ -405,6 +379,15 @@ class _TourMixin:
         except tk.TclError:
             pass
         fn(done)
+
+    def _tour_key_esc(self, _e=None):
+        """Esc stops a playback a step started; with none it closes the
+        callout, which holds the keyboard focus."""
+        if getattr(self, "_jet", None) is not None:
+            self._jet_stop()
+        else:
+            self._tour_close()
+        return "break"
 
     def _tour_next(self):
         if self._tour_i >= len(self._tour_steps) - 1:

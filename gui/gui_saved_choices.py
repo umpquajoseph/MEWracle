@@ -22,7 +22,7 @@ every reader, a preset is translated where it crosses the disk:
     `_apply_preset_for_kind`, never silently read as some other choice.
 
 A setting whose var already holds a key (the collector, the pattern, the
-tube's placement since 2026-11-13) is listed too, so an unreadable saved
+tube's placement) is listed too, so an unreadable saved
 value is named the same way.
 
 Pure Python: the label tables are read from the modules that own them, on
@@ -127,10 +127,10 @@ def _entries():
                          pairs=(("scale", "Scaled"), ("fit", "Fitted")),
                          legacy={}),
         "feed_mode": dict(what="Feeds", mem="key",
-                          pairs=(("auto", "auto"), ("fixed", "fixed")),
+                          pairs=tuple(M.MANDREL_FEED_CHOICES),
                           legacy={}),
-        "speed_mode": dict(what="Speed held", mem="key",
-                           pairs=(("surface", "surface"), ("omega", "omega")),
+        "speed_mode": dict(what="Constant speed", mem="key",
+                           pairs=tuple(M.MANDREL_SPEED_CHOICES),
                            legacy={}),
         "parent": dict(what="Moves with", mem="key",
                        pairs=(("frame", "frame"), ("gantry", "gantry")),

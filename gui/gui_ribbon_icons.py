@@ -406,15 +406,70 @@ def _collector(p):
     p.line([(13.5, 3.5), (15.5, 8.5)], "a", w=1.1)
 
 
+def _slab(p, cx, cy, a, b, h):
+    """A square plate in isometric view: half-width `a`, half-depth `b`,
+    thickness `h`, its top face centered at (cx, cy)."""
+    back, right = (cx, cy - b), (cx + a, cy)
+    front, left = (cx, cy + b), (cx - a, cy)
+    p.poly([back, right, front, left])
+    p.line([left, (left[0], left[1] + h), (cx, front[1] + h),
+            (right[0], right[1] + h), right])
+    p.line([front, (cx, front[1] + h)])
+
+
+def _cylinder(p, cx, cy, half, r, rx, tilt=0, turns=(), lead=0):
+    """A rod lying across the icon, its right end showing, with fibers wound
+    on it: each starts at one of `turns` along the axis and moves `lead` on
+    its way over the side in view."""
+    c, s = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
+    n = 40
+
+    def at(x, y):
+        return (cx + x * c - y * s, cy + x * s + y * c)
+
+    def side(x, i):
+        t = math.pi * i / n
+        return at(x - rx * math.sin(t), -r * math.cos(t))
+    p.line([at(half + rx * math.cos(2 * math.pi * i / n),
+               r * math.sin(2 * math.pi * i / n)) for i in range(n)],
+           closed=True)
+    p.line([at(half, -r)] + [side(-half, i) for i in range(n + 1)]
+           + [at(half, r)])
+    for x0 in turns:
+        p.line([side(x0 + lead * i / n, i) for i in range(n + 1)], "a", w=1.2)
+
+
+def _plate(p):
+    # a scaffold on a flat plate
+    cx, cy, a, b = 12, 10.2, 10.2, 6.4
+    _slab(p, cx, cy, a, b, 2.6)
+    m = 0.58
+
+    def on(u, v):
+        return (cx + (u - v) * a / 2, cy + (u + v) * b / 2)
+    for t in (-m, 0, m):
+        p.line([on(t, -m), on(t, m)], "a", w=1.1)
+        p.line([on(-m, t), on(m, t)], "a", w=1.1)
+
+
+def _dome(p):
+    # a curved collector: a dome with fibers running over it (Home's New)
+    p.arc(12, 17, 8.5, 180, 360)
+    p.line([(2.5, 17), (21.5, 17)])
+    for rx in (3.2, 6.2):
+        k = p.k
+        p.d.arc(((12 - rx) * k, 8.5 * k, (12 + rx) * k, 25.5 * k), 180, 360,
+                fill=p.acc, width=max(1, round(1.1 * k)))
+
+
+def _close(p):
+    p.line([(6.5, 6.5), (17.5, 17.5)], w=1.4)
+    p.line([(17.5, 6.5), (6.5, 17.5)], w=1.4)
+
+
 def _tube(p):
-    # a tube on its mandrel, a helix wound round it
-    p.line([(4, 7), (20, 7)])
-    p.line([(4, 17), (20, 17)])
-    p.arc(4, 12, 5, 90, 270)
-    p.arc(20, 12, 5, 270, 450, w=1.2)
-    for x0 in (5.5, 11.5):
-        p.line([(x0, 17), (x0 + 6, 7)], "a", w=1.3)
-    p.line([(17.5, 17), (20.5, 12)], "a", w=1.3)
+    # a fiber wound on a mandrel
+    _cylinder(p, 12, 12, 7.6, 5.2, 2, tilt=-18, turns=(-4.8, 0.2), lead=4.4)
 
 
 def _family(p):
@@ -502,7 +557,8 @@ ICONS = {
     "duplicate": _duplicate, "send": _send, "design": _design,
     "undo": _undo, "redo": _redo,
     "quality": _quality, "export": _export, "presets": _presets,
-    "collector": _collector, "tube": _tube, "family": _family,
+    "collector": _collector, "tube": _tube, "close": _close, "plate": _plate,
+    "dome": _dome, "family": _family,
     "cell": _cell, "advanced": _advanced, "more": _more,
     "measure": _measure, "target": _target, "colour": _colour, "apply": _apply,
 }

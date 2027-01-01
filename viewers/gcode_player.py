@@ -568,7 +568,7 @@ def _decimate_paths(paths, ptimes, diameter, pdia=None):
     does so worst exactly at tight bends. A crest is a tight bend. Measured on a
     10x10x10 at 20 um fibre, worst tube-surface displacement:
 
-        _thin_keep @ 0.2 d (the old rule)    80 613 pts    15.71 um
+        _thin_keep @ 0.2 d                   80 613 pts    15.71 um
         decimate_keep @ 0.2 d                95 469 pts     4.00 um
         decimate_keep @ 0.1 d (shipped)     109 487 pts     2.00 um
         the exported mesh, for reference    198 406 pts     0.34 um
@@ -856,7 +856,7 @@ def parse_path(path, frame=None, five=None):
     ROTARY frame changes three things: the modal state carries `A`; `verts` come back
     in the collector's co-rotating frame, densified across the curvature because a
     segment straight in (u, v) is a helix in space; and segment length -- so the
-    clock -- is McColl Eq 1.3's effective velocity at the mean deposition radius,
+    clock -- is [S58] Eq 1.3's effective velocity at the mean deposition radius,
     matching `gcode_to_fibers.parse_gcode` so the two clocks cannot drift.
 
     `five` is a `gcode_to_fibers.FiveAxisReader` and makes this the FIVE-AXIS
@@ -872,7 +872,7 @@ def parse_path(path, frame=None, five=None):
     mixed mm-and-degrees norm, `five_span`; on a five-axis file those two are
     different numbers, and near a pole they differ by more than an order of
     magnitude. The WORDS COME FROM THE JOINTS, never from a letter written
-    here: Terranova's U/V are their rig's convention, not a standard."""
+    here: [S66]'s U/V are their rig's convention, not a standard."""
     rotary = frame is not None and getattr(frame, "rotary", False)
     if five is not None and not rotary:
         raise ValueError("a five-axis read-back needs a rotary frame")
@@ -927,7 +927,7 @@ def parse_path(path, frame=None, five=None):
         rotary words carry almost all of the norm.
 
         `rot_len` is deliberately NOT given the same treatment: the four-axis
-        clock is McColl Eq 1.3's effective velocity and is its own decision,
+        clock is [S58] Eq 1.3's effective velocity and is its own decision,
         validated against its own prints."""
         import mew_kinematics
 
@@ -942,7 +942,7 @@ def parse_path(path, frame=None, five=None):
         return max(1, int(math.ceil(swing / _SMOOTH_ARC_STEP_DEG)))
 
     def rot_len(p0, a0, p1, a1):
-        """McColl Eq 1.3's effective velocity path -- the distance the DEPOSITION
+        """[S58] Eq 1.3's effective velocity path -- the distance the DEPOSITION
         POINT travels, which is what the clock divides by the feed. Kept
         expression-for-expression identical to `parse_gcode`'s `path_len`."""
         u0, v0, h0 = surface(p0, a0)
@@ -1264,9 +1264,8 @@ def line_byte_starts(data):
 # ---------------------------------------------------------------------------
 # Opt-in live-reveal trace. Off unless MEW_REVEAL_TRACE names a file.
 #
-# It exists because the offline replay harness is NOT the running viewer: the
-# replay has reported the drawn edge within 0.019 s of the nozzle (p99) on the same
-# recorded feed where the real window visibly froze for a whole pass. No harness
+# It exists because the offline replay harness is NOT the running viewer: a replay
+# can show the drawn edge on the nozzle where the real window freezes. No harness
 # that reconstructs the tick can settle that -- only the tick itself. So this writes
 # one row per `_tick_machine_live` from inside the drawing process, and it is what
 # any claim about live smoothness must be checked against.
@@ -1296,9 +1295,8 @@ def _reveal_trace(p):
         # The three quantities that can pin the deposition reveal while the
         # playhead runs on: the time the MESH is cut at, the raw searchsorted
         # answer, and the ratchet that may be overriding it. `lines_t` is beside
-        # them because the commanded path is drawn from that one and was reported
-        # smooth in the same window the fibre froze -- so logging only one of the
-        # two cut times cannot tell them apart.
+        # them because the commanded path is drawn from that one: logging only one
+        # of the two cut times cannot tell a frozen fibre from a frozen path.
         rt = float(p._reveal_time())
         tt = p._depo_sorted_tt
         raw_n = int(np.searchsorted(tt, rt, side="right")) if tt is not None else -1
@@ -1858,7 +1856,7 @@ class Player:
         # folder) was never found and the locked sim silently fell back to the
         # COMMANDED (square) path while the live sim's in-process re-lay rounded.
         # The GUI knows exactly where the cache landed, so it passes it here;
-        # None (a hand-launched player) keeps the old search, byte-identical.
+        # None (a hand-launched player) searches for it.
         self.depo_path = depo
         # Embedded-viewer mode (viewer_embed.EmbedHost, from --embed): render
         # offscreen inside the GUI's Locked/Live-simulation page -- frames
@@ -2396,15 +2394,16 @@ class Player:
 
     def _home_camera(self):
         """The opening view: the isometric direction (OPENING_DIR_FLAT over a
-        flat print; the plain isometric for a mandrel or the
-        machine-live view), Z up, framed by _frame_camera (the scaffold,
-        or the visible machine when it is live), then the Settings window's
-        projection. Set the orientation BEFORE _frame_camera, whose
-        ResetCamera keeps the view direction and up and only slides to fit."""
+        flat print; the plain isometric for a mandrel;
+        OPENING_DIR_LIVE for the machine-live view), Z up, framed by
+        _frame_camera (the scaffold, or the visible machine when it is live),
+        then the Settings window's projection. Set the orientation BEFORE
+        _frame_camera, whose ResetCamera keeps the view direction and up and
+        only slides to fit."""
         cam = self.renderer.GetActiveCamera()
         cam.ParallelProjectionOn()
         cam.SetFocalPoint(0.0, 0.0, 0.0)
-        cam.SetPosition(*((1.0, -1.0, 0.8) if self.machine_live
+        cam.SetPosition(*(self.OPENING_DIR_LIVE if self.machine_live
                           else self._opening_view_dir()))  # direction only
         cam.SetViewUp(0.0, 0.0, 1.0)           # Z up, like CAD
         self._frame_camera()                   # frames + slides the camera clear of the
@@ -2786,7 +2785,7 @@ class Player:
             self._chrome.footer_label(keys_text, lines=len(keys))
             self._chrome.footer_section("Mouse")
             self._chrome.footer_label(
-                "L-drag  orbit\nShift+L-drag  pan\nR-drag  turn (Z)\nwheel   zoom", lines=4)
+                "L-drag  orbit\nShift+L-drag  pan\nR-drag  turn (Z)\nWheel   zoom", lines=4)
             self.help = None                        # chrome owns the legend
         else:
             self.help = vtk.vtkTextActor()
@@ -2935,6 +2934,9 @@ class Player:
         scaffold.append((lambda: "Hide g-code path" if self._gcode_lines_on()
                          else "Show g-code path", self._toggle_deposit_lines,
                          {"toggle": ("G-code path", self._gcode_lines_on)}))
+        scaffold.append((lambda: "Hide travels" if self._travels_on
+                         else "Show travels", self._toggle_travels,
+                         {"toggle": ("Travels", lambda: self._travels_on)}))
         # per-scaffold colour, only when the run carries scaffold colours
         if self._depo_can_color:
             scaffold.append((lambda: "Solid color" if self._depo_colored
@@ -2971,12 +2973,8 @@ class Player:
         printer.append((lambda: "Hide jet" if self._jet_visible
                            else "Show jet", self._toggle_jet,
                            {"toggle": ("Jet", lambda: self._jet_visible)}))
-        # -- Simulation: what the animation adds over time ------------- #
+        # -- Simulation: ways of working on the running print ---------- #
         simulation = []
-        simulation.append((lambda: "Hide travels" if self._travels_on
-                           else "Show travels", self._toggle_travels,
-                           {"toggle": ("Travels",
-                                       lambda: self._travels_on)}))
         # the g-code listing: a scrolling window of the file, the current
         # line lit, in place of the readout's single Line / Move rows. Only the
         # sidebars that draw it (EmbedChrome.set_listing), only with a file.
@@ -3010,7 +3008,7 @@ class Player:
                                           lambda: self._deviation_on)}))
 
         # -- View: camera presets + the orientation gizmo ------------------ #
-        view = [(lambda: "Snap top-down", self._snap_top)]
+        view = [(lambda: "Top view", self._snap_top)]
         # Lighting A/B. Lives under View because it changes how the scene is lit,
         # not what is in it -- and it is the one control that makes a fibre read
         # as round rather than as a flat pale bar.
@@ -3047,7 +3045,7 @@ class Player:
         if self._themed and self._chrome is not None:
             # Modern sidebar: mount each non-empty section under its header. Every
             # callback runs the same `_after_control()` housekeeping (apply time ->
-            # refresh labels -> render) the old floating buttons did; the chrome's
+            # refresh labels -> render); the chrome's
             # own click handler additionally refreshes labels + renders + aborts orbit.
             def _wrap(cb):
                 def _w():
@@ -3639,7 +3637,7 @@ class Player:
             try:
                 import mew_lag_fit as _mlf
                 march_model = _mlf.mandrel_model(self.model)
-            except Exception:  # noqa: BLE001 -- the flat model is the old behaviour
+            except Exception:  # noqa: BLE001 -- fall back to the flat model
                 march_model = self.model
         try:
             self._orch = mew_incremental.IncrementalDeposition(
@@ -4150,10 +4148,11 @@ class Player:
         knob: the feed is a rig-profile value, set on Setup › Material delivery."""
         mode = self._feed_mode()
         if mode == "speed":
-            return {"g": "Process", "k": "Feeder rate",
+            return {"g": "Process", "k": "Feeder rate", "at": "Pressure",
                     "v": "%g" % self.model.calibration.feed_setting}
         if mode == "e":
-            return {"g": "Process", "k": "Feed", "v": "Per line (E)"}
+            return {"g": "Process", "k": "Feed", "at": "Pressure",
+                    "v": "Per line (E)"}
         return None
 
     # physical floors for the live-editable knobs, so a key-mash can't drive a
@@ -4489,9 +4488,9 @@ class Player:
         actor is built from, and the machine page's declared rod when there is
         one. It is NOT the design's `length`, which is the
         cell tiling: a wavy family runs an amplitude past each end, and a rod
-        cut to `length` left the tube hanging off the collector it is wound on
-        (0.5 mm each end at the designer's chevron defaults). Because the span matches the print, the
-        centring below and `machine_model.RotaryAxis.body`'s anchoring at the
+        cut to `length` would leave the tube hanging off the collector (0.5 mm
+        each end at the designer's chevron defaults). Because the span matches
+        the print, the centring below and `machine_model.RotaryAxis.body`'s anchoring at the
         print start land in the same place."""
         if self._frame is None:
             return None
@@ -4795,10 +4794,8 @@ class Player:
     def _rotary_text(self, rot):
         """The rotary readout: one word per joint, named as the RIG names it.
 
-        `A` was hardcoded here, which is right on every shipped mandrel and wrong
-        the moment a rig declares anything else -- and a five-axis pair has two
-        readings, so the old format string raised on the array outright rather
-        than printing the wrong letter. The words come from the joints, the same
+        A rig may declare any letter, and a five-axis pair has two readings, so
+        the words come from the joints, the same
         rule the emitter and the parser follow."""
         a = np.atleast_1d(np.asarray(rot, dtype=np.float64))
         joints = self._five_rot or (self.machine.rotaries if self.machine else ())
@@ -4818,7 +4815,7 @@ class Player:
     #: (6.0 M triangles) through the real methods, 137 B before the int32 /
     #: float32 / shared-view change.
     #:
-    #: Re-measured 2026-12-01 on a 30-layer, 0.25 mm, 10 um scaffold at 6
+    #: Re-measured on a 30-layer, 0.25 mm, 10 um scaffold at 6
     #: sides (20.0 M triangles; _diagnostics/crossing_preview_20261201,
     #: sora_sim_open.py): 73 B at the peak, which was the tube build itself
     #: (vtkTriangleFilter's int64 copy beside the int32 one, then the
@@ -4846,15 +4843,12 @@ class Player:
         12-sided one thinned to half a diameter along its length is still a
         round fiber with every crest. A 100-layer, 0.25 mm, 10 um scaffold is
         5.84 M points at the standard thinning and 2.73 M at half a diameter,
-        so it is drawn 6-sided where it was drawn as Lines.
+        so it is drawn 6-sided rather than as Lines.
 
         "Fits" is the one memory rule every picture of a design follows
         (`draw_budget.budget_bytes`): a share of the memory the computer
-        HAS, the same every time the same design opens on it. Until
-        2026-12-02 it was three quarters of the memory free when the viewer
-        opened (half until 2026-12-01), so the same design opened at a
-        different quality from one time to the next. `--keep-quality` (the
-        Simulation page's "Lower the quality to fit memory", unticked,
+        HAS, the same every time the same design opens on it.
+        `--keep-quality` (the Simulation page's "Lower to fit memory", unticked,
         or its "Draw full quality anyway") is the user's override: the
         quality asked for, always. Running out of memory then closes the
         viewer (its own process), never the app."""
@@ -5124,18 +5118,19 @@ class Player:
             if line_no:
                 rows.append({"g": "Print", "k": "Line", "v": str(line_no)})
                 if cmd:
-                    rows.append({"g": "Print", "k": "Move", "v": cmd[:22]})
+                    rows.append({"g": "Print", "k": "Command",
+                                 "v": cmd[:22]})
             rows.append({"g": "Print", "k": "Position",
                          "v": (f"X {x:.1f} Z {z:.2f} {rot_short}"
                                if rot_txt is not None
-                               else f"{x:.1f}, {y:.1f}, {z:.2f}")})
+                               else f"X {x:.1f} Y {y:.1f} Z {z:.2f}")})
             if js is not None:
                 traj = getattr(self, "_traj", None)
                 q = self._readout_q
                 set_s, su = q("speed", self.deposit_speed, "mm/s")
-                spd = (f"{q('speed', traj.speed_at(self.t) * self.print_speed_scale, 'mm/s')[0]}"
-                       f" / {set_s} {su}" if traj is not None
-                       else f"{set_s} {su}")
+                now_s = (q("speed", traj.speed_at(self.t)
+                           * self.print_speed_scale, "mm/s")[0]
+                         if traj is not None else set_s)
                 cts_s, _cu = q("speed", js.critical_speed, "mm/s")
                 rows += [
                     {"g": "Process", "k": "Voltage",
@@ -5146,13 +5141,22 @@ class Player:
                       "knob": "pressure"}),
                     {"g": "Process", "k": "Temperature",
                      "v": f"{self.temperature:.0f} °C", "knob": "temperature"},
-                    {"g": "Process", "k": "Speed", "v": spd, "knob": "speed"},
-                    {"g": "", "k": "Diameter",
-                     "v": "%s %s" % q("fiber_d", d_um / 1000.0, "mm")},
-                    {"g": "", "k": "CTS",
-                     "v": f"{cts_s} {_cu} · v/CTS {js.speed_ratio:.2f}"},
-                    {"g": "", "k": "Jet lag",
-                     "v": f"{lag_deg}° · {lag_mm}" if lag_mm else f"{lag_deg}°"}]
+                    # what the g-code asks for, and what the acceleration limit
+                    # lets the head reach at this point of the path
+                    {"g": "Process", "k": "Set speed", "v": f"{set_s} {su}",
+                     "knob": "speed"},
+                    {"g": "Jet", "k": "Speed", "v": f"{now_s} {su}"},
+                    {"g": "Jet", "k": "CTS", "v": f"{cts_s} {_cu}"},
+                    # under 1 the fiber coils instead of lying straight
+                    {"g": "Jet", "k": "Speed/CTS",
+                     "v": f"{js.speed_ratio:.2f}"
+                          + (", coils" if js.speed_ratio < 1.0 else ""),
+                     "warn": js.speed_ratio < 1.0},
+                    {"g": "Jet", "k": "Fiber diameter",
+                     "v": "%s %s" % q("fiber_d", d_um / 1000.0, "mm")}]
+                if lag_mm:          # no row (it reads "—") while no jet is drawn
+                    rows.append({"g": "Jet", "k": "Jet lag",
+                                 "v": f"{lag_mm}, {lag_deg}°"})
             self._readout_rows, self._readout_text = rows, text
             if self._dev_error:
                 # a HUD that differs from the readout text is the rail's status
@@ -5348,8 +5352,7 @@ class Player:
         # member of the list afterwards -- so going studio -> flat -> studio with
         # only Add/RemoveLightsFromRenderer left the headlight in place and the
         # kit stacked on top of it: 6 lights instead of 5, visibly brighter than
-        # the first studio pass (reported zoomed in on a junction, reproduced at
-        # 6 vs 5). Clearing makes the toggle idempotent in both directions.
+        # the first studio pass. Clearing makes the toggle idempotent in both directions.
         self.renderer.RemoveAllLights()
         if self._studio_light:
             kit.AddLightsToRenderer(self.renderer)
@@ -5581,8 +5584,7 @@ class Player:
         # face, plus a standoff, plus how far the collector's own geometry
         # stands off that face. Running an observation through a model puts a
         # measured number and a modelled one in series, so when the home is
-        # picked the standoff and the surface term are dropped and the gap is
-        # `scale * (tip_z - home_z)` exactly.
+        # picked the surface term is dropped.
         #
         # ALL THREE AXES COME FROM IT, not Z alone. The home is not a point on
         # the spin axis: a real pick sits 42.93 mm off that axis in X and
@@ -5591,7 +5593,7 @@ class Player:
         # part of the print. Dropping its XY would discard the whole point of
         # the pick and start the nozzle inside the dome.
         #
-        # IT SEATS THE FILE'S ZERO, not the collector. `rotary_transform` now
+        # IT SEATS THE FILE'S ZERO, not the collector. `rotary_transform`
         # subtracts this pick from every exported coordinate, so g-code (0, 0, 0)
         # IS this point; the collector's own placement is the seat above, and the
         # two are independent -- moving one does not move the other.
@@ -5641,7 +5643,7 @@ class Player:
                 #
                 # `surface_above_bed` is 0 on a pair whatever happens here (the
                 # file measures from the collector's own origin), so the two
-                # branches now differ in one thing only: WHERE g-code Z = 0
+                # branches differ in one thing only: WHERE g-code Z = 0
                 # lands -- the picked home, or the collector's own datum.
                 gap = (m.scale * (self._mach_tip[2] - seat_top)
                        - m.standoff)
@@ -5721,9 +5723,8 @@ class Player:
         # UNCALIBRATED case is the one that has to be loud: with no datum the
         # software has never been told where the axis is, so it falls back to the
         # holder's auto-detected top face and the rod is almost certainly in the
-        # wrong place. Saying so is the whole reason the `axis_height` field was
-        # removed instead of being defaulted -- a believable number in that slot
-        # is what let a STALE datum from a previously-loaded bed STL go unnoticed.
+        # wrong place. There is no `axis_height` default: a believable number
+        # in that slot would let a STALE datum from another bed STL go unnoticed.
         # ONE LINE PER JOINT, collector-first, because a five-axis rig has two and
         # reporting only the first is how a silently-ignored mount reads as fine.
         # The ROD line belongs to the mandrel alone: a curved collector has no rod,
@@ -5743,12 +5744,12 @@ class Player:
                     note = ("   (axis through %s of its own STL, picked)"
                             % (np.round(r.pivot, 4).tolist(),))
                 else:
-                    note = ("   *** NO ROTATION CENTRE PICKED: this joint DOES "
+                    note = ("   *** NO ROTATION CENTER PICKED: this joint DOES "
                             "NOT TURN, and neither does anything mounted on "
                             "it. There is no line to turn about, and using the "
                             "STL's origin instead would swing the body across "
                             "the scene at a plausible angle. Calibrate it on "
-                            "the Machine page.")
+                            "the Printer & collector page.")
                 body = (os.path.basename(paths[i]) if paths[i]
                         else "no body STL (the joint turns, nothing is drawn)")
                 lines.append(f"  rotary joint {i}: word {r.word} about {r.axis}, "
@@ -5765,7 +5766,7 @@ class Player:
                 note = ("   *** NO COLLECTOR-AXIS DATUM SET: the collector is "
                         "drawn on the holder's auto-detected top face and is "
                         "probably not where it actually is. Calibrate the axis "
-                        "on the Machine page (Bed STL -> Calibrate).")
+                        "on the Printer & collector page (Bed STL -> Calibrate).")
             rod = ""
             if self._frame is not None and m.rotary_count == 1:
                 rod = f"mandrel r{r.radius:.3f} x {r.length:.3f} mm"
@@ -6570,16 +6571,14 @@ class Player:
         This is the same `mew_deposition.make_transform` install `mew_export` does
         before it writes an STL, driven from the knobs this player already carries --
         so a mesh rebuilt here matches the exported one instead of being the raw
-        commanded path. A no-op (and byte-identical to the old behaviour) unless
+        commanded path. A no-op unless
         `--physics-deposit` is on and the physics modules are present; any failure
         degrades to the commanded rebuild rather than losing the mesh.
 
-        `fill_per_tau` is passed for the same reason every other knob is: 93dc508
-        named four consumers of the Corner-resolution field and wired three, so
-        this rebuild refined at the hardcoded 6 while `mew_export` (:169) baked
-        the `.depo` at the field and the live march (`_init_live_relay`) marched
-        at it -- the one path where the rebuilt mesh did NOT match the exported
-        one, at any setting but 6.
+        `fill_per_tau` is passed for the same reason every other knob is:
+        `mew_export` bakes the `.depo` at the Corner-resolution field and the live
+        march (`_init_live_relay`) marches at it, so a rebuild at any other value
+        would not match the exported mesh.
 
         Yields whether the transform was actually installed. `_build_deposition`
         passes that straight to `_adopt_laid_jet_source`, because it is the same
@@ -6611,7 +6610,7 @@ class Player:
                     installed = True
                 except Exception as exc:  # noqa: BLE001 -- fall back, never fail
                     sys.stderr.write("gcode_player: physics deposition transform "
-                                     "unavailable, drawing the commanded fibre "
+                                     "unavailable, drawing the commanded fiber "
                                      "(%s)\n" % exc)
             yield installed
         finally:
@@ -6834,11 +6833,10 @@ class Player:
                         return_paths=True)
                 verts, cells, vtimes, normals, colors = mesh
                 # Re-anchor the jet to the fibre this mesh was actually tubed from.
-                # Until now the no-cache path left the jet on the COMMANDED vertices
-                # while the mesh followed the laid centreline, so the jet bottom sat
-                # on a curve the fibre no longer occupied -- it hung on the commanded
-                # pass endpoints and stretched across the laid path until the next
-                # linking loop yanked it back.
+                # Left on the COMMANDED vertices while the mesh follows the laid
+                # centreline, the jet bottom would hang on the commanded pass
+                # endpoints and stretch across the laid path until the next
+                # linking loop yanks it back.
                 self._adopt_laid_jet_source(laid, diameter,
                                             reshaped=laid_reshaped)
                 is_lines_used = False
@@ -7476,7 +7474,7 @@ class Player:
             geometry of an earlier layer and resolve to the wrong one.
 
         Returns seconds. Never smaller than `_LIVE_LEAD_FLOOR`: a file whose layers
-        are too short to afford the first requirement keeps the old flat bracket
+        are too short to afford the first requirement keeps the floor's flat bracket
         rather than getting a worse one, so this can only ever widen.
         """
         floor = float(self._LIVE_LEAD_FLOOR)
@@ -7503,8 +7501,8 @@ class Player:
         """Print-time seconds the file spends at one commanded Z, or the whole path
         when it never changes Z.
 
-        Grouping by COMMANDED Z is what makes this survive the file the old comment
-        worried about: with no Z moves there is one group, the answer is the whole
+        Grouping by COMMANDED Z is what makes this survive a file with
+        no Z moves: there is one group, the answer is the whole
         path, and the cap stops binding -- which is right, because a single-layer
         file has no repeated geometry for the projection to confuse.
 
@@ -7513,8 +7511,7 @@ class Player:
         ramps Z, and re-timing resamples that ramp, so a 6-layer scaffold parses as
         51 Z groups -- 6 real layers of 272-296 s and 45 slivers of under 2 ms.
         Counting groups, the slivers are the majority and the median is 0.000 s,
-        which collapses the cap and silently returns the whole feature to the floor
-        (measured: `40x20 F400` reported a 6.00 s bracket with the bug in place).
+        which collapses the cap and silently returns the whole feature to the floor.
         Weighting by duration asks instead "how long is the layer the head is in
         right now", which is the quantity the bracket has to stay under, and it
         needs no threshold to separate a sliver from a layer."""
@@ -8087,6 +8084,9 @@ class Player:
     #: isometric: its fibres wrap a tube, and looking down hides the tube.
     OPENING_DIR_FLAT = (1.0, -1.0, 2.45)
     OPENING_DIR_ISO = (1.0, -1.0, 0.8)
+    # The Printer link, which always draws the printer: from the front left,
+    # since the MEWron's X-axis upright hides the print from the front right.
+    OPENING_DIR_LIVE = (-1.0, -1.0, 0.8)
 
     def _opening_view_dir(self):
         """The direction the camera opens along (distance is set by framing)."""
@@ -8131,7 +8131,7 @@ class Player:
         if self.live_adjust:
             # real-time mode: the deposition is time-marched from the launch
             # parameters as the clock advances -- NO whole-scaffold precompute up
-            # front (the launch freeze the old re-lay paid is gone). The march owns
+            # front, so launch does not freeze. The march owns
             # the mesh + jet anchor from here, not the cache; the initial build seeds
             # the in-progress tip so the jet is anchored before playback.
             self._depo_visible = True
@@ -8337,14 +8337,14 @@ def build_parser():
                          "design, where it would normally step down to fit "
                          "the one memory rule (draw_budget). If the tube "
                          "does not fit, VTK aborts the viewer. The "
-                         "Simulation page's 'Lower the quality to fit "
+                         "Simulation page's 'Lower to fit "
                          "memory' box, unticked, or its 'Draw full quality "
                          "anyway'.")
     # Explicit .depo sidecar path (the GUI's last_depo). Without it the cache is
     # only searched next to the STL / the g-code -- which both miss for a g-code
     # IMPORT at a preview quality (no STL; cache next to -o in the session folder,
     # g-code elsewhere), silently degrading the locked sim to the commanded
-    # (square) path. Omitted -> the old search, byte-identical.
+    # (square) path. Omitted -> the player searches for it.
     ap.add_argument("--depo", default=None,
                     help="deposition sidecar (.depo.npz) the export wrote; "
                          "checked before the STL-/g-code-adjacent search")

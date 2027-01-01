@@ -212,7 +212,7 @@ _BAND_WHAT = {
               "solver up to",
 }
 _BAND_WHY = {
-    "raw": "Two points a fibre apart on the collector then read further apart "
+    "raw": "Two points a fiber apart on the collector then read further apart "
            "than that in the chart and the index drops the contact silently.",
     "local": "The contact index measures through the local chart, so it is not "
              "WRONG here -- it is expensive: the candidate block widens with "
@@ -223,7 +223,7 @@ _BAND_WHY = {
               "construction -- it is how far it has actually been measured "
               "(measured 48.6% to 81.9%, mean error 1.8-2.7 um for the "
               "approximate solver and 7.3-17.4 um for the preview drape, on a "
-              "21.81 um fibre). Past "
+              "21.81 um fiber). Past "
               "it there is no evidence, so it refuses rather than degrading "
               "quietly. The EXACT sag solver measures locally and will take "
               "this design.",
@@ -1008,10 +1008,7 @@ class Profile(object):
     positive where the surface curves AWAY from the outward normal, matching
     `CylinderFrame`'s `k2 = +1/R0` and the `k/(1 + k*h)` offset rule, which
     only shrinks a curvature as the wall grows if convex is positive. Concave
-    is therefore negative and is representable rather than refused -- the
-    five-axis spec puts concave in v1 because Terranova's
-    validation collector carries a concave region and is our only external
-    comparator.
+    is therefore negative and is representable rather than refused.
     """
 
     #: True when the meridian is straight, i.e. k1 == 0 everywhere, which is
@@ -1684,7 +1681,7 @@ class RevolutionFrame(DepositionFrame):
             worst = float(np.min(m))
             raise OffsetSurfaceFold(
                 "the deposition surface has folded through the collector's "
-                "centre of curvature: the smaller principal stretch "
+                "center of curvature: the smaller principal stretch "
                 "`1 + k*h` is %r at wall height h = %r, and a stretch <= 0 is "
                 "not a length. This is a CONCAVE patch whose radius of "
                 "curvature is no larger than the wall built on it. Lower the "
@@ -1898,7 +1895,7 @@ class RevolutionFrame(DepositionFrame):
                 "goes: at meridian u = %.6g mm it comes %.6g mm from the axis "
                 "of revolution, inside the %.6g mm POLE EXCLUSION for a %.6g mm "
                 "patch (%s). The chart is `v = rho*phi` and rho -> 0 there, so "
-                "two points one fibre apart on the collector can be any "
+                "two points one fiber apart on the collector can be any "
                 "distance apart in the chart -- and the contact index measures "
                 "in the chart, so it would drop the supports rather than "
                 "report anything. The surface itself is fine: a dome's pole is "

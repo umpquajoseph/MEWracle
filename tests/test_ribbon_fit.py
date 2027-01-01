@@ -23,8 +23,8 @@ clean run is the GREEN control):
                          in the window, or listed in More's menu while
                          More is.
   no_room_wasted         RED: `fit` folding three tools more than it must.
-                         The same defect as folding whole groups, as it did
-                         until 2026-10-31: 212 px empty at 1080 with all of
+                         Folding whole groups wastes room the same way:
+                         212 px empty at 1080 with all of
                          Inspect (344 px) in More.
   wide_is_as_built       RED: `widths` never letting level 0 fit (always
                          compact).
@@ -236,9 +236,12 @@ def popup_reads_state():
           and fit.more.cget("text") == "More", f"folded {folded}")
     m = fit._popup()
     heads = [m.entrycget(i, "label") for i in range(m.index("end") + 1)
-             if m.type(i) == "command" and m.entrycget(i, "label").isupper()]
+             if m.type(i) == "command"
+             # a caption is greyed; the File group also has a tool "File"
+             and m.entrycget(i, "state") == "disabled"
+             and m.entrycget(i, "label") in {b._rg["title"] for b in fit.folded()}]
     check("More lists each folded group under its caption, in order",
-          heads == [t.upper() for t in folded], f"{heads} vs {folded}")
+          heads == folded, f"{heads} vs {folded}")
     save = app._gce_ptools["presets"]
     was = save.cget("state")
     save.configure(state="disabled")

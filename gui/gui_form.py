@@ -124,9 +124,15 @@ def exempt(widget, reason):
     return widget
 
 
+def divider(parent):
+    """A horizontal line between groups, for the caller to pack or grid. A 1 px
+    frame, because ttk's separator takes no theme color."""
+    return ttk.Frame(parent, style="Hairline.TFrame", height=1)
+
+
 def label_text(text, unit=None):
-    """``"Speed", "mm/min"`` -> ``"Speed (mm/min):"``. A trailing colon on `text`
-    is tolerated and not doubled; an empty text stays empty."""
+    """``"Speed", "mm/min"`` -> ``"Speed (mm/min)"``. A trailing colon on `text`
+    is dropped."""
     t = (text or "").rstrip()
     if t.endswith(":"):
         t = t[:-1].rstrip()
@@ -134,7 +140,7 @@ def label_text(text, unit=None):
         return ""
     if unit:
         t = "%s (%s)" % (t, unit)
-    return t + ":"
+    return t
 
 
 class _CardLabels:

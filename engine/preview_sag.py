@@ -85,25 +85,19 @@ _SELF_SIN_FLOOR = 0.05
 # `G1 X100 Y100` repeated after every move of a 15 mm scaffold).
 #
 # Samples: the drape lays one sample per `h` of fibre, and its time grows with
-# them -- 0.6 M samples took 0.9 s, 11.6 M (50 mm / 0.25 / x20, physics on)
-# 26 s. Past 16 M the picture is no longer live; that edit was 21 M.
+# them (about 26 s at 11.6 M). Past 16 M the picture is no longer live.
 #
 # Self-pair candidates (`g2f._self_pair_load`): the same-fibre crossing finder
 # (`_SegIndex.seg_pairs`)
 # emits one candidate per CELL two segments share before it deduplicates, so
 # long legs retraced along one corridor cost (pairs x shared cells), not
-# pairs. That edit's 904 segments asked for 290 M candidates -- 2.2 GB in one
-# array, then 7 GB -- where the largest design measured asks for 0.5 M; 31 M
-# peaked at 1.5 GB, so 20 M holds the drape near 1.2 GB.
+# pairs. Large designs ask for about 0.5 M; 20 M holds the drape near 1.2 GB.
 #
 # Raster scale: the heightmap cell grows past one diameter once the print's
 # raster outgrows `_MAX_GRID ** 2` cells (`_raster_cell`), so one far coordinate
-# still coarsens it for the whole print -- by its AREA now, not its longest
-# side, which is what let one axial `X100` on a 12 mm tube (an AREA of 100 x
-# 9.4 mm, well inside the budget) coarsen it to 3.3 diameters. A cell many
-# diameters wide cannot see a contact, and the dilation's plan grows with it:
-# one `G1 X1000000 Y1000000` (a 714 mm cell) passed 3 GB. Designs sit at 1-4
-# diameters (a 50 mm scaffold is 1.8 at 20 um).
+# coarsens it for the whole print, by its AREA. A cell many diameters wide
+# cannot see a contact, and the dilation's plan grows with it. Designs sit at
+# 1-4 diameters (a 50 mm scaffold is 1.8 at 20 um).
 _MAX_DRAPE_SAMPLES = 16_000_000
 _MAX_SELF_CANDIDATES = 20_000_000
 _MAX_CELL_DIAMETERS = 10.0
@@ -111,13 +105,11 @@ _MAX_CELL_DIAMETERS = 10.0
 # A FLAT bed's raster is TILED (`_Tiles`): cells are stored only in the
 # `_TILE x _TILE` tiles a fibre passes within reach of, so the cell is held to
 # one diameter by the area the fibre COVERS, not by the box around the whole
-# print. Until 2026-12-01 the box set it, and the box includes the laid lead-in
-# from the machine origin and the exit move: a 20 mm scaffold at 10 um counted
-# as 60 x 35 mm, the cell became 33 um (3.3 diameters) and the drape stepped
-# over the 2-diameter crossing peaks (`_diagnostics/crossing_preview_20261201/`).
+# print (which includes the laid lead-in from the machine origin and the exit
+# move): a coarser cell would let the drape step over the crossing peaks.
 # `_MAX_RASTER_CELLS` is the stored-cell budget, about 46 bytes a cell (H,
 # the segment twin, occupancy, the wall angle and the self-lift mask): 280 MB
-# at most, where a dense raster at one diameter over that box was 860 MB.
+# at most.
 _TILE_SHIFT = 5
 _TILE = 1 << _TILE_SHIFT
 _MAX_RASTER_CELLS = 6_000_000
@@ -906,8 +898,8 @@ def _thin3_fast_mask(p, tol):
     gathers of `p`: the same arithmetic in the same order, so the same
     mask, at 0.6x the time.
 
-    Moved here from `gui_preview` (which still calls it for the display
-    thin) on 2026-12-01, for `_simplify`'s flat-bed output."""
+    `gui_preview` calls it for the display thin, `_simplify` for its flat-bed
+    output."""
     n = len(p)
     if n <= 2:
         return np.ones(n, dtype=bool)
@@ -1013,9 +1005,7 @@ def _raster_cell(diameter, x_span, y_span):
     The cell is the smallest at which `(x_span/c + 6) * (y_span/c + 6)` -- the
     raster's two sides at `c`, the 2-cell pads and the +2 of their rounding
     included -- fits the budget, so the bound holds for a thin print too. It
-    is never coarser than the old rule's (`min`), which bounded memory by its
-    own square already: every print that drew at one diameter still does, and
-    the fix can only make a raster finer."""
+    is never coarser than `longest side / _MAX_GRID` (`min`)."""
     budget = float(_MAX_GRID) ** 2
     a, b = float(x_span), float(y_span)
     q = budget - 36.0
@@ -1161,8 +1151,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
             # The samples are one per half cell, so a print with more fiber
             # than the sample budget holds at one diameter is draped at the
             # cell whose samples fit (`fit`), not refused: crossings are then
-            # read less sharply, as every print was before the raster was
-            # tiled. It draws exactly what the old box-sized rule drew
+            # read less sharply. It draws exactly what one box-sized cell draws
             # (`_raster_cell` over the whole box, whose samples had to fit
             # the same budget) and refuses what it refused: a 20 mm, 100-layer
             # scaffold at 0.05 mm and 10 um would otherwise drape at a cell
@@ -1596,9 +1585,9 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
             # At a true inter-fibre crossing the raster may have chosen a
             # neighbouring bin.  Override only that anchor with the solved
             # earlier centreline's exact one-diameter rest height.
-            # `_periodic_anchor_floors` is named for its original (mandrel)
-            # motivation but is general: it only reads `prior.rest_heights`,
-            # a `_SegIndex` query with no periodicity requirement of its own.
+            # `_periodic_anchor_floors` is general: it only reads
+            # `prior.rest_heights`, a `_SegIndex` query with no periodicity
+            # requirement of its own.
             #
             # IT OWES THE FUSION SINK. The
             # raster floor above has already had `sink` taken off every
@@ -1727,7 +1716,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
         # (period_v is not None is one of is_curved's own disjuncts), but a
         # curved frame need not be periodic. `RevolutionFrame` (dome/bowl/cone)
         # never wraps (`period_v` is always None) yet its metric varies with
-        # meridian position, so `period is not None` alone left every
+        # meridian position, so `period is not None` alone would leave every
         # non-mandrel five-axis design dilating with a uniform-index kernel
         # against a non-uniform arclength.
         # `_MetricDilator` itself has no periodicity assumption baked in (no
@@ -1897,12 +1886,11 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0, cell=None,
             xy, z, t = _simplify(xy, z, t, diameter, s=s_raw,
                                  protected=protected)
         else:
-            # A flat drape samples at half its cell, a cell one diameter
-            # since 2026-12-01: 8.9M samples on a 30-layer, 20 mm, 10 um
-            # scaffold, which `_simplify`'s z-step rule kept nearly all of
-            # (a sagging span steps every sample), and every stage after the
-            # drape paid for. Thinned within `_OUT_BOUND_DIAM` diameters in
-            # 3-D instead: a twentieth of the fiber, no peak lost.
+            # A flat drape samples at half its one-diameter cell: millions of
+            # samples on a 30-layer, 10 um scaffold, nearly all of which
+            # `_simplify`'s z-step rule would keep (a sagging span steps every
+            # sample). Thinned within `_OUT_BOUND_DIAM` diameters in 3-D
+            # instead: a twentieth of the fiber, no peak lost.
             keep = _thin3_fast_mask(np.column_stack([xy, z]),
                                     _OUT_BOUND_DIAM * diameter)
             xy, z = xy[keep], z[keep]

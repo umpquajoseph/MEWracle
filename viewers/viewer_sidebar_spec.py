@@ -51,7 +51,7 @@ BUTTON_ROW_H = 24
 # The rail groups its sections into tabs. A section not named here is its own
 # tab under its own name (the micrograph sliders arrive as "Micrograph").
 TAB_OF_SECTION = {"Scaffold": "Scene", "Printer": "Scene",
-                  "Deviation": "Simulation"}
+                  "Simulation": "Analysis", "Deviation": "Analysis"}
 # transport roles, in bar order (see viewer_embed.EmbedChrome.button's `role`)
 TRANSPORT_ROLES = ("restart", "play", "slower", "faster")
 # what an empty readout value reads before a viewer fills it
@@ -59,24 +59,28 @@ EMPTY_VALUE = "—"
 
 # The readout table's rows, drawn at rail build so the table is there before a
 # viewer sends anything. A row the child does not send (no physics: the Process
-# rows) reads EMPTY_VALUE. `sample` is the widest value the row is expected to
-# show; each rail's width is measured once with these in place.
+# and Jet rows) reads EMPTY_VALUE. The play time is on the transport bar, not here.
+# A row the child sends with "at": <key> takes that row's place in its group (a
+# filament feed's "Feeder rate" stands where Pressure does). `sample` is the
+# widest value the row is expected to show; each rail's width is measured once
+# with these in place.
 READOUT_ROWS = (
-    {"g": "Print", "k": "Time", "sample": "00m 00s / 00m 00s"},
     {"g": "Print", "k": "Line", "sample": "000000"},
-    {"g": "Print", "k": "Move", "sample": "G1 X000.0 Y-000.0"},
-    # the mandrel form is the wider one: X, Z and a many-turn A, read as whole
-    # turns plus the angle within the turn (gcode_player.format_rotary)
-    {"g": "Print", "k": "Position",
-     "sample": "X -000.0 Z 00.00 A 000 turns + 000.0°"},
+    {"g": "Print", "k": "Command", "sample": "G1 X000.000 Y000.0000"},
+    # `wide` is a rotary reading, whole turns plus the angle within the turn
+    # (gcode_player.format_rotary): only a print that turns something widens
+    # the sidebar.
+    {"g": "Print", "k": "Position", "sample": "X -000.0 Y -000.0 Z 00.00",
+     "wide": "X -000.0 Z 00.00 A 000 turns + 000.0°"},
     {"g": "Process", "k": "Voltage", "knob": "voltage", "sample": "00.0 kV"},
     {"g": "Process", "k": "Pressure", "knob": "pressure", "sample": "00.0 psi"},
     {"g": "Process", "k": "Temperature", "knob": "temperature", "sample": "000 °C"},
-    {"g": "Process", "k": "Speed", "knob": "speed",
-     "sample": "000 / 000 mm/min"},
-    {"g": "", "k": "Diameter", "sample": "000 µm"},
-    {"g": "", "k": "CTS", "sample": "000 mm/min · v/CTS 0.00"},
-    {"g": "", "k": "Jet lag", "sample": "00°"},
+    {"g": "Process", "k": "Set speed", "knob": "speed", "sample": "0000 mm/min"},
+    {"g": "Jet", "k": "Speed", "sample": "0000 mm/min"},
+    {"g": "Jet", "k": "CTS", "sample": "0000 mm/min"},
+    {"g": "Jet", "k": "Speed/CTS", "sample": "00.00"},
+    {"g": "Jet", "k": "Fiber diameter", "sample": "000 µm"},
+    {"g": "Jet", "k": "Jet lag", "sample": "0.00 mm, 00°"},
 )
 
 
@@ -85,9 +89,21 @@ READOUT_ROWS = (
 # both renderers. The child sends LISTING_ROWS lines (LISTING_ROWS // 2 either
 # side of the current one); a line is cut to LISTING_COLS characters, its
 # number included.
-LISTING_REPLACES = (("Print", "Line"), ("Print", "Move"))
+LISTING_REPLACES = (("Print", "Line"), ("Print", "Command"))
 LISTING_ROWS = 11
 LISTING_COLS = 30
+
+
+def is_wide(row, text):
+    """Whether this value needs the row's `wide` width: the one row that has
+    one is Position, and a rotary reading is the one with a degree sign."""
+    return "wide" in row and "°" in (text or "")
+
+
+def readout_by_row(rows):
+    """{(group, key of the table row): the sent row}, a row with "at" filed
+    under the table row it stands in for."""
+    return {(r.get("g", ""), r.get("at") or r.get("k", "")): r for r in rows}
 
 
 def readout_knobs(controls):

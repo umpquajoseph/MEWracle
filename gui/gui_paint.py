@@ -1,20 +1,16 @@
 """gui_paint.py -- make a MODULE-CARD swap arrive as one frame instead of
 filling in. Cards only: see the scope note at the bottom.
 
-**The symptom.** Opening or closing a module card painted the new content in
-stages -- you watched it fill in over most of a second.
+**The symptom.** Without it, opening a module card paints the new content in
+stages: you watch it fill in over most of a second.
 
 **Why.** On Windows every Tk widget is a real HWND. The Scaffold page holds
 ~1200 of them and the whole app ~3200, so a swap exposes hundreds of separate
 windows and Windows delivers a `WM_PAINT` to each, straight to the screen. Tk
-buffers none of it. Profiling a page switch put 590 ms of 623 ms inside Tcl with
-barely a thousand Python calls in the whole switch, so this is not a slow
-callback and no Python tuning touches it.
-
-That is also why making the swap FASTER did not make it LOOK different: an
-earlier pass cut the card swap 3.4x by stacking the two halves and `lift()`ing
-instead of unmapping, and the staged fill survived untouched. Fewer maps, same
-number of separately-painted child windows.
+buffers none of it. Nearly all the time is inside Tcl, so this is not a slow
+callback and no Python tuning touches it. Mapping fewer windows makes the swap
+faster but not smoother: the number of separately-painted child windows is the
+same.
 
 **What this does.** `WS_EX_COMPOSITED` asks Windows to composite a window's
 entire child hierarchy into an off-screen buffer and blit it once. Under it the
@@ -54,18 +50,16 @@ costs more painting than it saves, so `gui_shell.goto_page` deliberately has no
 fence; its docstring says so. Wire this into a card-sized swap, not a page-sized
 one, and re-run that A/B before believing otherwise.
 
-The page switch's own defect was never a paint-batching problem at all: a
+A page switch's own cost is not a paint-batching problem: a
 notebook UNMAPS the old page and MAPS the new one, and the remap sets off a
 relayout cascade (paned re-division, scroll-frame width + scrollregion, preview
 re-render) delivered as `<Configure>` events after the switching call returns.
-`gui_pagestack` removes it by never unmapping a page. Read that module before
-theorising about page switches again.
+`gui_pagestack` removes it by never unmapping a page.
 
 **Why it is set around a swap and cleared after, never left on.**
 `PrintWindow(PW_RENDERFULLCONTENT)` -- which `capture_ui.grab` uses for every
-visual check in this repo -- HANGS on a composited window. A probe that called
-it burned six minutes of CPU and produced nothing. So the style must be off
-whenever the oracle might photograph the window, and the narrowest way to
+visual check in this repo -- HANGS on a composited window. So the style must be off
+whenever a check might photograph the window, and the narrowest way to
 guarantee that is to hold it across one swap only.
 
 The usual objection -- that `WS_EX_COMPOSITED` breaks OpenGL child windows --

@@ -25,8 +25,7 @@ THREE COMPARATORS, none of them this file's own arithmetic:
      `(1.0, metric_v(h), 0.0)` exactly, not to a tolerance: `a == 1.0` and
      `c == 0.0` are what make every call site's `a*du` and `dv - c*du`
      bit-exact, and `b` is `metric_v`'s expression verbatim. The digest guard
-     in `test_mandrel_sag.py` is the other half of that statement (with
-     `test_mandrel_placement.py`, removed 2026-10-30), and both were measured to go RED on a ONE-ULP
+     in `test_mandrel_sag.py` is the other half of that statement, and both were measured to go RED on a ONE-ULP
      change to `b`.
 
 AND THE CONTROL THAT MAKES THE REST EVIDENCE.
@@ -35,9 +34,8 @@ zero and requires it to FAIL. That control is not decoration. With the shear
 dropped, `test_mew_incremental`, `test_mew_fusion`, `test_sag_reset`,
 `test_sag_approx`, `test_sag_crest`, `test_mandrel_sag`,
 `test_mandrel_placement`, `test_frame_contract` and `test_five_axis_frame` ALL
-STAY GREEN -- measured 2026-09-08 -- because not one of them solves on a
-doubly-curved frame. The first implementation of this slice dropped `c`, was
-wrong by 34% of span on a 5 mm dome, and passed all nine.
+STAY GREEN -- measured -- because not one of them solves on a
+doubly-curved frame. Dropping `c` is wrong by 34% of span on a 5 mm dome.
 """
 
 import os as _os, sys as _sys
@@ -118,8 +116,7 @@ def projected_span_error(frame, u0, h, shear=True, nsub=16):
     rather than assumes.
 
     `shear=False` is the planted defect the control needs -- the same
-    expression with `c` forced to zero, which is what the first implementation
-    of this slice computed.
+    expression with `c` forced to zero.
     """
     path = mew_project.project_pattern(mew_project.FrameSurface(frame),
                                        _serpentine(), (u0, 0.0), step=0.25)

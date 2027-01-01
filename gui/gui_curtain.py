@@ -46,6 +46,9 @@ What `_armed` keeps out is a change nobody just asked for (a worker finishing)
 and a drag: a held button more than `_DRAG_S` old, or Windows' own move/size loop,
 must keep drawing live. Typing disarms, so a field's hand-edit marker cannot
 freeze the text being typed. A separate Toplevel is its own window, not covered.
+Two more changes raise nothing (`_unseen`): one inside a page that is not on top
+(the Print page refreshes itself from behind the others), and one that puts a
+widget where it already is.
 
 No-op off Windows, and no-op if the toggle below is off.
 """
@@ -109,6 +112,7 @@ class _GUITHREADINFO(ctypes.Structure):
 
 
 _api = None
+_stacks = []        # the PageStacks alive: `_unseen` asks which page is on top
 _cover = None       # the one curtain up, or None
 _click_at = 0.0     # monotonic time of the last button press or release
 _press_at = 0.0     # ...of the last press
@@ -314,6 +318,29 @@ def _changes_layout(cmd):
                                or words[1].startswith("."))
 
 
+def add_stack(stack):
+    """Register a PageStack, so `_unseen` knows which page is on top."""
+    _stacks.append(stack)
+    stack.bind("<Destroy>", lambda e: e.widget is stack and stack in _stacks
+               and _stacks.remove(stack), add="+")
+
+
+def _unseen(root, cmd):
+    """True when this layout command changes nothing on screen: its widget is
+    in a page that is not on top, or is already as the command leaves it."""
+    words = cmd.split()
+    path = next((w for w in words[1:] if w.startswith(".")), "")
+    if any((path + ".").startswith(page + ".") for s in _stacks
+           for page in s.covered()):
+        return True
+    if words[0] in ("grid", "pack", "place") and path == words[-1]:
+        has = root.tk.call("winfo", "manager", path)
+        if words[1] in ("remove", "forget"):
+            return has != words[0]
+        return words[0] != "pack" and has == words[0]
+    return False
+
+
 def watch(root):
     """Cover whatever a click goes on to change, anywhere under `root`. Call
     once, after the window is built."""
@@ -322,7 +349,7 @@ def watch(root):
 
     def traced(cmd, _op):
         try:
-            if _changes_layout(cmd):
+            if _changes_layout(cmd) and not _unseen(root, cmd):
                 if _cover is not None:
                     _cover["quiet"] = 0
                 elif _armed():

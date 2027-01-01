@@ -16,8 +16,7 @@ window:
 Because the SCENE renderer's viewport starts at the sidebar's right edge, the 3D
 content is physically clipped to the right region and can never bleed under the
 sidebar. The transparent overlay then draws text and buttons in a controlled
-order, so nothing hides behind a backdrop rectangle -- the bug the earlier
-single-renderer version had.
+order, so nothing hides behind a backdrop rectangle.
 
 Fonts: this text is VTK text, not Tk, so it does not pick up the GUI's Helvetica
 automatically. The bundled `<app>/../Font/**/Helvetica.ttf` is loaded into every
@@ -179,8 +178,7 @@ def apply_font(text_prop, bold=False):
 
 # Shared with the minimized ttk rail (viewer_sidebar_spec.SIDEBAR_W) so the two
 # states are the SAME width. 240 px clears the player's widest readout line --
-# "v(act/set) NN.N/NN.N mm/s xN.NN", scale suffix and all -- which the old 160 px
-# clipped once playback was sped up (the reported spillover).
+# "v(act/set) NN.N/NN.N mm/s xN.NN", scale suffix and all.
 SIDEBAR_WIDTH_PX = SIDEBAR_W
 _PAD_X          = 12          # left inset for all sidebar content
 _TITLE_SIZE     = 15
@@ -773,9 +771,7 @@ class ViewerChrome:
 
     def hit_test(self, cx, cy):
         # The hit region IS the row rect layout() drew (stored per row), so the
-        # click target always matches the visible control exactly -- the rule
-        # that fixed the old top-vs-bottom anchor mismatch stays honoured by
-        # construction now.
+        # click target always matches the visible control exactly.
         rows = self._top_rows
         if self._transport_btn is not None:
             rows = list(rows) + [self._transport_btn]
@@ -868,19 +864,14 @@ class ViewerChrome:
 # Pixel measures PORTED from the ttk rail (gui_embed.ViewerPanel._build_rail and
 # the widgets it builds), read off a capture_ui render of the Viewer page at
 # standard DPI. VTK draws text at 72 dpi, so a VTK size in px is the Tk point
-# size x 96/72: MewBody 10 pt -> 13, MewTitle 15 pt -> 20, MewNavSection 8 pt
-# bold -> 11, MewHint 9 pt -> 12.
+# size x 96/72: MewBody and MewHeading 10 pt -> 13.
 _R_PAD_L, _R_PAD_R, _R_PAD_T = 10, 8, 8   # VScrollFrame(padding=(10, 8, 8, 8))
 _R_GAP        = 8                       # gui_fonts.SP["s"] between blocks
-_R_CARD_PX    = 10                      # _card: inner padx=10, pady=8
-_R_CARD_PY    = 8
-_R_TITLE_SIZE = 20
+_R_CARD_PX    = 0                       # the rail's blocks are flat: no inset
+_R_CARD_PY    = 0
 _R_BODY_SIZE  = 13
-_R_GROUP_SIZE = 11
-_R_CHIP_SIZE  = 12
-_R_TITLE_H    = 26                      # the title row
-_R_CHIP_W, _R_CHIP_H = 64, 18           # Paused/Playing: fixed size, both words
-_R_HEADER_H   = 19                      # a readout group header (PRINT)
+_R_GROUP_SIZE = 13                      # a group heading, in bold
+_R_HEADER_H   = 19                      # a readout group heading
 _R_ROW_H      = 22                      # a readout row
 _R_LIST_H     = 16                      # a line of the g-code listing
 _R_RULE       = 11                      # 5 px + hairline + 5 px between groups
@@ -888,34 +879,30 @@ _R_STEP_W, _R_STEP_H = 28, 20           # the readout's -/+ steppers
 _R_TAB_H      = 24                      # SegmentedBar (MewNav + pady 4)
 _R_TAB_PADX   = 14                      # SegmentedBar.PAD_X
 _R_TAB_GAP    = 4                       # pady=(0, 4) under the tab bar
-_R_TOGGLE_H   = 24                      # a switch row (pady 2)
+_R_TOGGLE_H   = 22                      # a check box row
 _R_BTN_H      = 26                      # a ViewerBtn card
 _R_BTN_ROW    = 4 + _R_BTN_H + 2        # pady=(4, 2)
 _R_SLIDER_ROW = 2 + 20 + 18 + 1         # value line + scale, pady=(2, 1)
-_R_SW_W, _R_SW_H = 30, 16               # gui_widgets.ToggleSwitch.W/H
+_R_CHECK, _R_CHECK_GAP = 14, 6          # gui_modern_theme._style_indicators
 _R_LEGEND_ROW = 20                      # the Controls popup's key rows
 # the transport bar: the embedded panel's buttons, same order and widths
-_R_TBTN_W, _R_TPLAY_W, _R_TSPEED_W, _R_TBTN_H = 46, 90, 46, 30
+_R_TBTN_W, _R_TPLAY_W, _R_TSPEED_W, _R_TBTN_H = 34, 34, 42, 30
 
 
-def _circle(cx, cy, r, n=20):
-    import math
-    return [(cx + r * math.cos(2 * math.pi * i / n),
-             cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
-
-
-def _stadium(x, y, w, h, n=10):
-    """A horizontal pill (the switch track), bottom-left at (x, y)."""
-    import math
-    r = h / 2.0
-    pts = []
-    for i in range(n + 1):                      # right cap, bottom -> top
-        a = -math.pi / 2 + math.pi * i / n
-        pts.append((x + w - r + r * math.cos(a), y + r + r * math.sin(a)))
-    for i in range(n + 1):                      # left cap, top -> bottom
-        a = math.pi / 2 + math.pi * i / n
-        pts.append((x + r + r * math.cos(a), y + r + r * math.sin(a)))
-    return pts
+def _tick(x, y, s):
+    """The check mark of an `s`-px box with its bottom-left at (x, y): the same
+    three points the page's own check box draws (gui_modern_theme), as two
+    thick strokes."""
+    pts = [(x + s * 0.24, y + s * 0.48), (x + s * 0.42, y + s * 0.30),
+           (x + s * 0.76, y + s * 0.68)]
+    half = max(0.75, s * 0.065)
+    out = []
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        n = ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+        ux, uy = (bx - ax) / n * half, (by - ay) / n * half
+        out.append([(ax - ux - uy, ay - uy + ux), (bx + ux - uy, by + uy + ux),
+                    (bx + ux + uy, by + uy - ux), (ax - ux + uy, ay - uy - ux)])
+    return out
 
 
 def _glyph(kind, cx, cy, s=10):
@@ -946,12 +933,11 @@ def _glyph(kind, cx, cy, s=10):
 class RailChrome(ViewerChrome):
     """The NATIVE-FULLSCREEN sidebar, laid out like the embedded ttk rail
     (gui_embed.ViewerPanel._build_rail) so the two states of one viewer look
-    the same: a title row with the Paused/Playing chip, the readout as a
-    labelled table card (with the live-edit -/+ steppers), the controls as tabs
-    over one fixed-height card -- on/off controls as switches -- and the key
-    legend in a card at the bottom (the embedded page keeps it behind its
-    toolbar's Controls button; fullscreen has no toolbar). The transport bar
-    carries the panel's restart / play / slower / speed / faster.
+    the same: the readout as a labelled table (with the live-edit -/+
+    steppers), the controls as tabs over one fixed-height area -- on/off
+    controls as check boxes -- and the shortcuts at the bottom (the embedded
+    page keeps them behind its Shortcuts button). The transport bar carries the
+    panel's restart / play / slower / speed / faster.
 
     Built from the SAME captured spec the ttk rail is (`source` is the child's
     viewer_embed.EmbedChrome), grouped by the SAME functions
@@ -969,23 +955,18 @@ class RailChrome(ViewerChrome):
         self._state_fn = state_fn
         self._accent = _hex_to_rgb(self.pal["select_bg"])
         self._accent_fg = _hex_to_rgb(self.pal["select_fg"])
-        self._ok_rgb = _hex_to_rgb(self.pal.get("st_ok", self.pal["fg"]))
+        self._field_rgb = _hex_to_rgb(self.pal.get("field", self.pal["card"]))
+        # the edge of a box to tick, a step stronger than a divider's
+        self._edge_rgb = tuple(0.5 * (a + b) for a, b in
+                               zip(self._border_rgb, self._hint_rgb))
         self._hits = []                  # (x, y, w, h, entry), VTK coords
         self._text_cache = {}            # actor -> last text set
         self._h = 0
 
-        # the base wordmark block becomes the rail's title row
+        # no wordmark: the rail starts with the readout, as the page's does
+        self._title.VisibilityOff()
         self._subtitle.VisibilityOff()
         self._head_rule.VisibilityOff()
-        tp = self._title.GetTextProperty()
-        tp.SetFontSize(_R_TITLE_SIZE)
-        tp.SetVerticalJustificationToCentered()
-        self._chip = None
-        if has_transport:
-            self._chip = {"outer": self._rect_actor(self._ok_rgb),
-                          "inner": self._rect_actor(self._card_rgb),
-                          "text": self._rtext("Paused", _R_CHIP_SIZE,
-                                              self._ok_rgb, just="center")}
 
         controls = list(source.controls)
         self._role = {c["role"]: c["id"] for c in controls if c.get("role")}
@@ -1017,7 +998,7 @@ class RailChrome(ViewerChrome):
                                         just="center")}
         # a card's rects are added BEFORE its contents: the overlay draws in
         # the order actors were added, so a later card would paint over them
-        self._ctl_card = self._card_pair() if self._tab_keys else None
+        self._ctl_card = self._flat_pair() if self._tab_keys else None
         self._items = {}
         for key, specs in tabs.items():
             built = [self._build_item(s) for s in specs]
@@ -1027,11 +1008,11 @@ class RailChrome(ViewerChrome):
         self._legend = None
         rows = spec.legend_rows(source.footers)
         if rows:
-            card = self._card_pair()
+            card = self._flat_pair()
             secs = []
             for section, pairs in rows:
-                hdr = (self._rtext(section.upper(), _R_GROUP_SIZE,
-                                   self._hint_rgb, bold=True)
+                hdr = (self._rtext(section, _R_GROUP_SIZE,
+                                   self._fg_rgb, bold=True)
                        if section else None)
                 secs.append((hdr, [
                     (self._rtext(k, _R_BODY_SIZE, self._fg_rgb),
@@ -1062,10 +1043,15 @@ class RailChrome(ViewerChrome):
         return (self._rect_actor(self._hairline_rgb),
                 self._rect_actor(self._card_rgb))
 
+    def _flat_pair(self):
+        """The same two rects in the rail's own tone: a block with no edge."""
+        return (self._rect_actor(self._sidebar_rgb),
+                self._rect_actor(self._sidebar_rgb))
+
     @staticmethod
     def _set_polys(actor, polys):
         """Fill a _rect_actor with arbitrary convex polygons (icons, the
-        switch's pill and knob)."""
+        tick)."""
         pts = vtk.vtkPoints()
         cells = vtk.vtkCellArray()
         for poly in polys:
@@ -1083,7 +1069,7 @@ class RailChrome(ViewerChrome):
         knobs = spec.readout_knobs(controls)
         rows = list(spec.READOUT_ROWS)
         reset_id = self._role.get("knob:reset")
-        t = {"card": self._card_pair(), "rows": [], "headers": {},
+        t = {"card": self._flat_pair(), "rows": [], "headers": {},
              "rules": [], "status": self._rtext("", _R_BODY_SIZE,
                                                 self._hint_rgb),
              "showing_status": None,
@@ -1102,10 +1088,11 @@ class RailChrome(ViewerChrome):
                 if group is not None:
                     t["rules"].append(self._rect_actor(self._hairline_rgb))
                 if g:
-                    t["headers"][g] = self._rtext(g.upper(), _R_GROUP_SIZE,
-                                                  self._hint_rgb, bold=True)
+                    t["headers"][g] = self._rtext(g, _R_GROUP_SIZE,
+                                                  self._fg_rgb, bold=True)
                 group = g
             r = {"g": g, "k": row["k"], "sample": row["sample"],
+                 "row": row,
                  "key": self._rtext(row["k"], _R_BODY_SIZE, self._hint_rgb),
                  "knob": None, "reset": None}
             knob = row.get("knob") if row.get("knob") in knobs else None
@@ -1157,8 +1144,9 @@ class RailChrome(ViewerChrome):
                         "state_fn": self._src._toggle_fns.get(cid),
                         "name": self._rtext(spec_row["toggle"], _R_BODY_SIZE,
                                             self._fg_rgb),
-                        "track": self._rect_actor(self._hairline_rgb),
-                        "knob": self._rect_actor(self._hint_rgb),
+                        "box": self._rect_actor(self._edge_rgb),
+                        "fill": self._rect_actor(self._field_rgb),
+                        "tick": self._rect_actor(self._accent_fg),
                         "geom": None, "on": None}
             return self._rail_button(cid)
         # slider / number: a label + value line over a track (a number has no
@@ -1195,24 +1183,25 @@ class RailChrome(ViewerChrome):
                               play_label_fn=play_label_fn, on_play=on_play)
         if self._transport_btn is not None:
             self._play_icon = self._rect_actor(self._fg_rgb)
-            ptp = self._transport_btn["actor"].GetTextProperty()
-            ptp.SetFontSize(_R_BODY_SIZE)
-            ptp.SetJustificationToLeft()
+            # the word stays the button's name (labels stream into it); only
+            # its icon is drawn
+            self._transport_btn["actor"].VisibilityOff()
+            for k in ("outer", "inner"):
+                self._transport_btn[k].VisibilityOff()
         for role, glyph in (("restart", "restart"), ("slower", "minus"),
                             ("faster", "plus")):
             entry = self._entry(self._role.get(role))
             if entry is None:
                 continue
-            outer, inner = self._card_pair()
             self._transport_extra.append(
-                {"role": role, "outer": outer, "inner": inner, "glyph": glyph,
+                {"role": role, "glyph": glyph,
                  "icon": self._rect_actor(self._fg_rgb), "entry": entry,
                  "hit": None})
         if any(b["role"] in ("slower", "faster") for b in self._transport_extra):
-            self._speed_text = self._rtext("", _R_BODY_SIZE, self._hint_rgb,
+            self._speed_text = self._rtext("", _R_BODY_SIZE, self._fg_rgb,
                                            just="center")
         ttp = self._transport["actor"].GetTextProperty()
-        ttp.SetColor(*self._hint_rgb)
+        ttp.SetColor(*self._fg_rgb)
         ttp.SetFontSize(_R_BODY_SIZE)
         return a
 
@@ -1229,9 +1218,8 @@ class RailChrome(ViewerChrome):
         extra = {b["role"]: b for b in self._transport_extra}
 
         def card(b, bw):
-            self._set_rect(b["outer"], x, by, bw, _R_TBTN_H)
-            self._set_rect(b["inner"], x + 1, by + 1, bw - 2, _R_TBTN_H - 2)
-            self._set_polys(b["icon"], _glyph(b["glyph"], x + bw / 2.0, mid))
+            self._set_polys(b["icon"], _glyph(b["glyph"], x + bw / 2.0, mid,
+                                              12))
             b["hit"] = (x, by, bw, _R_TBTN_H)
 
         if "restart" in extra:
@@ -1239,9 +1227,6 @@ class RailChrome(ViewerChrome):
             x += _R_TBTN_W + 4
         btn = self._transport_btn
         if btn is not None:
-            self._set_rect(btn["outer"], x, by, _R_TPLAY_W, _R_TBTN_H)
-            self._set_rect(btn["inner"], x + 1, by + 1, _R_TPLAY_W - 2,
-                           _R_TBTN_H - 2)
             btn["hit"] = (x, by, _R_TPLAY_W, _R_TBTN_H)
             self._play_x = x
             self._place_play_label()
@@ -1272,23 +1257,16 @@ class RailChrome(ViewerChrome):
         row["hit"] = (x, track_y - 6, tw, _SLIDER_H + 12)
 
     def _place_play_label(self):
-        """Icon + word, centred together in the play card (the panel's
-        "▶  Play" / "❚❚  Pause")."""
-        btn = self._transport_btn
-        x = self._play_x
-        if btn is None or x is None:
+        """The play button's icon: what a press does next."""
+        btn, x = self._transport_btn, self._play_x
+        if btn is None or x is None or self._play_icon is None:
             return
-        a = btn["actor"]
-        playing = (a.GetInput() or "").strip().lower().startswith("pause")
-        tw = self._w(a) or 36
-        icon_w, gap = 10, 8
-        x0 = x + (_R_TPLAY_W - (icon_w + gap + tw)) / 2.0
-        mid = _TRANSPORT_BOT + _R_TBTN_H // 2
-        if self._play_icon is not None:
-            self._set_polys(self._play_icon,
-                            _glyph("pause" if playing else "play",
-                                   x0 + icon_w / 2.0, mid))
-        a.SetDisplayPosition(int(x0 + icon_w + gap), mid)
+        playing = (btn["actor"].GetInput() or "").strip().lower().startswith(
+            "pause")
+        self._set_polys(self._play_icon,
+                        _glyph("pause" if playing else "play",
+                               x + _R_TPLAY_W / 2.0,
+                               _TRANSPORT_BOT + _R_TBTN_H // 2, 14))
 
     # -- width -------------------------------------------------------------- #
     def _w(self, actor, text=None):
@@ -1317,7 +1295,7 @@ class RailChrome(ViewerChrome):
         live font, + 44, floored at SIDEBAR_W and capped at twice that -- and
         here also at a fraction of the window, so it never eats the scene."""
         card = 2 + 2 * _R_CARD_PX
-        need = self._w(self._title) + 8 + (_R_CHIP_W if self._chip else 0)
+        need = 0
         if self._table is not None:
             kc = self._keycol()
             for r in self._table["rows"]:
@@ -1332,7 +1310,8 @@ class RailChrome(ViewerChrome):
         for items in self._items.values():
             for it in items:
                 if it["kind"] == "toggle":
-                    need = max(need, card + self._w(it["name"]) + 8 + 32)
+                    need = max(need, card + _R_CHECK + _R_CHECK_GAP
+                               + self._w(it["name"]))
                 elif it["kind"] == "button":
                     need = max(need, card + self._w(it["text"]) + 2 * 10 + 2)
                 else:
@@ -1377,18 +1356,6 @@ class RailChrome(ViewerChrome):
         x0 = _R_PAD_L
         cw = sw - _R_PAD_L - _R_PAD_R
         yt = _R_PAD_T
-
-        # title row: the name left, the chip right
-        self._at(self._title, x0, yt + _R_TITLE_H / 2.0)
-        if self._chip is not None:
-            cx = x0 + cw - _R_CHIP_W
-            cy = yt + (_R_TITLE_H - _R_CHIP_H) // 2
-            self._box(self._chip["outer"], cx, cy, _R_CHIP_W, _R_CHIP_H)
-            self._box(self._chip["inner"], cx + 1, cy + 1, _R_CHIP_W - 2,
-                      _R_CHIP_H - 2)
-            self._at(self._chip["text"], cx + _R_CHIP_W / 2.0,
-                     cy + _R_CHIP_H / 2.0)
-        yt += _R_TITLE_H + _R_GAP
 
         if self._table is not None:
             yt = self._layout_table(x0, yt, cw) + _R_GAP
@@ -1510,7 +1477,7 @@ class RailChrome(ViewerChrome):
     def _item_actors(it):
         k = it["kind"]
         if k == "toggle":
-            return [it["name"], it["track"], it["knob"]]
+            return [it["name"], it["box"], it["fill"], it["tick"]]
         if k == "button":
             return [it["outer"], it["inner"], it["text"]]
         return [it["name"], it["actor"], it["track"], it["fill"], it["knob"]]
@@ -1537,11 +1504,11 @@ class RailChrome(ViewerChrome):
                 k = it["kind"]
                 if k == "toggle":
                     yc = iy + _R_TOGGLE_H / 2.0
-                    self._at(it["name"], ix, yc)
-                    sx = ix + iw - _R_SW_W - 1
-                    it["geom"] = (sx, self._h - yc - _R_SW_H / 2.0)
+                    self._at(it["name"], ix + _R_CHECK + _R_CHECK_GAP, yc)
+                    top = iy + (_R_TOGGLE_H - _R_CHECK) // 2
+                    it["geom"] = (ix, self._h - top - _R_CHECK)
                     it["on"] = None                   # repaint at the new spot
-                    self._paint_switch(it)
+                    self._paint_check(it)
                     self._hit(ix, iy, iw, _R_TOGGLE_H, it["entry"])
                 elif k == "button":
                     by = iy + 4
@@ -1564,9 +1531,9 @@ class RailChrome(ViewerChrome):
                 iy += self._item_h(it)
         return yt + card_h
 
-    def _paint_switch(self, it):
-        """gui_widgets.ToggleSwitch, drawn: a pill track with a round knob,
-        accent + knob right while on, hairline + knob left while off."""
+    def _paint_check(self, it):
+        """The page's check box, drawn: an edged field, or the accent with a
+        tick in it."""
         fn = it.get("state_fn")
         try:
             on = bool(fn()) if fn is not None else False
@@ -1575,23 +1542,22 @@ class RailChrome(ViewerChrome):
         if on == it["on"] or it["geom"] is None:
             return
         it["on"] = on
-        sx, sy = it["geom"]
-        it["track"].GetProperty().SetColor(
-            *(self._accent if on else self._hairline_rgb))
-        it["knob"].GetProperty().SetColor(
-            *(self._accent_fg if on else self._hint_rgb))
-        self._set_polys(it["track"], [_stadium(sx, sy + 1, _R_SW_W - 2,
-                                               _R_SW_H - 2)])
-        d = _R_SW_H - 6
-        kx = sx + (_R_SW_W - _R_SW_H + 3 if on else 3) + d / 2.0
-        self._set_polys(it["knob"], [_circle(kx, sy + _R_SW_H / 2.0, d / 2.0)])
+        x, y = it["geom"]
+        s = _R_CHECK
+        self._set_rect(it["box"], x, y, s, s)
+        self._set_rect(it["fill"], x + 1, y + 1, s - 2, s - 2)
+        it["box"].GetProperty().SetColor(
+            *(self._accent if on else self._edge_rgb))
+        it["fill"].GetProperty().SetColor(
+            *(self._accent if on else self._field_rgb))
+        self._set_polys(it["tick"], _tick(x, y, s) if on else [])
 
     def _layout_legend(self, x0, flow_top, cw):
         """The key legend (the panel's Controls popup) as a card pinned to the
         sidebar's bottom -- or straight under the controls when the window is
         too short for both."""
         lg = self._legend
-        ix = x0 + 12
+        ix = x0
         keyw = max([self._w(k) for _hdr, pairs in lg["secs"]
                     for k, a in pairs if a is not None] or [0]) + 14
         hgt = 0
@@ -1622,8 +1588,8 @@ class RailChrome(ViewerChrome):
             actor.SetInput(text)
 
     def refresh_labels(self):
-        """Per tick while native: labels, slider values, the chip, the speed,
-        the switches and the readout values (text and colour only -- nothing
+        """Per tick while native: labels, slider values, the speed, the
+        check boxes and the readout values (text and colour only -- nothing
         here moves a row, so no relayout)."""
         super().refresh_labels()
         state = {}
@@ -1632,26 +1598,16 @@ class RailChrome(ViewerChrome):
                 state = self._state_fn() or {}
             except Exception:  # noqa: BLE001
                 state = {}
-        playing = bool(state.get("playing"))
-        if self._chip is not None:
-            ch = self._chip
-            ch["outer"].GetProperty().SetColor(
-                *(self._accent if playing else self._ok_rgb))
-            ch["inner"].GetProperty().SetColor(
-                *(self._accent if playing else self._card_rgb))
-            ch["text"].GetTextProperty().SetColor(
-                *(self._accent_fg if playing else self._ok_rgb))
-            self._set_text(ch["text"], "Playing" if playing else "Paused")
         if self._speed_text is not None and "speed" in state:
             try:
-                self._set_text(self._speed_text, f"x{float(state['speed']):g}")
+                self._set_text(self._speed_text, f"{float(state['speed']):g}×")
             except (TypeError, ValueError):
                 pass
         self._place_play_label()
         for items in self._items.values():
             for it in items:
                 if it["kind"] == "toggle":
-                    self._paint_switch(it)
+                    self._paint_check(it)
         if self._table is not None:
             self._refresh_table()
 
@@ -1660,11 +1616,24 @@ class RailChrome(ViewerChrome):
         t = self._table
         ro = self._src.readout()
         rows, status = ro if ro is not None else ([], "")
-        got = {(r.get("g", ""), r.get("k", "")): r for r in rows}
+        got = spec.readout_by_row(rows)
+        widen = False
         for r in t["rows"]:
             v = got.get((r["g"], r["k"]))
             self._set_text(r["val"], v.get("v", "") if v is not None
                            else spec.EMPTY_VALUE)
+            if v is not None and r["sample"] != r["row"].get("wide") \
+                    and spec.is_wide(r["row"], v.get("v", "")):
+                r["sample"] = r["row"]["wide"]     # a turning print: widen, once
+                widen = True
+            warn = bool(v is not None and v.get("warn"))
+            if warn != r.get("warned", False):
+                r["warned"] = warn
+                r["val"].GetTextProperty().SetColor(*(_hex_to_rgb(
+                    "#e8b04e" if self._fg_rgb[0] > 0.5 else "#9a5b00")
+                    if warn else self._fg_rgb))
+            self._set_text(r["key"], v.get("k", r["k"]) if v is not None
+                           else r["k"])
         show_status = bool(status)
         self._set_text(t["status"], status or "")
         if t["showing_status"] != show_status:
@@ -1680,6 +1649,8 @@ class RailChrome(ViewerChrome):
             self._show(table, not show_status)
             self._show([t["status"]], show_status)
         self._refresh_listing(spec, t, show_status)
+        if widen:
+            self.layout()
 
     def _listing_rows(self):
         import viewer_sidebar_spec as spec

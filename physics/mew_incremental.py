@@ -277,11 +277,10 @@ class IncrementalDeposition:
                                 for k in range(len(order_z) - 1))
         # Per-cell height cap for the rest-height index: keep, per spatial cell, the
         # structure within ~_LOWER_WINDOW_LAYERS layer heights of that cell's top.
-        # This bounds the per-query candidate count on a tall stack LOCALLY -- the
-        # robust replacement for the old global layer-count eviction, which dropped a
-        # perimeter loop's deep support when the layers above ballooned to other
-        # cells (the trapezoid intersections). Sized from the real layer Z spacing so
-        # it tracks the deepest local rest (~2 layers down in a pore) with margin.
+        # This bounds the per-query candidate count on a tall stack LOCALLY: a
+        # global layer-count eviction would drop a perimeter loop's deep support
+        # when the layers above balloon to other cells. Sized from the real layer Z
+        # spacing so it tracks the deepest local rest (~2 layers down in a pore) with margin.
         gaps = np.diff(np.sort(order_z))
         gaps = gaps[gaps > 1e-9]
         spacing = float(np.median(gaps)) if len(gaps) else self._max_nominal()
@@ -492,7 +491,7 @@ class IncrementalDeposition:
 
     def _use_export_relay(self, li):
         """Whether layer `li`'s re-derive should go through the EXPORT relay
-        (`mew_deposition`) rather than `mew_live` -- the crossover-crest-symmetry fix.
+        (`mew_deposition`) rather than `mew_live`.
 
         `mew_live` samples the touchdown ~5x denser (per-event local-tau windows to
         the fibre END) than `mew_deposition` (windows to the next CORNER, fibre-wide
@@ -768,8 +767,8 @@ class IncrementalDeposition:
             # `dlk` (time->diameter, the physics dynamic diameter) makes the BED rest
             # lift each bottom-layer point's centreline by its own radius, so the
             # fibre UNDERSIDE lands on the plate however the diameter varies along it
-            # -- the fix for the live diameter-edit "float" (a thinner already-laid
-            # stretch no longer sits above a thicker one). None (a manual/non-physics
+            # (a thinner already-laid stretch does not sit above a thicker
+            # one). None (a manual/non-physics
             # diameter) -> the plain bed plane, byte-identical. Matches the export
             # .depo, which bakes the same lift (apply_sag bed_diam_by_time), so the
             # unedited live sim (which rides the cache) and the export stay equal.
@@ -805,7 +804,7 @@ class IncrementalDeposition:
             self._sag_layer(li)
         # per-fibre support radius (uniform fibre -> exact scalar == batch; a fibre
         # carrying a mid-layer diameter edit -> per-point) -- so a later layer rests
-        # on this one at its LOCAL diameter and a mid-layer edit no longer lifts the
+        # on this one at its LOCAL diameter and a mid-layer edit does not lift the
         # whole layer. Built from the true per-point diameter (the SAME one the tube
         # draws), so a fat fibre supports the next layer at its true radius and the
         # crossover sits on top without clipping. Stored so a scrub-back replay
@@ -828,7 +827,7 @@ class IncrementalDeposition:
         """Refresh the in-progress tip: the layer currently being laid (the next to
         commit), SAGGED against the frozen structure below -- so the jet and the
         mesh's leading edge meet the fibre at its RESTING Z, never floating at the
-        commanded layer height (the bug this fixes). Cached by (layer, schedule
+        commanded layer height. Cached by (layer, schedule
         version) via `_sag_layer` so a scrub within one layer doesn't re-solve and
         the committed layer reuses it; the reveal cut at `t` (done by the caller)
         hides the part past the playhead."""

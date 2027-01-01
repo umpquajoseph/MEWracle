@@ -8,7 +8,7 @@ dark/light switch (`gui_widgets.register`):
   * `ToolButton` -- a ribbon tool: a line icon (`gui_ribbon_icons`) over a
     one- or two-line label, as Fusion's toolbar draws them. A command, or a
     menu posted under it (a small caret beside the icon says so).
-  * `ribbon_group` -- a captioned group of tools, its caption under the
+  * `ribbon_group` -- a captioned group of tools, its caption above the
     tools, a hairline after it.
   * `RibbonFit` -- keeps a ribbon inside its window: when it is too wide
     the tools first shrink to their labels, then the rightmost groups fold,
@@ -420,42 +420,27 @@ def eye_images(master):
     return {"on": draw(True), "off": draw(False)}
 
 
-def tree_row_style(master, name):
-    """Fusion's row on the ttk Treeview style `name`: a thin chevron (right
-    closed, down open, nothing on a leaf), then the eye, then the text, with
-    no focus box. Returns the chevrons, which the caller keeps alive."""
-    from PIL import Image, ImageDraw, ImageTk
-    from gui_fonts import dpi_px
-    S = 4
-    n = 12 * S
-
-    def draw(points):
-        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-        if points:
-            ImageDraw.Draw(im).line([(x * S, y * S) for x, y in points],
-                                    fill=(139, 152, 168, 255), width=S + 2,
-                                    joint="curve")
-        side = dpi_px(master, 12)       # scales with the text, as the eye
-        return ImageTk.PhotoImage(im.resize((side, side), Image.LANCZOS),
-                                  master=master)
-    shut = draw([(4.5, 2.5), (8, 6), (4.5, 9.5)])
-    opened = draw([(2.5, 4.5), (6, 8), (9.5, 4.5)])
-    leaf = draw(None)
-    style = ttk.Style()
-    part = name.split(".")[0] + ".indicator"
-    try:
-        style.element_create(part, "image", shut, ("user2", leaf),
-                             ("user1", opened),
-                             padding=(dpi_px(master, 2), 0,
-                                      dpi_px(master, 4), 0))
-    except tk.TclError:         # made once per theme
-        pass
-    style.layout(name + ".Item", [("Treeitem.padding", {
+def tree_row_style(name):
+    """A tree row on the ttk Treeview style `name`: the arrow (right closed,
+    down open, none on a leaf), then the eye, then the text, with no focus
+    box. The arrow is Tk's own: Tk 8.6.15 gives an element drawn from images
+    no state for an open row."""
+    ttk.Style().layout(name + ".Item", [("Treeitem.padding", {
         "sticky": "nswe", "children": [
-            (part, {"side": "left", "sticky": ""}),
+            ("Treeitem.indicator", {"side": "left", "sticky": ""}),
             ("Treeitem.image", {"side": "left", "sticky": ""}),
             ("Treeitem.text", {"side": "left", "sticky": ""})]})])
-    return shut, opened, leaf
+
+
+def tree_arrow(master, folded, ink):
+    """Tk's row arrow as an image in color `ink`, for the title bar over the
+    rows."""
+    from PIL import Image, ImageDraw, ImageTk
+    im = Image.new("RGBA", (13, 13), (0, 0, 0, 0))
+    ImageDraw.Draw(im).polygon(
+        [(3, 1), (3, 11), (8, 6)] if folded else [(1, 4), (11, 4), (6, 9)],
+        outline=ink)
+    return ImageTk.PhotoImage(im, master=master)
 
 
 def clip_window(widget, rects):
@@ -727,20 +712,29 @@ def gcode_index(eng, flavor):
 GROUP_PADX = 4
 GROUP_PADX_COMPACT = 1
 
+#: a ribbon tool's gap above and below; its group's caption is right above it
+TOOL_PADY = (0, 3)
+
+
+def _group_caption(box, title):
+    """The caption line at the top of a ribbon group's `box`."""
+    cap = ttk.Label(box, text=title, style="BarHint.TLabel")
+    cap.pack(side="top", pady=(2, 0))
+    return cap
+
 
 def ribbon_group(bar, title, last=False):
     """A captioned group in `bar` (packed left). Returns the frame its
-    ToolButtons pack into. The group's box carries `_rg` (its title, row,
-    caption and hairline) for `RibbonFit`."""
+    ToolButtons pack into (`TOOL_PADY`). The group's box carries `_rg` (its
+    title, row, caption and hairline) for `RibbonFit`."""
     box = ttk.Frame(bar, style="Bar.TFrame")
     box.pack(side="left", fill="y", padx=(GROUP_PADX, GROUP_PADX))
+    cap = _group_caption(box, title)
     row = ttk.Frame(box, style="Bar.TFrame")
     row.pack(side="top")
-    cap = ttk.Label(box, text=title.upper(), style="BarHint.TLabel")
-    cap.pack(side="bottom", pady=(0, 2))
     sep = None
     if not last:
-        sep = ttk.Separator(bar, orient="vertical")
+        sep = ttk.Frame(bar, style="Hairline.TFrame", width=1)
         sep.pack(side="left", fill="y", pady=6)
     box._rg = {"title": title, "row": row, "cap": cap, "sep": sep,
                "folded": False}
@@ -787,16 +781,15 @@ class RibbonFit:
         self.level = 0
         self._menu = None
         # More: a box like a group's, its button saying the name, the
-        # caption's line kept empty so the ribbon is as tall as before
+        # caption's line kept empty so More lines up with the tools
         self.more_box = ttk.Frame(bar, style="Bar.TFrame")
+        _group_caption(self.more_box, " ")
         self.more = ToolButton(
             self.more_box, "more", "More", menu=self._popup,
             tip="The tools the window is too narrow to show. Widen it to "
                 "bring them back.")
         tk.Frame.configure(self.more, width=_fit_width(bar, "More", True))
-        self.more.pack(side="top", padx=1, pady=(3, 0))
-        cap = ttk.Label(self.more_box, text=" ", style="BarHint.TLabel")
-        cap.pack(side="bottom", pady=(0, 2))
+        self.more.pack(side="top", padx=1, pady=TOOL_PADY)
         bar.bind("<Configure>", lambda _e: self.fit(), add="+")
 
     # -- what is on the ribbon ---------------------------------------------- #
@@ -1119,7 +1112,7 @@ class RibbonFit:
         for n, box in enumerate(self.folded()):
             if n:
                 m.add_separator()
-            m.add_command(label=box._rg["title"].upper(), state="disabled")
+            m.add_command(label=box._rg["title"], state="disabled")
             for t in self.tools(box):
                 if t._fold_info is None:
                     continue

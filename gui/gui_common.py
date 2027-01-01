@@ -105,9 +105,9 @@ WORKER_PIPE_UTF8 = {
 # below names the USER folder, which is the only one the app writes;
 # gui_presets._init_pstore finds a store's shipped twin by its path relative to
 # PRESETS_ROOT. From source PRESETS_ROOT is the git-ignored `my_presets/`, so a
-# `git pull` never meets a file the app wrote. Until 2026-11 the stores were
-# five siblings at the top of the data folder; migrate_preset_layout moves an
-# older install into this layout once.
+# `git pull` never meets a file the app wrote. An older install kept the stores as
+# five siblings at the top of the data folder; migrate_preset_layout moves one
+# into this layout once.
 PRESETS_ROOT = user_presets_dir()
 SHIPPED_PRESETS_ROOT = shipped_presets_dir()
 SHIPPED_PRESETS_PATH = os.path.join(SHIPPED_PRESETS_ROOT, "defaults.json")
@@ -153,7 +153,7 @@ PRESETS_PATH = os.path.join(PRESETS_ROOT, "defaults.json")
 
 
 # --- one-time layout move: the top-level stores -> presets/<kind>/ ---------
-# An install written before 2026-11 keeps each store at the top of the data
+# An older install keeps each store at the top of the data
 # folder: presets/ (scaffold), presets_machine/, presets_physics/,
 # presets_calibration/, presets_flavor/ and the pointer gui_presets.json. From
 # source a `git pull` moves the TRACKED files and leaves a user's own presets
@@ -623,10 +623,15 @@ class VScrollFrame(ttk.Frame):
     The scrollbar appears only when the content overflows and hides itself when
     everything fits. The body's width tracks the viewport so children fill
     horizontally (no horizontal scrollbar). The mouse wheel scrolls only while the
-    pointer is inside this frame, and only when there is overflow."""
+    pointer is inside this frame, and only when there is overflow.
 
-    def __init__(self, parent, padding=0, **kw):
+    `gutter=True` keeps the scrollbar's width free while it is hidden. Needed
+    where a picture scales with the width: otherwise the bar and the picture's
+    height toggle each other and the window freezes."""
+
+    def __init__(self, parent, padding=0, gutter=False, **kw):
         super().__init__(parent, **kw)
+        self._gutter = gutter
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
         self._canvas = tk.Canvas(self, highlightthickness=0, takefocus=0)
@@ -655,6 +660,8 @@ class VScrollFrame(ttk.Frame):
     def _on_yscroll(self, lo, hi):
         # auto-hide: show the bar only while the content overflows the viewport
         if float(lo) <= 0.0 and float(hi) >= 1.0:
+            if self._gutter:
+                self.columnconfigure(1, minsize=self._vsb.winfo_reqwidth())
             self._vsb.grid_remove()
         else:
             self._vsb.grid(row=0, column=1, sticky="ns")

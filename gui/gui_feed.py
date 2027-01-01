@@ -432,7 +432,7 @@ class _FeedMixin(_FeedGcodeMixin):
         if state == last:
             if cause == "command":
                 # a press that changed nothing: what the app said back (a
-                # refusal: "Nothing was applied...") still follows it
+                # refusal: "Not applied: ...") still follows it
                 self._feed_notices("commit")
             return []
         self._feed_last_state = state
@@ -502,9 +502,9 @@ class _FeedMixin(_FeedGcodeMixin):
                 # title; with the scaffold it belongs to
                 label = control["label"]
                 # (a table cell writes the whole table's setting: the
-                # Layer angles list, not "Angle°, row 2")
+                # Layer angles list, not "Angle (°), row 2")
                 if sum(ch.isalpha() for ch in label) < 2 or re.search(
-                        r", (row \d+|\w{0,3}\s*\d+)$", label):
+                        r", (row \d+|\w{0,5}\s*\d+)$", label):
                     label = (control.get("panel") or "").split(" › ")[-1] \
                         or label
                 where = control.get("panel") or ""
@@ -826,6 +826,13 @@ class _FeedMixin(_FeedGcodeMixin):
                             x=round(e.x / max(1, w.winfo_width()), 4),
                             y=round(e.y / max(1, w.winfo_height()), 4),
                             button="left", window=view, target=cls)
+        elif click and hasattr(w, "feed_row_at"):
+            # tiles drawn on one canvas (`gui_preset_tiles`): which was hit
+            text = w.feed_row_at(e)
+            if text:
+                self._feed.command("select", args={"row": text},
+                                  label="Select " + _short(text, 60),
+                                  control=control, dwell_ms=idle_ms)
         elif click and cls == "Treeview":
             row = w.identify_row(e.y)
             try:
@@ -863,7 +870,7 @@ class _FeedMixin(_FeedGcodeMixin):
                 text = str(w.cget("text"))
             except (tk.TclError, AttributeError):
                 pass
-            if text.strip() != "ⓘ" and control["label"]:
+            if not hasattr(w, "info_text") and control["label"]:
                 # (an info dot's popup is its own record)
                 self._feed.command("press", label=control["label"],
                                   args={"where": control["panel"]},
@@ -1838,8 +1845,7 @@ class _FeedMixin(_FeedGcodeMixin):
     def _finder_go(self, _event=None):
         if self._feed is not None and getattr(self, "_finder_results", None):
             try:
-                cur = self._finder_list.curselection()
-                hit = self._finder_results[cur[0] if cur else 0]
+                hit = self._finder_results[self._finder_at()]
                 self._feed.search(self._finder_query.get(),
                                  results=len(self._finder_results),
                                  chosen="%s (%s)" % (hit.label, hit.where))

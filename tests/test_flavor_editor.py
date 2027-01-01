@@ -160,7 +160,7 @@ def one_editor_two_doors():
           and ed.use_btn.cget("text") == "Use for this g-code")
     built = [ed.tree.item(i, "text") for i in ed.tree.get_children()]
     check("the list shows the five built-ins, marked",
-          sum(t.endswith("built in") for t in built) == 5, str(built))
+          sum(t.endswith("(built in)") for t in built) == 5, str(built))
     ed.select_label("Aerotech (AeroBasic)")
     pump(0.1)
     check("a built-in's rows are editable, its name and Rename are not",
@@ -206,7 +206,7 @@ def duplicate_edit_save():
           "Lab Aerotech" in app._machine_flavor_box.cget("values"))
     ed.delete()
     check("Delete asks once on the button", _on_disk("Lab Aerotech")
-          and ed.delete_btn.cget("text") == "Delete: sure?")
+          and ed.delete_btn.cget("text") == "Confirm delete")
     ed.delete()
     pump(0.1)
     check("...and the second press deletes; the machine falls back",

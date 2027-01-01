@@ -36,7 +36,7 @@ landing_fitted_exponent, hanging_part_is_the_law, no_corner_on_the_ladder and
 approx_lands_too all FAIL; untouched_span and nothing_sinks pass, as they must
 (they hold for the clamp too).
 
-Re-proved 2026-10-08, after `_tangent_touchdowns` became the converged
+Re-proved after `_tangent_touchdowns` became the converged
 relaxation (`_relax_pins`): the same five FAIL under --red and pass without
 it. The law checks now read T off the solve's own landing (a sample within
 one step of the law's tangent point) instead of the analytic T, because the
@@ -65,8 +65,8 @@ _RES = 4.0          # sag resolution for the synthetic cases
 _RED = "--red" in sys.argv
 # How closely the hanging part must follow the law, mm (5e-4 d). The landing's
 # fit test sees a sub-span past tangency at a probe 1e-4 of it short of T
-# (`_TOUCHDOWN_PROBE`), which bounds the overshoot: measured 1.0e-6 mm under the
-# p = 1.5 law. Without the probe it was a whole sample step, 1.2e-4 mm.
+# (`_TOUCHDOWN_PROBE`), which bounds the overshoot: 1.0e-6 mm under a
+# p = 1.5 law. Without the probe it is a whole sample step, 1.2e-4 mm.
 _LAW_TOL = 1e-5
 
 

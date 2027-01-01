@@ -172,8 +172,7 @@ class _GcodeCollectorMixin:
         col = ribbon_group(lead, "Collector")
         self._gce_ctools = {"collector": tool(
             col, "add", "collector", "Collector\n" + self._gce_c_short(),
-            "What the print lands on: the plate (3-axis) or a rotating "
-            "mandrel (4-axis), and its size. Changing it loads that "
+            "What the print lands on, and its size. Changing it loads that "
             "collector's default printer and design.",
             command=lambda: self._gce_panel_open("collector"))}
         plate = ttk.Frame(bar, style="Bar.TFrame")
@@ -185,32 +184,27 @@ class _GcodeCollectorMixin:
         cre = ribbon_group(tube, "Create")
         mt["scaffold"] = tool(
             cre, "add", "scaffold", "New\nscaffold",
-            "Add a tube to the mandrel, beside the last one with a 5 mm gap. Its "
-            "settings start as a copy of the one before it.",
+            "Add a tube to the mandrel, beside the last one with a 5 mm gap."
+            " It starts as a copy of the last one.",
             command=self._gce_m_new_scaffold)
         mod = ribbon_group(tube, "Modify")
         mt["params"] = tool(
             mod, "change", "params", "Parameters",
-            "Every scaffold's tube in one table: pattern, size, pore, "
-            "closure, what the software resolved, layers and where it sits "
-            "on the mandrel. Double-click a scaffold in the tree to open it on "
-            "that scaffold.",
+            "Every tube's settings in one table. Double-click a scaffold in "
+            "the tree to open it there.",
             command=self._gce_d_params)
         if hasattr(self, "_ft_open_cad"):
             # the same panel as the plate's (gui_fiber_target): on a tube it
             # solves and applies the tube's surface speed
             mt["target"] = tool(
                 mod, "change", "target", "Fiber\ntarget",
-                "Type the fiber diameter you want, and a jet lag or a "
-                "pressure, temperature or speed to hold if you like: get the "
-                "settings that make it on your printer, with a map of every "
-                "setting that does. Apply sets them for the selected tube "
-                "(its surface speed).",
+                "Find the printer settings that give the fiber diameter you "
+                "want.",
                 command=self._ft_open_cad)
         mt["advanced"] = tool(
             mod, "change", "advanced", "Advanced",
-            "The printer's settings, shared by every tube: the speed policy, "
-            "the feeds, and the calibrated placement radii.",
+            "Settings shared by every tube: which speed is constant, the feeds and "
+            "the calibrated placement radii.",
             command=lambda: self._gce_panel_open("advanced"))
         self._gce_c_sets = {"plate": plate, "mandrel": tube}
         self.s_collector.trace_add("write", self._gce_c_mode_changed)
@@ -498,7 +492,8 @@ class _GcodeCollectorMixin:
         mode = self.s_collector.get()
         bar = gui_widgets.SegmentedBar(body, options=_MODES,
                                        variable=self.s_collector,
-                                       command=self._gce_c_chosen)
+                                       command=self._gce_c_chosen,
+                                       repeat=False)
         bar.grid(row=0, column=0, sticky="w", pady=(0, 8))
         box = ttk.Frame(body)
         box.grid(row=1, column=0, sticky="ew")
@@ -511,6 +506,7 @@ class _GcodeCollectorMixin:
             return view
         if mode == "mandrel":
             self._rotary_vars_make()
+            body._form_card = True      # one label column over both blocks
             view = _MandrelView(
                 self, own=("_build_mandrel_collector_fields",
                            "_build_rotary_rod_row"),
@@ -518,12 +514,12 @@ class _GcodeCollectorMixin:
             view._build_mandrel_collector_fields(box, tips=gui_tips)
             rodbox = ttk.Frame(body)
             rodbox.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-            view._build_rotary_rod_row(rodbox, 0, self.pad)
+            view._build_rotary_rod_row(rodbox, 0, self.pad, diameter=False)
             note = ttk.Label(body, style="Hint.TLabel", wraplength=360,
                              justify="left",
-                             text="The mandrel's length and near end are the "
-                                  "Printer & collector page's, used once it declares a "
-                                  "rotary stage.")
+                             text="Mandrel length and near end are used once"
+                                  " the printer has a rotary stage (Setup, "
+                                  "Printer & collector).")
             note.grid(row=3, column=0, sticky="w", pady=(2, 0))
 
             def sync_rod(*_a):
@@ -550,7 +546,9 @@ class _GcodeCollectorMixin:
                          ("plate_circ_frame", circ)):
             fr = own.get(name)
             if fr is not None:
+                # only the chosen shape's sizes show
                 self._set_widgets_state(fr, "normal" if on else "disabled")
+                fr.grid() if on else fr.grid_remove()
         try:
             self._toggle_plate_shape()
         except (AttributeError, tk.TclError):
@@ -609,16 +607,16 @@ class _GcodeCollectorMixin:
         try:
             if mode == "plate":
                 if self.plate_shape.get() == "circular":
-                    return ("Collector · wafer",
+                    return ("Collector: wafer",
                             "Ø %s" % self.plate_diameter.get().strip())
-                return ("Collector · plate", "%s×%s" % (
+                return ("Collector: plate", "%s×%s" % (
                     self.plate_x.get().strip(), self.plate_y.get().strip()))
             if mode == "mandrel":
-                return ("Collector · mandrel",
+                return ("Collector: mandrel",
                         "Ø %s" % self.m_diameter.get().strip())
         except (AttributeError, tk.TclError):
             pass
-        return ("Collector · %s" % _SHORT.get(mode, mode), "")
+        return ("Collector: %s" % _SHORT.get(mode, mode), "")
 
     def _gce_design_open(self, iid):
         if iid == "d:collector":
@@ -705,7 +703,7 @@ class _GcodeCollectorMixin:
         with self._gce_tube_scope(i):
             fam = self._mandrel_family_value()
         pre = "d:m%d:" % i
-        rows = [(pre + "pattern", "Pattern · %s" % _family_short(fam))]
+        rows = [(pre + "pattern", "Pattern: %s" % _family_short(fam))]
         if fam == gui_mandrel.MANDREL_DRAWN_FAMILY:
             rows.append((pre + "cell", "Custom cell"))
         return rows

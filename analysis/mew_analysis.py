@@ -222,8 +222,8 @@ def bundle_from_gcode(gcode_path, nominal_diameter, mode="auto",
 
 # Order MUST match gcode_to_fibers._depo_cache_meta (the writer). Extra trailing
 # keys are safe for old caches: `_read_depo_meta` only reads indices i < len(m), so a
-# cache written before a flag existed simply omits it (7 fields originally, 10 since
-# the sag-solver choice). NB the WRITER's own load path is stricter -- it rejects a
+# cache written before a flag existed simply omits it.
+# NB the WRITER's own load path is stricter -- it rejects a
 # short meta outright -- so this leniency is only about READING mode flags back.
 _META_KEYS = ("diameter", "no_sag", "sag_multiplier", "self_crossings",
               "transformed", "phys_sag", "phys_fuse", "sag_reset_layers",
@@ -346,10 +346,8 @@ def _seg_point_dist2(px, py, ax, ay, bx, by):
 # commanded polyline. A small P*S is one vectorised broadcast of the P query points
 # against all S segments. A large one (a 30 mm layer: ~62k points x ~1,150 segments)
 # first prunes, per block of points, every segment that provably cannot be nearest
-# (`_point_to_polyline_pruned`). The per-point uniform-grid index that used to serve
-# the large case ran a Python loop per point, ~9 s per 30 mm layer, and a diagonal
-# (60 deg) pass's bounding box filled so many cells that it scanned most segments
-# anyway; with 8 threads holding the GIL it froze the GUI for minutes.
+# (`_point_to_polyline_pruned`). A per-point uniform-grid index is no substitute: its
+# Python loop holds the GIL for ~9 s per 30 mm layer.
 _PRUNE_CHUNK = 128           # consecutive query points per pruned block
 _PRUNE_EPS = 1e-9            # mm, slack on the prune bound for rounding in d(c,seg)
 _BRUTE_CHUNK = 400_000       # cap on P_chunk*S per broadcast (memory bound)
@@ -663,7 +661,7 @@ def _deviation_arclen(cf_xy, pf_xy):
     # every point's own +/-W window (span <= 2.5*W), so no point ever sees a
     # parametrically-distant fold (which sits >= a couple of passes = several*W away).
     # A fixed vertex block would span the whole path on short fibres and re-admit the
-    # fold -- the bug this replaces.
+    # fold.
     step = 0.5 * W
     i = 0
     while i < P:
@@ -741,7 +739,7 @@ def _deviation_by_fiber(commanded: GeometryBundle, predicted: GeometryBundle,
     if (predicted.physics.get("render_travel")
             and not commanded.physics.get("render_travel")):
         raise DepoMismatch(
-            "this .depo carries travel (G0) moves as deposited fibre but the "
+            "this .depo carries travel (G0) moves as deposited fiber but the "
             "commanded bundle was parsed without them -- build it with "
             "bundle_from_gcode(with_travels=True)")
     pairs = _match_fibers(commanded, predicted)
@@ -1395,7 +1393,7 @@ def compare_geometry(commanded: GeometryBundle, predicted: GeometryBundle,
 
         if pval is None:
             note = "n/a (not a regular grid)" if m.kind == "geom_bundle" \
-                else "n/a (fibre counts differ)"
+                else "n/a (fiber counts differ)"
         delta = delta_pct = None
         if cval is not None and pval is not None:
             delta = pval - cval
@@ -1505,7 +1503,7 @@ def deviation_sidecar(gcode_path, depo_path, out_path, fallback_diameter=0.02):
     dev = _deviation_by_fiber(cmd, pred)
     if dev is None:
         raise DepoMismatch(
-            f"the g-code has {len(cmd.fibers)} fibres but the .depo has "
+            f"the g-code has {len(cmd.fibers)} fibers but the .depo has "
             f"{len(pred.fibers)} -- regenerate this print")
     vmax = write_deviation_sidecar(out_path, pred, cmd, dev_by_fiber=dev,
                                    depo_path=depo_path)
@@ -1532,8 +1530,8 @@ def per_layer_metrics(commanded: GeometryBundle, predicted: GeometryBundle,
     (print-time bounds, s; None if the bundle carries no times) and one entry per
     requested key. Layers come from the COMMANDED bundle's clean per-fibre Z (one
     fibre per layer in MEWron), NOT the predicted median Z -- physics fusion/sag
-    compresses the deposited Z and would merge print layers together (the bug that
-    showed 5 rows for a 10-layer print). Predicted fibres are matched to commanded by
+    compresses the deposited Z and would merge print layers together (a 10-layer print
+    would show 5 rows). Predicted fibres are matched to commanded by
     index (the transform preserves fibre count/order). Deviation is reused from
     `dev_by_fiber` when given. Robust: an unmeasurable metric stores None."""
     pairs = _match_fibers(commanded, predicted)

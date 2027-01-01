@@ -108,14 +108,14 @@ def script_first_line(rec, flavor="klipper"):
 def placeholder_help():
     """The Placeholders dialog's text: what each name stands for, and where
     it works."""
-    out = ["Write [[name]] in a header, an end block or a script; it is "
-           "filled in when the g-code is written.", "",
-           "Anywhere (header, end block, scripts):"]
-    out += ["  [[%s]]  \u2014  %s" % kd for kd in mew_gcode.BLOCK_PLACEHOLDERS]
+    out = ["Write [[name]] in the G-code header, the G-code footer or a script; "
+           "it is filled in when the g-code is written.", "",
+           "Anywhere (header, footer, scripts):"]
+    out += ["  [[%s]]   %s" % kd for kd in mew_gcode.BLOCK_PLACEHOLDERS]
     out += ["", "Scripts only (the value at the layer or move the script "
-                "runs on; the header is written before any move, so it has "
-                "no such value):"]
-    out += ["  [[%s]]  \u2014  %s" % kd for kd in mew_gcode.RULE_PLACEHOLDERS]
+                "runs on; the header and footer are written before any move, "
+                "so they have no such value):"]
+    out += ["  [[%s]]   %s" % kd for kd in mew_gcode.RULE_PLACEHOLDERS]
     return "\n".join(out)
 
 
@@ -275,51 +275,43 @@ class _ScriptsMixin:
         return ScriptLibrary.open(self, select=select, new=new)
 
     def _open_machine_gcode_card(self):
-        """The Machine page's G-code card: the header, the end block and the
+        """The Machine page's G-code card: the header, the footer and the
         automatic commands."""
         if hasattr(self, "_nav_select"):
             self._nav_select("machine")
         if hasattr(self, "_setup_go"):
-            self.root.after_idle(lambda: self._setup_go("gcode", "gcode_rules"))
+            self.root.after_idle(lambda: self._setup_go("scripts", "gcode_rules"))
 
-    # -- the Machine card's Automatic commands list --------------------------- #
+    # -- Setup's Automatic commands list --------------------------- #
     def _build_automatic_section(self, parent, F):
-        F.section("Automatic commands", first=False)
-        F.intro("Scripts that run on every print you make, each at the place "
-                "it says. They are the scripts in My library with Run "
-                "automatically ticked; add one there, or press New script. "
-                "On the G-code page they show as locked rows in the tree.",
-                wrap=560)
         host = ttk.Frame(parent)
         lb = tk.Listbox(host, height=5, width=58, exportselection=False)
         gui_form.exempt(lb, "list of automatic scripts")
-        lb.grid(row=0, column=0, rowspan=5, sticky="nsew")
+        lb.grid(row=0, column=0, columnspan=5, sticky="nsew")
         hint = gui_form.mark(ttk.Label(
-            host, text="None yet. Press New script, or tick Run automatically "
-                       "on a script in My library.", style="Hint.TLabel",
-            wraplength=400), "live")
-        hint.grid(row=0, column=0, sticky="nw")
-        pad = (gui_fonts.SP["m"], 0)
+            host, text="No script runs automatically.", style="Hint.TLabel"),
+            "live")
+        hint.grid(row=0, column=0, columnspan=5, sticky="w")
 
-        def button(row, text, cmd, tip):
+        def button(col, text, cmd, tip):
             b = gui_form.mark(ttk.Button(host, text=text, command=cmd),
                               "button")
-            b.grid(row=row, column=1, sticky="ew", padx=pad,
-                   pady=(0 if row == 0 else gui_fonts.SP["xs"], 0))
+            b.grid(row=1, column=col, sticky="w",
+                   padx=(0, gui_fonts.SP["s"]), pady=(gui_fonts.SP["m"], 0))
             add_tip(b, tip)
             return b
         self._machine_rules_edit = button(
-            0, "Edit\u2026", self._automatic_edit_selected,
+            2, "Edit\u2026", self._automatic_edit_selected,
             "Open the selected script to change what it writes and where.")
         self._machine_rules_remove = button(
-            1, "Stop running", self._automatic_stop_selected,
+            3, "Stop running", self._automatic_stop_selected,
             "Untick Run automatically on the selected script. It stays in "
             "My library.")
-        button(2, "New script\u2026", lambda: self.open_script_library(new=True),
+        button(0, "New script\u2026", lambda: self.open_script_library(new=True),
                "Write a new script. Tick Run automatically on it to have it "
                "run on every print.")
         self._machine_rules_library = button(
-            3, "My library\u2026", self.open_script_library,
+            1, "My library\u2026", self.open_script_library,
             "Every script you have saved, and the examples, in a window "
             "over this page.")
         self._machine_rules_list = lb
@@ -342,16 +334,19 @@ class _ScriptsMixin:
             return
         mine = self._automatic_scripts()
         names = [r.name for r in mine]
-        rows = ["%s \u2014 %s" % (r.name, script_when(r)) for r in mine]
+        rows = ["%s, %s" % (r.name, script_when(r)) for r in mine]
         if names != getattr(self, "_automatic_names", None) or \
                 rows != list(box.get(0, "end")):
             box.delete(0, "end")
             for text in rows:
                 box.insert("end", text)
             self._automatic_names = names
+            tell = getattr(self, "_refresh_machine_summaries", None)
+            if callable(tell) and hasattr(self, "_machine_grid"):
+                tell()
         # Edit and Stop running act on a listed script, so with none they
         # are not shown: greyed beside the empty-state hint they read as
-        # loose text run into it (vireo, item 4)
+        # loose text run into it
         per_row = [getattr(self, a, None) for a in
                    ("_machine_rules_edit", "_machine_rules_remove")]
         if mine:
@@ -393,11 +388,11 @@ class _ScriptsMixin:
 
     def _build_header_notes_row(self, F):
         F.entry("Print notes", self.gcode_header_notes,
-                "Free text for this print. It fills [[notes]] in the header "
-                "(the default header has a Notes line).", width="path")
+                "Free text for this print. It fills [[notes]] in the G-code "
+                "header (the default header has a Notes line).", width="path")
 
     def _header_problems(self):
-        """Sentences about names in the start and end blocks that will not
+        """Sentences about names in the header and footer that will not
         fill, for the card's live warning."""
         out = []
         for var in (self.machine_gcode_start, self.machine_gcode_end):
@@ -406,10 +401,10 @@ class _ScriptsMixin:
                     out.append(p)
         return out
 
-    def _header_process_gaps(self, where="this card"):
-        """What the start and end blocks, with the heat-wait box, leave the
-        printer to do by hand (voltage, pressure, temperature), as the
-        sentences `mew_gcode.process_gap_text` writes; "" when none. Read off
+    def _header_process_gaps(self):
+        """What the header and footer, with the heat-wait box, leave the
+        printer to do by hand (voltage, pressure, temperature), one a line
+        as Save's own question lists them; "" when none. Read off
         the blocks as they will be written, so a command the lab typed into
         its own block counts."""
         try:
@@ -421,17 +416,20 @@ class _ScriptsMixin:
             wait = getattr(self, "s_wait_for_temp", None)
             if wait is not None and wait.get():
                 text += mew_gcode.wait_temp_line(ctx.get("temperature"), fl)
-            return mew_gcode.process_gap_text(
-                mew_gcode.process_setpoints(text, fl, self._feed_mode()),
-                fl, where=where)
+            sp = mew_gcode.process_setpoints(text, fl, self._feed_mode())
+            items = self._preflight_items(
+                text, fl, [n for n in ("voltage", "pressure", "temperature")
+                           if not sp[n]["written"]], False)
+            return ("Not set by this file:\n" + "\n".join(items)
+                    if items else "")
         except Exception:                                 # noqa: BLE001
             return ""
 
     def _header_preview_text(self):
-        """The start block as the header will read it, with this design's
+        """The G-code header as the file will read it, with this design's
         values."""
         if self.machine_omit_blocks.get():
-            return ("(Leave out the start and end blocks is ticked: the "
+            return ("(Leave out the G-code header and footer is ticked: the "
                     "g-code begins at its first move.)")
         try:
             ctx = self._machine_gcode_context(
@@ -483,15 +481,6 @@ class ScriptLibrary:
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(1, weight=1)
         outer.rowconfigure(2, weight=1)
-        ttk.Label(outer, text="My library", style="Title.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(
-            outer, style="Hint.TLabel", wraplength=860, justify="left",
-            text="Scripts: g-code you write once and use again. Use one in "
-                 "a file, or tick Run automatically and it is written into "
-                 "every print."
-        ).grid(row=1, column=0, columnspan=2, sticky="w",
-               pady=(SP["xs"], SP["s"]))
 
         # -- the list ---------------------------------------------------- #
         left = ttk.Frame(outer)
@@ -507,17 +496,16 @@ class ScriptLibrary:
         self.tree.bind("<<TreeviewSelect>>", self._picked)
         b = ttk.Button(left, text="New script", command=self.new)
         b.grid(row=1, column=0, sticky="ew", pady=(SP["s"], 0))
-        add_tip(b, "Write a new script from scratch. It is saved here, in "
-                   "My library, and is not put into any file until you say "
-                   "Use in this g-code.")
+        add_tip(b, "A script is g-code to use again: in one file, or in "
+                   "every print.")
         b = ttk.Button(left, text="Duplicate", command=self.duplicate)
         b.grid(row=1, column=1, sticky="ew", padx=(SP["xs"], 0),
                pady=(SP["s"], 0))
-        add_tip(b, "Make your own copy of the selected script (an example "
-                   "too) to change.")
+        add_tip(b, "Copies the selected script. An example can only be "
+                   "changed as a copy.")
         self.legend = ttk.Label(left, style="Hint.TLabel", wraplength=280,
                                 justify="left",
-                                text="Green: runs on every print.")
+                                text="Green runs on every print")
         self.legend.grid(row=2, column=0, columnspan=2, sticky="w",
                          pady=(SP["s"], 0))
 
@@ -541,18 +529,16 @@ class ScriptLibrary:
         self.w = {}
         self._field(right, 1, "Name", ttk.Entry(right, textvariable=self.v_name,
                                                 width=40), "name",
-                    "What this script is called, here and in the G-code "
-                    "tree.")
+                    "Shown here and in the tree.")
         self._field(right, 2, "What it is for",
                     ttk.Entry(right, textvariable=self.v_desc, width=60),
-                    "desc", "Optional: a reminder of why you wrote it.")
+                    "desc", "Optional.")
         self._field(right, 3, "When it runs",
                     ttk.Combobox(right, textvariable=self.v_when,
                                  values=[lab for _k, lab in
                                          mew_gcode.WHERE_CHOICES],
                                  state="readonly", width=34),
-                    "when", "Where in the print its g-code is written. A "
-                            "layer or scaffold choice repeats at each one.")
+                    "when", "A layer or scaffold choice repeats at each one.")
         # the numbers a choice needs, in one row that rebuilds itself
         self.nums = ttk.Frame(right)
         self.nums.grid(row=4, column=1, columnspan=2, sticky="w",
@@ -567,12 +553,11 @@ class ScriptLibrary:
         self.e_n = ttk.Entry(self.nums, textvariable=self.v_n, width=8)
         self.l_unit = ttk.Label(self.nums, text="", style="Hint.TLabel")
         self.l_per = ttk.Label(self.nums, text="", style="Hint.TLabel")
-        for e, tip in ((self.e_every, "Run on every Nth one: 1 is each, 5 is "
-                                     "every fifth."),
-                       (self.e_first, "Optional: start at this one (1 is the "
-                                     "first). Blank is from the start."),
-                       (self.e_last, "Optional: stop after this one. Blank "
-                                    "is to the end."),
+        for e, tip in ((self.e_every, "1 is each, 5 is every fifth."),
+                       (self.e_first, "The first one it runs on. Blank is "
+                                      "from the start."),
+                       (self.e_last, "The last one it runs on. Blank is to "
+                                     "the end."),
                        (self.e_n, "The number this choice uses.")):
             add_tip(e, tip)
         ttk.Label(right, text="G-code").grid(row=5, column=0, sticky="nw",
@@ -589,10 +574,10 @@ class ScriptLibrary:
         self.text.configure(yscrollcommand=sb.set)
         self.text.bind("<<Modified>>", self._text_modified, add="+")
         self.w["text"] = self.text
-        add_tip(self.text, "One command per line, written in your "
-                           "controller's language (the Printer & collector page's flavor). "
-                           "[[layer]], [[z]] and the other placeholders "
-                           "fill in as it runs.")
+        add_tip(self.text, "One command per line, in the printer's g-code "
+                           "flavor. [[layer]], [[z]] and the other "
+                           "placeholders are filled in when the file is "
+                           "written.")
         pl = ttk.Frame(right)
         pl.grid(row=6, column=1, columnspan=2, sticky="ew", pady=(SP["xs"], 0))
         pl.columnconfigure(0, weight=1)
@@ -608,11 +593,9 @@ class ScriptLibrary:
                              command=self._edited)
         ck.grid(row=7, column=0, columnspan=3, sticky="w", pady=(SP["m"], 0))
         self.w["auto"] = ck
-        add_tip(ck, "On: this script is written into every g-code the app "
-                    "makes, at the place above. It shows in the G-code tree "
-                    "as a locked row, and in Printer & collector > G-code > Automatic "
-                    "commands. Off: it is only here, for you to use in a "
-                    "file when you want it.")
+        add_tip(ck, "Writes the script into every g-code file, at the place "
+                    "set above. It is a locked row in the tree and is listed"
+                    " in Setup, Printer & collector, Automatic commands.")
         self.used = ttk.Label(right, style="Hint.TLabel", wraplength=560,
                               justify="left")
         self.used.grid(row=8, column=0, columnspan=3, sticky="w",
@@ -626,14 +609,14 @@ class ScriptLibrary:
         self.save_btn = ttk.Button(bar, text="Save", style="Primary.TButton",
                                    command=self.save)
         self.save_btn.grid(row=0, column=0)
-        add_tip(self.save_btn, "Save your changes to My library.")
+        add_tip(self.save_btn, "Saves the script to My library.")
         self.revert_btn = ttk.Button(bar, text="Revert", command=self.revert)
         self.revert_btn.grid(row=0, column=1, padx=(SP["xs"], 0))
-        add_tip(self.revert_btn, "Drop the changes you have not saved.")
+        add_tip(self.revert_btn, "Discards the unsaved changes.")
         self.delete_btn = ttk.Button(bar, text="Delete", command=self.delete)
         self.delete_btn.grid(row=0, column=2, padx=(SP["xs"], 0))
-        add_tip(self.delete_btn, "Take this script out of My library (press "
-                                 "twice). Edits already in a file stay there.")
+        add_tip(self.delete_btn, "Deletes it from My library. Copies already"
+                                 " in a file stay.")
         self.status = tk.StringVar(value="")
         ttk.Label(bar, textvariable=self.status, wraplength=380,
                   justify="left").grid(row=0, column=3, sticky="w",
@@ -641,14 +624,13 @@ class ScriptLibrary:
         self.use_btn = ttk.Button(bar, text="Use in this g-code",
                                   command=self.use_here)
         self.use_btn.grid(row=0, column=4)
-        add_tip(self.use_btn, "Add the saved script to the g-code open on "
-                              "the G-code page. It opens there so you can "
-                              "choose where it goes.")
-        b = ttk.Button(bar, text="Header and end\u2026",
+        add_tip(self.use_btn, "Adds the script to the open g-code, where you"
+                              " can move it.")
+        b = ttk.Button(bar, text="Header and footer\u2026",
                        command=self.to_machine)
         b.grid(row=0, column=5, padx=(SP["xs"], 0))
-        add_tip(b, "The Printer & collector page's G-code card: the header, the end "
-                   "block and the automatic commands.")
+        add_tip(b, "The printer's G-code header, G-code footer and automatic "
+                   "commands, in Setup.")
         ttk.Button(bar, text="Close", command=self.close).grid(
             row=0, column=6, padx=(SP["xs"], 0))
         for var in (self.v_name, self.v_desc, self.v_when, self.v_every,
@@ -702,7 +684,7 @@ class ScriptLibrary:
                             tags=("auto",) if r.automatic else ())
             if not mine and not self.draft:
                 tree.insert("h:mine", "end", iid="h:none",
-                            text="Nothing yet. Press New script.",
+                            text="None",
                             tags=("head",))
             tree.insert("", "end", iid="h:ex", text="Examples", open=True,
                         tags=("head",))
@@ -742,7 +724,7 @@ class ScriptLibrary:
 
     def select_name(self, name):
         if self.dirty and name != self.current:
-            self._say("You have unsaved changes: Save or Revert first.")
+            self._say("Unsaved changes: Save or Revert first")
             return
         if self.draft:
             self.draft = False
@@ -767,7 +749,7 @@ class ScriptLibrary:
                 self.refresh(select=None)
                 self._select_iid(iid)
                 return
-            self._say("You have unsaved changes: Save or Revert first.")
+            self._say("Unsaved changes: Save or Revert first")
             self._restore_selection()
             return
         self._show_iid(iid)
@@ -830,12 +812,11 @@ class ScriptLibrary:
             simple = self._simple(rec)
             locked = rec.builtin
             self.banner.set(
-                "An example. Duplicate it to change it, or tick Run "
-                "automatically on your copy." if locked else
+                "Example, read only." if locked else
                 "" if simple else
-                "This script has %d parts, so only its name, notes and "
-                "switch can be changed here. To change a part, press Use in "
-                "this g-code, change it in the tree, and save it again." %
+                "This script has %d parts. Only its name, notes and "
+                "automatic switch can be changed here; a part is changed in "
+                "the tree, after Use in this g-code." %
                 len(rec.rules))
             for key in ("name", "desc"):
                 self.w[key].configure(state="disabled" if locked else "normal")
@@ -915,7 +896,7 @@ class ScriptLibrary:
                                      rule_ok=True)
         self.problem.set(" ".join(probs))
         self._say("Unsaved changes." if not self.draft else
-                  "Not saved yet: press Save to keep it in My library.")
+                  "Not saved")
         if self.draft and str(self.tree.selection()) :
             iid = "s:#draft"
             if self.tree.exists(iid):
@@ -1052,20 +1033,19 @@ class ScriptLibrary:
                         r.name == self.current), None)
             if was is not None:
                 self.load(was)
-                self._say("Back to what is saved.")
+                self._say("Reverted")
 
     def new(self):
         if self.dirty and not self.draft:
-            self._say("You have unsaved changes: Save or Revert first.")
+            self._say("Unsaved changes: Save or Revert first")
             return
         rule = mew_gcode.Rule(name="", text="", where="after_layer",
                               flavor=self._flavor())
         self.load(mew_gcode.Recipe("", [rule]))
         self.draft = True
         self.refresh(select=None)
-        self.banner.set("A new script. Name it, say when it runs and write "
-                        "its g-code, then Save.")
-        self._say("Not saved yet.")
+        self.banner.set("")
+        self._say("Not saved")
         self.w["name"].focus_set()
         self._buttons()
 
@@ -1073,7 +1053,7 @@ class ScriptLibrary:
         if self.rec is None:
             return
         if self.dirty:
-            self._say("You have unsaved changes: Save or Revert first.")
+            self._say("Unsaved changes: Save or Revert first")
             return
         src = self.rec
         lib = self.app._scripts_all()
@@ -1091,7 +1071,7 @@ class ScriptLibrary:
         lib.append(dup)
         self.app._gce_write_library(lib)
         self.refresh(select=name)
-        self._say("Copied. Change it and Save.")
+        self._say("Copied")
 
     def delete(self):
         if self.draft:
@@ -1101,9 +1081,8 @@ class ScriptLibrary:
             return
         if not self._delete_armed:
             self._delete_armed = True
-            self.delete_btn.configure(text="Sure? Delete")
-            self._say("Press again to take it out of My library. Edits "
-                      "already in a file stay there.%s" % (
+            self.delete_btn.configure(text="Confirm delete")
+            self._say("Copies already in a file stay.%s" % (
                           " It stops running on every print."
                           if self.rec.automatic else ""))
             return
@@ -1121,11 +1100,11 @@ class ScriptLibrary:
         self.delete_btn.configure(text="Delete")
         self.app._gce_write_library(lib)
         self.refresh(select=None)
-        self._say("\u201c%s\u201d is out of My library." % name)
+        self._say("Removed \u201c%s\u201d from My library." % name)
 
     def use_here(self):
         if self.dirty or self.draft or self.rec is None or self.rec.builtin:
-            self._say("Save it first, then use it.")
+            self._say("Not added: the script is not saved")
             return
         rec = next((r for r in self.app._scripts_all()
                     if not r.builtin and r.name == self.current), None)
@@ -1149,7 +1128,7 @@ class ScriptLibrary:
                                           or self.text.get("1.0", "end-1c").strip())) \
                 and not force and not self._close_armed:
             self._close_armed = True
-            self._say("Unsaved changes. Press Close again to throw them away.")
+            self._say("Unsaved changes. Close again to discard them.")
             return
         self._close_armed = False
         self.dirty = False

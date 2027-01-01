@@ -178,7 +178,7 @@ def _cts_for(model, gap, p: Params, cts_cache):
     flow/viscosity exponents) gates the regime exactly as the HUD's solve() does --
     and so a fitted exponent never raises here for a missing flow_rate/viscosity.
     With the default exponents both are a factor of 1, so CTS is voltage&gap only and
-    this is identical to the old voltage-keyed lookup."""
+    this is a voltage-keyed lookup."""
     key = (round(p.voltage, 6), round(p.pressure, 3), round(p.temperature, 6))
     hit = cts_cache.get(key)
     if hit is None:
@@ -743,7 +743,7 @@ def _relay_one(p, t, model, gap, schedule, zeta, coil, solve_cache, cts_cache,
                 v_eff[k] * sp.speed_scale, dev=dev)
 
     # The PLACEMENT RULE -- the same one `mew_deposition._lay_one` uses, so a live
-    # re-lay and a locked export agree: Hrynevich's ray / V_JCP step. The steady lag
+    # re-lay and a locked export agree: [S3]'s ray / V_JCP step. The steady lag
     # (with the schedule's params, the speed scale and the accel limit already folded
     # in) still arrives per sub-interval through `sub_tau`; the two law constants
     # below are what the ray step needs on top of it. `zeta` is retired -- it damped
@@ -971,7 +971,7 @@ def diameter_schedule(cmd_paths, cmd_ptimes, model, schedule, *, max_accel=None,
         xv = exit_vs[idx] if exit_vs is not None else 0.0
         # the jet buffers the diameter change over ~its lag distance (at the fibre's
         # CRUISE effective speed under the fibre's params), so a sharp corner dip barely
-        # beads while a long feed grade does (Hrynevich 2020). 0 when kinematics off ->
+        # beads while a long feed grade does ([S3]). 0 when kinematics off ->
         # byte-identical. The lag is the calibrated lag law's output -- no new constant.
         cruise_v = float(v_seg.max()) if v_seg.size else 0.0
         buf_len = 0.0
@@ -1110,7 +1110,7 @@ def _buffer_speed(arcs, speeds, buffer_len):
     """Low-pass the accel-limited speed profile along ARC LENGTH with length constant
     `buffer_len` (the jet's lag distance) -- the jet BUFFERS the deposited diameter, so
     a sharp sub-buffer dip (a corner) barely beads while a long feed grade does
-    (Hrynevich 2020: transition "distributed over … up to 10 mm"). `buffer_len` is the
+    ([S3]: transition "distributed over … up to 10 mm"). `buffer_len` is the
     calibrated lag DISTANCE, not a new fitted constant (no sweep). Copy of
     mew_deposition._buffer_speed (kept here so this module stays decoupled): densify the
     grid so the relaxation has points to land on (the resample is sparse on cruise; the

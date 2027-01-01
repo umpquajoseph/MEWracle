@@ -52,7 +52,7 @@ LIGHT = {
 
 DARK = dict(_CLASSIC_DARK)
 DARK.update({
-    "bg":        "#232527",   # main display: the old sidebar tone (darker)
+    "bg":        "#232527",   # main display
     "select_bg": "#3d6fc4",
     "card":      "#333639",
     "sidebar":   "#1b1d1f",   # sidebar: a step darker than the new main display
@@ -79,6 +79,15 @@ def _shade(hex_color, factor):
 #: the check box and radio images, made once and repainted in place on a theme
 #: change (a ttk image element cannot be re-created inside one theme)
 _INDICATORS = {}
+
+
+def _indicators_for(root):
+    """The image cache, emptied when `root` is a new Tk interpreter: pasting into
+    an image of a destroyed one crashes the process."""
+    if _INDICATORS.get("_tk") is not root.tk:
+        _INDICATORS.clear()
+        _INDICATORS["_tk"] = root.tk
+
 
 # (state spec, key) in match order: ttk takes the first spec that holds
 _CHECK_STATES = (("disabled selected", "on_dis"), ("disabled", "off_dis"),
@@ -150,6 +159,7 @@ def _style_indicators(style, root, pal):
     # element's own padding is not honoured inside this layout
     gap = gui_fonts.dpi_px(root, 6)
     keys = ("off", "off_hot", "off_dis", "on", "on_hot", "on_dis")
+    _indicators_for(root)
     for kind in ("check", "radio"):
         for key in keys:
             px = _indicator_pixels(kind, key, pal, side, gap)
@@ -280,6 +290,7 @@ def _style_arrows(style, root, pal):
               "down": ("down", gui_fonts.dpi_px(root, 18),
                        gui_fonts.dpi_px(root, 9))}
     tones = {"": pal["hint"], "hot": pal["fg"], "dis": pal["disabled"]}
+    _indicators_for(root)
     for shape, (direction, w, h) in shapes.items():
         for tone, colour in tones.items():
             px = _chevron_pixels(direction, colour, w, h)
@@ -302,7 +313,7 @@ def _style_arrows(style, root, pal):
     element("MewSpinbox.uparrow", "up")
     element("MewSpinbox.downarrow", "down")
     style.layout("TCombobox", [
-        ("Combobox.field", {"sticky": "nswe", "children": [
+        ("Entry.field", {"sticky": "nswe", "children": [
             ("MewCombobox.downarrow", {"side": "right", "sticky": "ns"}),
             ("Combobox.padding", {"expand": "1", "sticky": "nswe", "children": [
                 ("Combobox.textarea", {"sticky": "nswe"})]})]})])
@@ -315,8 +326,64 @@ def _style_arrows(style, root, pal):
                 ("Spinbox.textarea", {"sticky": "nswe"})]})]})])
 
 
+def _style_sliders(style, root, pal):
+    """Horizontal sliders as a thin track with a round handle."""
+    try:
+        from PIL import Image, ImageDraw, ImageTk
+    except ImportError:
+        return
+    _indicators_for(root)
+    S, d = 4, gui_fonts.dpi_px(root, 14)
+    line = max(2, gui_fonts.dpi_px(root, 3))
+
+    def rgb(colour):
+        return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+
+    def put(key, im):
+        img = _INDICATORS.get(key)
+        if img is None or (img.width(), img.height()) != im.size:
+            _INDICATORS[key] = ImageTk.PhotoImage(im, master=root)
+        else:
+            img.paste(im)
+    # The track's image is as tall as the handle, so both sit on one line, and
+    # as wide as any slider: ttk repeats a short image one draw at a time, which
+    # makes every move slow.
+    long = max(4096, root.winfo_screenwidth())
+    ground = pal.get("edge") or _shade(
+        pal["border"], 0.86 if int(pal["bg"][1:3], 16) > 128 else 1.3)
+    for tone, colour in (("", ground), ("focus", pal["select_bg"])):
+        im = Image.new("RGBA", (long, d), (0, 0, 0, 0))
+        top = (d - line) // 2
+        ImageDraw.Draw(im).rectangle((0, top, long, top + line - 1),
+                                     fill=rgb(colour))
+        put(("track", tone), im)
+    for tone, colour in (("", pal["select_bg"]),
+                         ("hot", _shade(pal["select_bg"], 0.88)),
+                         ("dis", pal["disabled"])):
+        im = Image.new("RGBA", (d * S, d * S), (0, 0, 0, 0))
+        ImageDraw.Draw(im).ellipse((S, S, d * S - S - 1, d * S - S - 1),
+                                   fill=rgb(colour))
+        put(("handle", tone), im.resize((d, d), Image.LANCZOS))
+    try:
+        style.element_create("Mew.Horizontal.Scale.trough", "image",
+                             _INDICATORS[("track", "")],
+                             ("focus", _INDICATORS[("track", "focus")]),
+                             border=0, width=d, sticky="ew")
+        style.element_create("Mew.Horizontal.Scale.slider", "image",
+                             _INDICATORS[("handle", "")],
+                             ("disabled", _INDICATORS[("handle", "dis")]),
+                             ("pressed", _INDICATORS[("handle", "hot")]),
+                             ("active", _INDICATORS[("handle", "hot")]),
+                             sticky="")
+    except tk.TclError:
+        pass                               # made once per theme
+    style.layout("Horizontal.TScale", [
+        ("Mew.Horizontal.Scale.trough", {"sticky": "ew", "children": [
+            ("Mew.Horizontal.Scale.slider", {"side": "left", "sticky": ""})]})])
+
+
 def _style_text_boxes(root, pal):
-    """Plain tk.Text boxes (the printer's start and end g-code, the header
+    """Plain tk.Text boxes (the printer's G-code header, footer, the header
     preview, My library's script, notes) in the look of a field: a hairline
     edge that takes the accent on focus, the palette's colours, and the app's
     mono face instead of Tk's Courier. Tk's own box was a sunken black frame
@@ -432,6 +499,11 @@ class _ModernThemeMixin:
         styles (sidebar / action bar / cards / hidden top-level tab bar).
         Reuses the inherited by-class engine pieces (_style_clam,
         _set_classic_options, _recolor_classic, _theme_preset_table)."""
+        # Ctrl+F's mark puts back the colors it covered: take it off before they
+        # change
+        clear = getattr(self, "_finder_theme_changes", None)
+        if clear is not None:
+            clear()
         pal = self._modern_palette()
         style = ttk.Style()
         try:
@@ -442,6 +514,7 @@ class _ModernThemeMixin:
         self._style_modern(style, pal)
         _style_indicators(style, self.root, pal)
         _style_arrows(style, self.root, pal)
+        _style_sliders(style, self.root, pal)
         try:
             self.root.configure(background=pal["bg"])
         except tk.TclError:
@@ -469,11 +542,12 @@ class _ModernThemeMixin:
                               highlightcolor=pal["border"],
                               padx=gui_fonts.dpi_px(self.root, 8),
                               pady=gui_fonts.dpi_px(self.root, 6))
-                log.tag_configure("empty", foreground=pal["hint"])
+                log.tag_configure("worker", foreground=pal["hint"])
             except tk.TclError:
                 pass
         self._theme_preset_table(pal)
         gui_tips.set_tip_palette(pal["card"], pal["fg"], pal["border"])
+        gui_tips.set_dot_tones(pal["hint"], pal["select_bg"])
         gui_widgets.set_palette(pal)       # retheme the composite primitives
 
     @staticmethod
@@ -498,9 +572,12 @@ class _ModernThemeMixin:
         #    builder inherits the typographic look with zero builder edits ---- #
 
         # fields: white surface, 1-px hairline, accent ring on focus
+        # the edge of what can be pressed or typed in: one step darker than a
+        # divider, one pixel wide
+        edge = _shade(border, 0.86 if int(bg[1:3], 16) > 128 else 1.3)
         for cls in ("TEntry", "TSpinbox", "TCombobox"):
             style.configure(cls, fieldbackground=field, background=field,
-                            bordercolor=hairline, lightcolor=field,
+                            bordercolor=edge, lightcolor=field,
                             darkcolor=field, padding=(6, 3))
             style.map(cls,
                       bordercolor=[("focus", sel_bg)],
@@ -509,20 +586,46 @@ class _ModernThemeMixin:
 
         # secondary buttons: quiet card surface, hairline edge, hover wash
         # (re-maps _style_clam's accent-on-hover, which is too loud here)
+        # Clam draws no edge under relief "flat" and a two-pixel one under
+        # "solid"; "raised" with the inner line in the fill's own colour is one
+        # crisp pixel. Disabled keeps that edge on the page colour.
         style.configure("TButton", font="MewBody", padding=(10, 4),
                         background=card, foreground=fg, borderwidth=1,
-                        bordercolor=hairline, relief="flat", focuscolor=card)
+                        bordercolor=edge, lightcolor=card, darkcolor=card,
+                        relief="raised", focuscolor=card)
         style.map("TButton",
+                  relief=[],
                   background=[("disabled", bg), ("pressed", active),
                               ("active", hover)],
+                  lightcolor=[("disabled", bg), ("pressed", active),
+                              ("active", hover)],
+                  darkcolor=[("disabled", bg), ("pressed", active),
+                             ("active", hover)],
                   foreground=[("disabled", disabled)],
-                  bordercolor=[("pressed", border), ("active", border)])
+                  bordercolor=[("disabled", hairline), ("pressed", hint),
+                               ("active", hint)])
 
         # LabelFrames: boxes -> typographic groups (title keeps MewSection)
         style.configure("TLabelframe", borderwidth=0, relief="flat",
                         background=bg)
         style.configure("TLabelframe.Label", font="MewSection", background=bg,
                         foreground=fg)
+
+        # scroll bars: a flat thumb in a plain trough, no arrow buttons
+        for way, sticky in (("Vertical", "ns"), ("Horizontal", "ew")):
+            style.layout(way + ".TScrollbar", [
+                (way + ".Scrollbar.trough", {"sticky": sticky, "children": [
+                    (way + ".Scrollbar.thumb",
+                     {"expand": "1", "sticky": "nswe"})]})])
+        thumb = edge
+        style.configure("TScrollbar", troughcolor=bg, background=thumb,
+                        bordercolor=bg, lightcolor=thumb, darkcolor=thumb,
+                        gripcount=0, relief="flat", borderwidth=0,
+                        width=gui_fonts.dpi_px(style.master, 11),
+                        arrowsize=gui_fonts.dpi_px(style.master, 11))
+        style.map("TScrollbar", **{
+            k: [("disabled", bg), ("pressed", hint), ("active", hint)]
+            for k in ("background", "lightcolor", "darkcolor")})
 
         # tables: taller rows, quiet flat headings. Row heights scale with the
         # screen and never fall below the text (gui_fonts.row_height): fixed
@@ -568,9 +671,9 @@ class _ModernThemeMixin:
                         foreground=fg)
         style.configure("Hint.TLabel", font="MewHint", background=bg,
                         foreground=hint)
-        # section overline (gui_widgets.section_header adds the letterspacing)
-        style.configure("SectionHeader.TLabel", font="MewOverline",
-                        background=bg, foreground=hint)
+        # a group heading (gui_widgets.section_header)
+        style.configure("SectionHeader.TLabel", font="MewHeading",
+                        background=bg, foreground=fg)
         # 1-px typographic divider (a height=1 frame)
         style.configure("Hairline.TFrame", background=hairline)
 
@@ -590,12 +693,12 @@ class _ModernThemeMixin:
 
         # a button that reads as text: flat on the page ground, accent-coloured,
         # no border and no focus box. The preview panel's "Options ▸" drawer
-        # toggle (gui_preview.py) and Home's "Take the tour" link (gui_home.py)
+        # toggle (gui_preview.py) and Home's Help links (gui_home.py)
         # use it -- the ModuleGrid's back
         # control was one until it was made an ordinary button on purpose, so
         # do not re-point it here without a reason.
         style.configure("Link.TButton", font="MewBody", padding=(0, 2),
-                        background=bg, foreground=sel_bg, borderwidth=0,
+                        background=bg, foreground=p["st_info"], borderwidth=0,
                         relief="flat", focuscolor=bg, anchor="w")
         style.map("Link.TButton",
                   background=[("pressed", bg), ("active", bg)],
@@ -604,7 +707,7 @@ class _ModernThemeMixin:
         # else, e.g. a Calibrate type's "Run a feed test instead of the
         # calibration print" (calibration_procedures.LEAD_LINKS)
         style.configure("LinkBold.TButton", font="MewSection", padding=(0, 2),
-                        background=bg, foreground=sel_bg, borderwidth=0,
+                        background=bg, foreground=p["st_info"], borderwidth=0,
                         relief="flat", focuscolor=bg, anchor="w")
         style.map("LinkBold.TButton",
                   background=[("pressed", bg), ("active", bg)],
@@ -638,25 +741,26 @@ class _ModernThemeMixin:
 
         # the top row (gui_shell): on the bar's ground, the page's tab lit as
         # the sidebar's row was
-        style.configure("TopWordmark.TLabel", font="MewSection", background=card,
-                        foreground=fg)
+        # (width 0: a tab is as wide as its word)
         style.configure("TopTab.TButton", font="MewNav", anchor="center",
-                        padding=(12, 4), background=card, foreground=fg,
+                        width=0, padding=(16, 5), background=card, foreground=fg,
                         borderwidth=0, relief="flat", focuscolor=card)
         style.map("TopTab.TButton",
                   background=[("pressed", active), ("active", hover)],
                   foreground=[("disabled", p["disabled"])])
         style.configure("TopTabSel.TButton", font="MewNav", anchor="center",
-                        padding=(12, 4), background=sel_bg, foreground=sel_fg,
+                        width=0, padding=(16, 5), background=sel_bg, foreground=sel_fg,
                         borderwidth=0, relief="flat", focuscolor=sel_bg)
         style.map("TopTabSel.TButton",
                   background=[("pressed", sel_bg), ("active", sel_bg)],
                   foreground=[("pressed", sel_fg), ("active", sel_fg)])
-        # its design line (gui_summary)
-        style.configure("BarOk.TLabel", font="MewHint", background=card,
-                        foreground=p["st_ok"])
-        style.configure("BarWarn.TLabel", font="MewHint", background=card,
+        # the status bar (gui_status)
+        style.configure("Status.TLabel", font="MewHint", background=bg,
+                        foreground=fg)
+        style.configure("StatusWarn.TLabel", font="MewHint", background=bg,
                         foreground=p["st_warn"])
+        style.configure("Status.TButton", font="MewHint", padding=(8, 0),
+                        background=card, foreground=fg, width=0)
 
         # viewer-sidebar control button: a bordered CARD with CENTRED text, the ttk
         # twin of gui_viewer_shell.ViewerChrome's VTK card button, so the embedded
@@ -682,7 +786,7 @@ class _ModernThemeMixin:
         # Link.TButton on a bar (the G-code page's Back, Stop following,
         # Reset view): the same text-like button on the card colour
         style.configure("BarLink.TButton", font="MewBody", padding=(0, 2),
-                        background=card, foreground=sel_bg, borderwidth=0,
+                        background=card, foreground=p["st_info"], borderwidth=0,
                         relief="flat", focuscolor=card, anchor="w")
         style.map("BarLink.TButton",
                   background=[("pressed", card), ("active", card)],
@@ -695,6 +799,17 @@ class _ModernThemeMixin:
                   background=[("disabled", active),
                               ("pressed", _shade(sel_bg, 0.82)),
                               ("active", _shade(sel_bg, 0.92))],
+                  foreground=[("disabled", disabled)])
+        # a dialog's default button: the same fill at a button's own size
+        style.configure("Default.TButton", font="MewBody", padding=(14, 4),
+                        background=sel_bg, foreground=sel_fg,
+                        bordercolor=sel_bg, lightcolor=sel_bg,
+                        darkcolor=sel_bg, focuscolor=sel_bg)
+        style.map("Default.TButton", **{
+            k: [("disabled", active), ("pressed", _shade(sel_bg, 0.82)),
+                ("active", _shade(sel_bg, 0.92))]
+            for k in ("background", "bordercolor", "lightcolor",
+                      "darkcolor")},
                   foreground=[("disabled", disabled)])
 
         # progress: a thin flat track with an accent fill. Clam's bevelled,

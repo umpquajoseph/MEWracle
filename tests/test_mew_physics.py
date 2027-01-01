@@ -1,7 +1,7 @@
 """Tests for mew_physics: the physical SCALING LAWS, not fitted numbers.
 
-COMPARATORS: the literature the laws are anchored to (Hrynevich 2020's own Eq.4
-curve, Hrynevich's Eqs 1-5 transcribed independently here, and the paper repo's
+COMPARATORS: the literature the laws are anchored to ([S3]'s own Eq.4
+curve, [S3]'s Eqs 1-5 transcribed independently here, and the paper repo's
 TrackerCompare implementation by a different author), plus ratio invariants that
 need no reference. Ratio-based wherever possible, so a calibration change cannot
 silently break the physics.
@@ -200,14 +200,14 @@ def test_lag_angle_grows_with_speed_and_is_bounded():
 
 
 def test_lag_distance_matches_hrynevich_full_range():
-    """COMPARATOR: Hrynevich et al. 2020's own directly-measured laydown-lag curve
+    """COMPARATOR: [S3]'s own directly-measured laydown-lag curve
     L_stable = 10.02*(1 - SR^-0.304) mm (n=7, adjusted R^2=0.9811, over SR 1.125-17).
 
     The model IS that curve with the gap divided out, so the agreement is EXACT
     rather than a fit and the 1e-9 tolerance is tight ON PURPOSE -- a loose one
     would be blind to a form swap. It does NOT test whether Eq.4 is right for OUR
     rig; that campaign lives in the paper repo."""
-    m = MEWModel(working_distance=3.5)          # Hrynevich's standard gap
+    m = MEWModel(working_distance=3.5)          # [S3]'s standard gap
     cts = m.solve(_params()).critical_speed
     for sr in (1.125, 1.25, 1.5, 2.0, 2.2, 3.0, 4.0, 6.0, 8.0, 12.0, 17.0):
         lag = m.solve(_params(speed=cts * sr)).lag_distance
@@ -297,7 +297,7 @@ def test_lag_amplitude_is_hrynevichs_published_ratio():
     angle spent buying that. The ratio is exact, which is what this asserts."""
     assert Calibration().lag_amplitude == 10.02 / 3.5
     m = MEWModel(working_distance=3.5)
-    # ... and the asymptote it implies is Hrynevich's own 10.02 mm at her gap
+    # ... and the asymptote it implies is [S3]'s own 10.02 mm at her gap
     assert abs(m.lag_ray_constants()[0] - 10.02) < 1e-12
 
 
@@ -599,7 +599,7 @@ def test_2nd_handles_zero_dt_and_zero_tau():
     assert approx(contact[2][0], 5.0, rel=1e-9)           # zero tau -> rides nozzle
 
 
-# --- the ray / V_JCP placement rule (Hrynevich 2020) ------------------------ #
+# --- the ray / V_JCP placement rule ([S3]) ------------------------ #
 # These are the guards for `integrate_contact_path_ray`, the SHIPPED placement rule.
 # The two second-order tests above it guard `integrate_contact_path_2nd`, which is no
 # longer a placement rule but IS the comparator this one was measured against, so it
@@ -640,7 +640,7 @@ def test_ray_is_hrynevich_equations_1_to_5():
     """The shipped tracker normalises V_JCP through each interval's own steady lag
     so that CTS cancels (which is what lets the accel limit / speed scale / mandrel
     seams keep reaching it). That algebra has to be checked against the equations as
-    Hrynevich WRITE them -- with an explicit CTS -- not against itself. This is that
+    [S3] WRITE them -- with an explicit CTS -- not against itself. This is that
     transcription, independent code, same rule:
 
         V_MA = (RL - L)/dt              Eq. (1)
@@ -799,7 +799,7 @@ def test_ray_settles_onto_a_stopped_nozzle():
     """The settle tail: the head stops and the in-flight material still lands, so the
     contact must run in to the nozzle. A stationary interval has v_nozzle = 0, which
     is exactly where the normalisation would divide by nothing -- the speed factor is
-    carried forward from the last moving interval instead. Hrynevich's own note that
+    carried forward from the last moving interval instead. [S3]'s own note that
     at a full stop the measured V_JCP exceeds the steady value is the same effect."""
     v = 3.0 * _RAY_CTS
     tau = _lag_at(v) / v
@@ -874,8 +874,7 @@ def test_ray_carries_and_reports_contact_state():
     the speed factor K, because a stopped interval carries no speed to recompute it
     from; without it the resumed run reads "nothing has moved yet" and the contact
     freezes where it stood instead of running in. Splitting mid-straight cannot see
-    that -- an earlier version of this test did exactly that and passed while the gap
-    was open, which is why the dwell split below is here."""
+    that, which is why the dwell split below is here."""
     v = 3.0 * _RAY_CTS
     pts, tms, relax = _ray_l_path(v, n=201)
     assert _ray_split_matches_whole(pts, tms, relax, 150) < 1e-12   # mid-motion
@@ -958,7 +957,7 @@ def test_cone_base_pinned_to_bore_for_any_flow():
 
 
 def test_cone_base_does_not_widen_with_pressure():
-    """The reported bug, guarded: raising pressure must NOT widen the cone base -- it
+    """Raising pressure must NOT widen the cone base -- it
     stays pinned at the bore (and equals JetState.cone_base_radius)."""
     m = _model()
     lo = m.solve(_params(pressure=2.0e4))
@@ -997,7 +996,7 @@ def test_cone_profile_tapers_monotonically():
 
 
 # --- CONE-KNEE-ASHOUR: cone HEIGHT (z-extent), the thing the user sees ------ #
-# Ashour & Xu (2022), Polym. Adv. Technol. 33(9):3013 -- Fig. 2A (jet diameter vs
+# [S1], Polym. Adv. Technol. 33(9):3013 -- Fig. 2A (jet diameter vs
 # spinline distance) + Fig. 1a (jet photograph), 1st layer, PCL at 3.5 mm / +4 kV /
 # 23 G / 75 C, CTS 1.82 mm/s, final fibre 72 um. Their Eq.3 is v[mm/s] = 9057.5/d^2 --
 # the SAME mass conservation this model uses -- so the measured diameter curve IS a
@@ -1011,12 +1010,12 @@ _ASHOUR_PROFILE = [(500, 250), (1000, 148), (1500, 115),
 
 
 def _ashour_model():
-    """The model at Ashour's operating point, nozzle radius set from their MEASURED cone
+    """The model at [S1]'s operating point, nozzle radius set from their MEASURED cone
     base (390 um) so the base/fibre RATIO (~5.4) matches theirs -- which is what the
-    derived cone exponent depends on. cone_knee_frac is pinned to Ashour's OWN observed
-    ~0.20 (their Fig.1a/2A) here, decoupled from the global default (0.12, a cross-rig
-    visual compromise): this test guards that the MECHANISM reproduces Ashour's measured
-    d(s) at Ashour's cone height, not that the shipped default matches their low-ratio rig."""
+    derived cone exponent depends on. cone_knee_frac is pinned to their OWN observed
+    ~0.20 (Fig.1a/2A) here, decoupled from the global default (0.12, a cross-rig
+    visual compromise): this test guards that the MECHANISM reproduces the measured
+    d(s) at that cone height, not that the shipped default matches their low-ratio rig."""
     return MEWModel(nozzle=Nozzle(inner_radius=_ASHOUR_D_BASE / 2000.0),
                     calibration=Calibration(cone_knee_frac=0.20))
 
@@ -1033,15 +1032,15 @@ def _knee_height_fraction(m, Q, v_land):
 
 
 def test_cone_knee_height_is_ratio_independent():
-    """THE fix for the 'cone tiny in z' report, pinned. The cone knee (half-base width)
+    """The cone knee (half-base width)
     must sit at ~cone_knee_frac of the gap WHATEVER the base/fibre ratio -- so a thin
-    fibre from a fat bore (a 20:1 rig) gets the same tall cone as Ashour's 5.4:1.
+    fibre from a fat bore (a 20:1 rig) gets the same tall cone as [S1]'s 5.4:1.
 
     A FIXED exponent fails this: at 20:1 the half-base knee collapses to ~2% of the
-    gap (the stubby nub the user saw). This test would fail hard on that."""
+    gap, a stubby nub."""
     knee_target = Calibration().cone_knee_frac
     # (fibre RADIUS um, bore RADIUS um) -- all genuine-cone ratios (bore >> fibre).
-    for r_fibre_um, r_bore_um in ((36.0, 195.0),      # Ashour: d72/d390, ratio 5.4
+    for r_fibre_um, r_bore_um in ((36.0, 195.0),      # [S1]: d72/d390, ratio 5.4
                                   (12.5, 257.0),       # 21G bore, thin fibre: ratio 21
                                   (6.0, 257.0)):       # extreme thin fibre: ratio 43
         m = MEWModel(nozzle=Nozzle(inner_radius=r_bore_um / 1000.0))
@@ -1055,9 +1054,8 @@ def test_cone_knee_height_is_ratio_independent():
 
 
 def test_cone_profile_matches_ashour_spinline():
-    """With cone_knee_frac anchored to Ashour, the DERIVED exponent at their ratio
-    still reproduces their measured jet-diameter profile along the spinline (this is
-    the same data the old fixed exponent was fit to -- the knee anchor preserves it)."""
+    """With cone_knee_frac anchored to [S1], the DERIVED exponent at their ratio
+    reproduces their measured jet-diameter profile along the spinline."""
     m = _ashour_model()
     Q = _ASHOUR_K * math.pi / 4.0 * 1e-6                 # invert Eq.3 -> mm^3/s
     v_land = _ASHOUR_K / 72.0 ** 2                       # from their final 72 um fibre
@@ -1072,7 +1070,7 @@ def test_cone_profile_matches_ashour_spinline():
 
 def test_ashour_landing_speed_corroborates_cts():
     """Independent corroboration of the whole mass-conservation chain: the landing speed
-    implied by Ashour's measured 72 um fibre must land on the CTS they report separately
+    implied by [S1]'s measured 72 um fibre must land on the CTS they report separately
     (1.82 mm/s). Agreement to a few percent is what licenses using their diameter curve
     as a velocity curve at all."""
     v_land = _ASHOUR_K / 72.0 ** 2
@@ -1131,8 +1129,7 @@ def test_bridge_sag_default_is_c_span_squared_and_dref_inert():
     """The shipped default (diam exp 0) is depth = c * span^2 with c = sag_coeff:
     d_ref has DROPPED OUT of the default form, so it is genuinely inert -- changing
     sag_diam_ref leaves the rendered droop unchanged, and the depth equals
-    sag_coeff * span^2 for any diameter. (Regression guard for the 2026-07-11 form:
-    fails against the old sag_coeff*span^2/d_ref law.)"""
+    sag_coeff * span^2 for any diameter. (RED: a sag_coeff*span^2/d_ref law.)"""
     span = 0.3
     base = MEWModel(calibration=Calibration())
     moved = MEWModel(calibration=Calibration(sag_diam_ref=0.05))   # move the anchor
@@ -1151,7 +1148,7 @@ def test_bridge_sag_span_squared():
 
 
 def test_bridge_sag_diameter_squared_is_opt_in():
-    """The +2 (constant-tension) choice is still SELECTABLE, just no longer the
+    """The +2 (constant-tension) choice is SELECTABLE, not the
     default: with sag_diam_exp=2 a THICKER fibre sags MORE (2x diameter -> 4x depth),
     the opposite of the geometric heuristic's unphysical 1/d. Pins the +2 option."""
     cal = Calibration(sag_diam_exp=2.0)
@@ -1215,7 +1212,7 @@ def test_make_sag_law_thermal_hook_hotter_sags_more():
     assert approx(at_ref, m.bridge_sag_depth(0.3, d), rel=1e-12)   # factor 1 at T_ref
 
 
-# -- viscous-creep sag mode (OPT-IN; the Nguyen 2019 reconciliation) ------------------ #
+# -- viscous-creep sag mode (OPT-IN; the [S41] reconciliation) ------------------ #
 
 def test_viscous_creep_defaults_off():
     """The viscous-creep mode is OPT-IN: off by default, with the viscous-BENDING
@@ -1252,7 +1249,7 @@ def test_viscous_creep_anchor_equals_coeff():
 def test_viscous_creep_temperature_predicted_via_eta():
     """Temperature is PREDICTED, not a fitted hook: depth ~ 1/eta(T), so the depth
     ratio between two temperatures equals eta(T_ref)/eta(T) exactly, and hotter sags
-    MORE (matching Nguyen 2019's dominant trend)."""
+    MORE (matching [S41]'s dominant trend)."""
     cal = Calibration(sag_viscous_creep=True)
     m = MEWModel(calibration=cal)
     tref = m.material.temperature_ref
@@ -1327,10 +1324,8 @@ def test_impossible_process_values_are_refused_by_name():
 def test_physics_export_refuses_impossible_process_values():
     """`mew_export` (what the GUI launches for a physics-deposited export)
     refuses a process value it cannot model, with its own message and exit 2,
-    as it already did for a zero standoff. Before 2026-09-24 a NaN standoff,
-    temperature or pressure exported rc 0 with a NaN or 0 um "dynamic
-    diameter" in the log, and -273.15 degC died in a ZeroDivisionError
-    traceback (`export_extremes.py`). RED on cc329c7: rc was 0 or 1."""
+    as it does for a zero standoff, instead of exporting rc 0 with a NaN or 0 um
+    "dynamic diameter" in the log or dying in a ZeroDivisionError traceback."""
     import contextlib
     import io
     import mew_export

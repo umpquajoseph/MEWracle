@@ -101,16 +101,13 @@ class _GcodeDesignMixin:
         cre = ribbon_group(bar, "Create")
         t["scaffold"] = tool(
             cre, "add", "scaffold", "New\nscaffold",
-            "Add a scaffold to the design: beside the last one on the "
-            "plate, or on top of it. Its settings start as a copy of the "
-            "last one, so change only what differs in Parameters.",
+            "Add a scaffold beside the last one or on top of it. It starts "
+            "as a copy of the last one.",
             menu=self._gce_d_new_menu)
         t["base"] = tool(
             cre, "add", "base", "Stabilization\nscaffold",
-            "A stabilization scaffold: a small dense pad printed first, beside "
-            "the scaffold, so the jet is steady before the scaffold starts. "
-            "For a sparse base under the scaffold, open Parameters, set Pore "
-            "size by layer, and give the first layers a larger pore.",
+            "A small dense pad printed first, beside the scaffold, so the "
+            "jet is steady before the scaffold starts.",
             command=self._gce_d_base)
         t["footprint"] = tool(
             cre, "add", "footprint", "Footprint",
@@ -120,33 +117,29 @@ class _GcodeDesignMixin:
         pat = ribbon_group(bar, "Pattern")
         t["array"] = tool(
             pat, "change", "array", "Array",
-            "Tile the selected scaffold into a grid of copies.",
+            "Repeat the selected scaffold in a grid.",
             command=lambda: self._gce_d_tool("array"))
         t["wave"] = tool(
             pat, "change", "wave", "Wave",
-            "Wave each straight fiber of the selected scaffold through a "
+            "Bend each straight fiber of the selected scaffold through a "
             "shape you draw.",
             command=lambda: self._gce_d_tool("wave"))
         t["angles"] = tool(
             pat, "change", "angles", "Layer\nangles",
             "A repeating cycle of layer angles for the selected scaffold, "
-            "each with its own fiber spacing and offset if you like.",
+            "each with its own fiber spacing and offset.",
             command=lambda: self._gce_d_tool("angles"))
         mod = ribbon_group(bar, "Modify")
         t["params"] = tool(
             mod, "change", "params", "Parameters",
-            "Every scaffold's settings in one table: size, fiber, "
-            "placement and turns. Double-click a scaffold in the tree to "
-            "open it on that scaffold.",
+            "Every scaffold's settings in one table. Double-click a scaffold"
+            " in the tree to open it there.",
             command=self._gce_d_params)
         if hasattr(self, "_ft_open_cad"):
             t["target"] = tool(
                 mod, "change", "target", "Fiber\ntarget",
-                "Type the fiber diameter you want, and a jet lag or a "
-                "pressure, temperature or speed to hold if you like: get the "
-                "settings that make it on your printer, with a map of every "
-                "setting that does. Apply sets them for the selected "
-                "scaffold.",
+                "Find the printer settings that give the fiber diameter you "
+                "want.",
                 command=self._ft_open_cad)
         self._gce_d_trace_vars()
 
@@ -368,7 +361,7 @@ class _GcodeDesignMixin:
     def _gce_take_design(self, raw, sig):
         """A new designer text: its undo step also carries the design vars
         before and after, so Undo takes back an Array as well as its
-        copies (else the tree keeps a dead "Array · 2×2" row)."""
+        copies (else the tree keeps a dead "Array: 2×2" row)."""
         before = getattr(self, "_gce_d_base_state", None)
         steps = getattr(self.gce, "_undo", None)
         n0 = len(steps) if steps is not None else 0
@@ -705,19 +698,19 @@ class _GcodeDesignMixin:
     def _gce_d_label(self, v, feat):
         try:
             if feat == "footprint":
-                return "Footprint · %s" % v["shape"].get()
+                return "Footprint: %s" % v["shape"].get()
             if feat == "array":
                 nz = v["array_nz"].get().strip()
                 dims = [v["array_nx"].get().strip(), v["array_ny"].get().strip()]
                 if nz not in ("", "1"):
                     dims.append(nz)
-                return "Array · %s" % "×".join(dims)
+                return "Array: %s" % "×".join(dims)
             if feat == "wave":
-                return "Wave · %s mm" % v["linear_wavelength"].get().strip()
+                return "Wave: %s mm" % v["linear_wavelength"].get().strip()
             if feat == "angles":
                 a = [x.strip() for x in v["angle_pattern"].get().split(",")
                      if x.strip()]
-                return "Layer angles · %s" % "/".join(a[:6])
+                return "Layer angles: %s" % "/".join(a[:6])
         except (KeyError, tk.TclError):
             pass
         return _TITLES[feat]
@@ -739,7 +732,7 @@ class _GcodeDesignMixin:
         for feat in _FEATURES:
             did = "d:s%d:%s" % (i, feat)
             if did in supp:
-                rows.append((did, "%s · suppressed" % _TITLES[feat]))
+                rows.append((did, "%s (suppressed)" % _TITLES[feat]))
             elif self._gce_d_on(v, feat):
                 rows.append((did, self._gce_d_label(v, feat)))
         return rows
@@ -809,7 +802,7 @@ class _GcodeDesignMixin:
         return None
 
     def _gce_design_group_label(self, iid, node, label):
-        """`gui_gcode_changes` hook: an array copy reads "Scaffold 1 · copy 2"
+        """`gui_gcode_changes` hook: an array copy reads "Scaffold 1, copy 2"
         rather than as a scaffold of its own. Falsy keeps the tree's own label."""
         if self._gce_d_group_index(*tuple(node.key)[:2]) == "base":
             return "Stabilization scaffold"
@@ -825,7 +818,7 @@ class _GcodeDesignMixin:
         copy = src[:k + 1].count(src[k])
         if copy == 1:
             return "Scaffold %d" % (src[k] + 1)
-        return "Scaffold %d · copy %d" % (src[k] + 1, copy)
+        return "Scaffold %d, copy %d" % (src[k] + 1, copy)
 
     def _gce_d_feature_groups(self, i, feat):
         """The group rows a feature's fibres are: an array's copies (all but
@@ -1033,8 +1026,8 @@ class _GcodeDesignMixin:
                      + int(float(src["layers"].get()))
                      * float(src["diameter"].get()))
                 dst["start_z"].set(f"{z:g}")
-                said = ("Scaffold %d stands on top of scaffold %d, from Z "
-                        "%s mm." % (n + 1, n, _mm(z)))
+                said = ("Added scaffold %d on top of scaffold %d, from Z "
+                        "%s mm" % (n + 1, n, _mm(z)))
             except (KeyError, ValueError, tk.TclError):
                 pass
         self.gce_s_count.set(str(n + 1))
@@ -1071,8 +1064,8 @@ class _GcodeDesignMixin:
         self._gce_snap()                    # typing waiting is recorded
         box = self._gce_d_file_box(m)
         if box is None:
-            self._gce_status("This file makes no moves to put a scaffold "
-                             "beside or on.")
+            self._gce_status("Not added: the file has no moves to place a "
+                             "scaffold by")
             return
         v = self.gce_scaf_vars[0]
         try:
@@ -1081,8 +1074,8 @@ class _GcodeDesignMixin:
             s = float(v["stepover"].get())
             reach = _loop_reach(v, s)
         except (KeyError, ValueError, tk.TclError):
-            self._gce_status("Scaffold 1's size does not read: fix it in "
-                             "Parameters first.")
+            self._gce_status("Not added: scaffold 1's size is blank or out "
+                             "of range")
             return
         x0, y0, x1, y1, z0, z1 = box
         name = os.path.basename(self._gce_doc.get("path") or "") \
@@ -1119,10 +1112,7 @@ class _GcodeDesignMixin:
             self._gce_splicing = False
         if hasattr(self, "status"):
             self.status.set(
-                said + "The file prints first, without its own start and "
-                "end lines: this printer's Start and End blocks run once, "
-                "around both. Change that in the file's piece (click it in "
-                "the tree).")
+                said + "The file's own start and end lines are left out")
 
     # ------------------------------------------------------------------ #
     # New scaffold > Beside: where the fiber already is
@@ -1282,13 +1272,10 @@ class _GcodeDesignMixin:
                 pass
         dst["start_z"].set(_mm(min(zs)) if zs else "0")
         if fits:
-            return ("Scaffold %d is beside the others, %s mm clear of their "
-                    "fiber: Start X %s, Start Y %s mm. Move it in Parameters."
-                    % (n + 1, _mm(gap), _mm(x), _mm(y)))
-        return ("Scaffold %d does not fit on the plate beside the others, so "
-                "it is to the right of scaffold %d (Start X %s mm) and runs "
-                "past the plate's edge. Move it in Parameters, or make the "
-                "plate larger on Setup." % (n + 1, n, _mm(x)))
+            return ("Added scaffold %d at X %s, Y %s mm, %s mm from the "
+                    "others" % (n + 1, _mm(x), _mm(y), _mm(gap)))
+        return ("Added scaffold %d at X %s mm, past the plate's edge: no "
+                "room beside the others" % (n + 1, _mm(x)))
 
     def _gce_d_base(self):
         if self._gce_d_why():
@@ -1301,22 +1288,20 @@ class _GcodeDesignMixin:
     # ------------------------------------------------------------------ #
     # forms
     # ------------------------------------------------------------------ #
-    def _gce_d_host(self, title, off):
-        """The edit box with a title, the body for a form, and a button row:
-        Done, and `off` (label, command) to switch the feature off."""
-        host, body = self._gce_host_open(title)
-        btns = ttk.Frame(host)
-        btns.grid(row=3, column=0, sticky="w", pady=(8, 0))
+    def _gce_d_host(self, title, off, about=""):
+        """The edit box with a title, the body for a form, Done, and under
+        the form `off` (label, command) to switch the feature off."""
+        host, body = self._gce_host_open(title, about)
         done = self._gce_host_close
-        ttk.Button(btns, text="Done", command=done).pack(side="left")
+        self._gce_host_button("Done", done, commit=True)
         if off is not None:
             lab, cmd = off
 
             def _off():
                 cmd()
                 done()
-            ttk.Button(btns, text=lab, command=_off).pack(
-                side="left", padx=(6, 0))
+            ttk.Button(host, text=lab, command=_off).grid(
+                row=3, column=0, sticky="w", pady=(10, 0))
         return host, body, done
 
     def _gce_d_form(self, i, feat):
@@ -1324,10 +1309,10 @@ class _GcodeDesignMixin:
         card body over a ChainMap view of its vars (see the module doc)."""
         v = self.gce_scaf_vars[i]
         view = ChainMap({}, v)
-        title = "%s · scaffold %d" % (_TITLES[feat], i + 1)
         host, body, done = self._gce_d_host(
-            title, ("Delete %s" % _TITLES[feat].lower(),
-                    lambda: self._gce_d_delete(i, feat)))
+            _TITLES[feat], ("Delete %s" % _TITLES[feat].lower(),
+                            lambda: self._gce_d_delete(i, feat)),
+            about="Scaffold %d" % (i + 1))
         body.columnconfigure(0, weight=1)
         if feat == "footprint":
             self._build_scaffold_shape_fields(body, view)
@@ -1342,10 +1327,9 @@ class _GcodeDesignMixin:
             except (ValueError, tk.TclError):
                 half = "half the fiber spacing"
             ttk.Label(body, font="MewHint", wraplength=420, justify="left",
-                      text="Points are mm: X along the fiber, Y sideways. "
-                           "Keep the sideways swing within ±%s (half the "
-                           "fiber spacing) so neighbouring fibers keep their "
-                           "spacing; a larger swing crowds them together and "
+                      text="Millimeters, X along the fiber and Y sideways. A"
+                           " sideways swing past ±%s, half the fiber "
+                           "spacing, crowds neighboring fibers together and "
                            "pushes the edge fibers past the footprint."
                            % half
                       ).grid(row=99, column=0, columnspan=8, sticky="w",

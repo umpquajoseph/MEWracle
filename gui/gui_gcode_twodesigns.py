@@ -560,9 +560,9 @@ class _GcodeTwoDesignsMixin:
         tube = getattr(self, "s_collector", None) is not None \
             and self.s_collector.get() == "mandrel"
         self.status.set(
-            "The Scaffold designer now has scaffold 1's tube: it designs "
-            "one tube." if tube and self._gce_scaffold_count() > 1 else
-            "The Scaffold designer now has the G-code page's design.")
+            "Copied scaffold 1's tube to the Scaffold designer"
+            if tube and self._gce_scaffold_count() > 1 else
+            "Copied the design to the Scaffold designer")
 
     def _gce_tube_from_designer(self):
         """Page scaffold 1's tube becomes the designer's one tube. A tube the
@@ -623,6 +623,7 @@ class _GcodeTwoDesignsMixin:
                                    "_toggle_angle_pattern")
         if hasattr(self, "_gce_design_regen"):
             self._gce_design_regen()
+        self._gw_load_landed()
 
     def _gce_designer_put_back(self, keep, keep_n, keep_m, always=False):
         """The designer's own design, as `_gce_preset_scope` found it.
@@ -654,8 +655,7 @@ class _GcodeTwoDesignsMixin:
         `load=False` is a Save, an Update or Ctrl+S: the scope only READS
         the page's design. Nothing comes back to the page and no picture is
         marked stale, so a save leaves the design and its picture exactly as
-        they were. Reported: saving a 30-layer design rebuilt its preview
-        and the new picture was worse. The way back for a Load re-sets the
+        they were. The way back for a Load re-sets the
         page's count, follows the designer's widgets and regenerates, which
         marks every picture stale (`_pv_all_dirty`): the live picture is
         rebuilt on the memory then free, and an export-quality or generated

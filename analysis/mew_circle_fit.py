@@ -17,7 +17,7 @@ the tangent point, and feed the (commanded R, r_cp, eps) rows plus the gap to
 `fit_amplitude`. WHY A CIRCLE: on a straight run the lag is a pure along-track
 shift and the fibre still spans commanded-start to commanded-end, so L is
 invisible; curvature turns it into a cross-track INSET, a steady state.
-THE RELATION IS NOT CAO EQ 11. [S74] Cao 2022 Eq 11 gives
+THE RELATION IS NOT CAO EQ 11. [S74] Eq 11 gives
 r_np^2 = r_cp^2 + l_0^2, the TANGENCY half, which we keep; what it omits is that
 the contact runs a SHORTER circle than the nozzle, so its ground speed is v*rho
 (rho = r_cp/R) and it holds the shipped law's lag at THAT speed.
@@ -55,7 +55,7 @@ import dataclasses
 import io
 import math
 
-#: Hrynevich 2020 Eq.4's own gap-normalised amplitude and exponent, as shipped
+#: [S3] Eq.4's own gap-normalised amplitude and exponent, as shipped
 #: in `Calibration.lag_amplitude` / `lag_saturation_exp`. Defaults only --
 #: `fit_amplitude` reads them off the live profile so a re-fit of the SHAPE flows
 #: through instead of being silently overridden here.
@@ -63,7 +63,7 @@ A_DEFAULT = 10.02 / 3.5                                # 2.8629
 B_SAT = 0.304
 
 #: The gap at which the shipped A is a definition rather than a measurement:
-#: A and b were fitted to Hrynevich's curve there.
+#: A and b were fitted to [S3]'s curve there.
 REFERENCE_GAP_MM = 3.5
 
 #: The design dial: the ratio L/R the specimen radii are sized to. Every error
@@ -81,8 +81,8 @@ DEFAULT_LR = 0.25
 #: Degrees of arc after the tangent point that must be excluded from the radius
 #: fit. Measured, not assumed: the contact enters the arc holding the STRAIGHT
 #: lag and has to shed the difference down to the (smaller) arc lag. At 20 deg
-#: -- A.4a's original guess -- the fit carries up to 44 um of that transient; at
-#: 90 deg it carries under 2 um and 270 deg of arc is left to fit.
+#: the fit carries up to 44 um of that transient; at 90 deg it carries under 2 um
+#: and 270 deg of arc is left to fit.
 EXCLUDE_DEG = 90.0
 
 
@@ -93,7 +93,7 @@ def contact_radius(R, eps, *, gap, amp=A_DEFAULT, sat_exp=B_SAT):
     """Deposited radius `r_cp` (mm) for a commanded circle of radius `R` at speed
     ratio `eps`, from (STEADY). `amp` is the lag amplitude A. None when no steady
     contact circle exists -- the lag is large enough that the contact would have
-    to run below CTS, which is the ray rule's form of Cao Eq 11's "no real
+    to run below CTS, which is the ray rule's form of [S74] Eq 11's "no real
     root"."""
     R, eps, gap, A = float(R), float(eps), float(gap), float(amp)
     if R <= 0.0 or gap <= 0.0:
@@ -150,7 +150,7 @@ def _filter_amplitude(R, r_cp, eps, *, gap, sat_exp=B_SAT):
 
     Its steady circle is |C| = R/sqrt(1 + (omega*tau)^2) = R^2/sqrt(R^2 + L^2),
     so L follows in closed form. Not a rival we ship -- it is the rival A.4a
-    says Cao cannot exclude, and the gap between the two is the honest width of
+    says [S74] cannot exclude, and the gap between the two is the honest width of
     "which placement rule you inverted"."""
     L = math.sqrt(max(0.0, R ** 4 / (r_cp * r_cp) - R * R))
     return L / (gap * (1.0 - eps ** -sat_exp))
@@ -251,7 +251,7 @@ class CircleFit:
                                  # produce on this geometry -- the flatness
                                  # check's floor, not a measurement
     n: int
-    notes: tuple                 # always non-empty
+    notes: tuple                 # what these readings show; may be empty
 
 
 def fit_amplitude(rows, *, gap, calibration=None):
@@ -259,7 +259,7 @@ def fit_amplitude(rows, *, gap, calibration=None):
 
     `rows` are `CircleRow`s (or tuples in its field order). `gap` is the gap the
     plate was PRINTED at and is required -- A is meaningless without it, and
-    guessing it is exactly the defect `lag_amplitude_gap` exists to close.
+    a guess would scale the answer silently.
     `calibration` supplies b; the profile's own `lag_amplitude` is deliberately
     NOT read, because it is the quantity being measured -- seeding the inversion
     with a previous fit would compound two calibrations.
@@ -296,41 +296,27 @@ def fit_amplitude(rows, *, gap, calibration=None):
     band = ambiguity_trend(rows, gap=gap, amp=a_mean,
                            sat_exp=sat_exp) if sxx > 1e-12 else 0.0
 
-    notes = [f"A = {a_mean:.4f} at a {gap:g} mm gap. It is CONDITIONAL on that "
-             f"gap: the law carries the gap as H^1 and the literature levers "
-             f"disagree on the exponent, so this absorbs that disagreement at "
-             f"{gap:g} mm and says nothing about any other gap.",
-             "b was pinned. CTS and b are near-degenerate on this observable, "
-             "so a free b absorbs a CTS error and LOWERS the residual while "
-             "moving A badly -- the residual cannot police it."]
+    # Only what these readings show; what holds for every plate is in the
+    # type's Instructions.
+    notes = []
     if gap != REFERENCE_GAP_MM:
         notes.append(
-            f"the shipped A = {A_DEFAULT:.4f} and b were fitted to "
-            f"Hrynevich's curve at {REFERENCE_GAP_MM:g} mm. This fit is at "
-            f"{gap:g} mm, so a departure from {A_DEFAULT:.4f} here is not by "
-            f"itself a rig result.")
+            f"the default A = {A_DEFAULT:.4f} was fitted at "
+            f"{REFERENCE_GAP_MM:g} mm, so a different A at {gap:g} mm is "
+            f"expected")
     if sxx <= 1e-12:
-        notes.append("all specimens sit at one speed ratio, so there is no "
-                     "flatness check -- a CTS error would be invisible.")
+        notes.append("every circle was printed at one speed ratio, so an error "
+                     "in the CTS would not show")
     elif abs(trend) <= abs(band) + 1e-9:
         notes.append(
-            f"A trends {trend:+.1f} % per decade of eps, INSIDE the "
-            f"{abs(band):.1f} % the placement-rule ambiguity alone spans at "
-            f"these radii. That is not evidence about CTS: inverting the "
-            f"retired first-order filter instead of the shipped ray rule "
-            f"would move A across the ladder by that much on its own. Shrink "
-            f"the lag/radius ratio to shrink the floor.")
+            f"A changes {trend:+.1f} % per decade of speed ratio, within the "
+            f"{abs(band):.1f} % this plate can resolve, so it says nothing "
+            f"about the CTS. Larger circles would resolve more")
     else:
         notes.append(
-            f"A trends {trend:+.1f} % per decade of eps, ABOVE the "
-            f"{abs(band):.1f} % floor the placement-rule ambiguity spans at "
-            f"these radii. The excess means the believed CTS or the shape is "
-            f"wrong; it CANNOT say which, and since CTS is independently "
-            f"measurable and b is not, treat it as a CTS check.")
-    notes.append("CTS is common to every specimen on the plate, so its error "
-                 "is a systematic that replicates; averaging over eps does not "
-                 "reduce it.")
-
+            f"A changes {trend:+.1f} % per decade of speed ratio, more than "
+            f"the {abs(band):.1f} % this plate can resolve. Measure the CTS "
+            f"again: it, or b, is off")
     return CircleFit(A=a_mean, A_gap_mm=gap, per_row=tuple(per),
                      spread_pct=spread, trend_pct_per_decade=trend,
                      ambiguity_trend_pct=band, n=len(per),
@@ -339,17 +325,13 @@ def fit_amplitude(rows, *, gap, calibration=None):
 
 def summarise(fit: CircleFit) -> str:
     """A human-readable report -- what a runbook or the GUI prints."""
-    out = [f"lag amplitude A = {fit.A:.4f}   (fitted at a "
-           f"{fit.A_gap_mm:g} mm gap, {fit.n} specimen(s); "
-           f"Hrynevich's own A = {A_DEFAULT:.4f})",
-           f"  spread across specimens {fit.spread_pct:.1f} %, "
-           f"trend {fit.trend_pct_per_decade:+.1f} % per decade of eps "
-           f"(placement-rule floor {abs(fit.ambiguity_trend_pct):.1f} %)", ""]
-    out.append(f"  {'specimen':<18}{'eps':>7}{'inset mm':>11}{'A':>9}")
+    n = "1 circle" if fit.n == 1 else f"{fit.n} circles"
+    out = [f"Lag amplitude A = {fit.A:.4f} (mean of {n} at a {fit.A_gap_mm:g} mm "
+           f"gap). Hrynevich's A is {A_DEFAULT:.4f}",
+           f"Spread across circles {fit.spread_pct:.1f} %"]
     for label, eps, amp, inset in fit.per_row:
-        out.append(f"  {label:<18}{eps:>7.3g}{inset:>11.4f}{amp:>9.4f}")
-    out.append("")
-    out += [f"  - {n}" for n in fit.notes]
+        out.append(f"{label}: ε {eps:.3g}, inset {inset:.4f} mm, A {amp:.4f}")
+    out += [note[:1].upper() + note[1:] + "." for note in fit.notes]
     return "\n".join(out)
 
 

@@ -81,10 +81,7 @@ _DEBUG = None
 #
 #   `GlobalChart` -- the frame's own `(u, v, h)`. A plane, a cylinder and a cone
 #     have a chart that IS an isometry or understates, which `_SegIndex`'s own
-#     contract calls safe, so they keep it and keep every pinned digest. Its
-#     three measuring methods are the three expressions the engines used to
-#     inline, in the same order, so "keeps its digest" is arithmetic rather
-#     than hope.
+#     contract calls safe, so they keep it and keep every pinned digest.
 #     ITS CONVERSION IS A SECOND QUESTION and `holds_chart` answers it, never
 #     `developable`. Which chart to MEASURE in is a fact about the surface;
 #     whether the caller is already holding chart columns is a fact about the
@@ -628,12 +625,11 @@ class _Structure:
     pair: `prev_lo:prev_hi` is the previous layer's segment slice.
 
     NEAR AND DEEP LAYERS (flat or developable chart, `near_layers` given).
-    Contact FINDING used to search every committed layer, so a fibre in a
-    stacked 0/90 scaffold paired with the fibre laid 2, 4, 6 ... layers
-    straight beneath it, each over its whole length, and Generate's time grew
-    with the square of the layer count (394-467 s at 100 layers on a 20 mm,
-    0.25 mm, 10 um scaffold). Measured on its 30-layer stack, only 17 of 23
-    million rest heights came from a contact more than 2 layers down.
+    Searching every committed layer would pair a fibre in a stacked 0/90
+    scaffold with the fibre laid 2, 4, 6 ... layers straight beneath it, each
+    over its whole length, and Generate's time would grow with the square of the
+    layer count. Almost no rest height comes from a contact more than 2 layers
+    down.
 
     So `grid` holds only the last `near_layers` committed layers, and the
     older ones move to `deep_grid`. Two rasters hold an UPPER BOUND on the
@@ -644,8 +640,7 @@ class _Structure:
     a contact adds at most `s` and fusion only lowers it, and a pair is kept
     out to 1.5 s. `_DeepPairs` uses the bounds to read a layer only where it
     can change an answer, so the solve gives the same numbers, bit for bit,
-    as searching every layer: on that 30-layer stack 13.2 s against 29.7 s,
-    and at 100 layers 53 s against 308 s.
+    as searching every layer, 2-6x faster at 30-100 layers.
 
     A periodic frame (the four-axis mandrel) keeps the single all-layers
     index: its seam machinery lives in `g2f._SegIndex`."""
@@ -950,10 +945,7 @@ class _Pairs:
     #: out of `struct.flat()` on a non-periodic design and never materialises
     #: them, because `_SegIndex` has not split anything at a seam there. They
     #: are named because a caller that masks every per-pair array has to know
-    #: that six of them may be None -- which is the SECOND layer of task
-    #: 20260908-150952: with the `periodic` bool handled, `leaky` then died on
-    #: `TypeError: 'NoneType' object is not subscriptable`, nine rows and one
-    #: red proof further into the run.
+    #: that six of them may be None.
     PAIR_ARRAYS_PERIODIC_ONLY = ("sx0", "sy0", "sdx", "sdy", "st0", "st1")
 
     #: and the whole-set scalars, which must not be masked at all
@@ -2102,9 +2094,7 @@ def drape_sag(paths, ptimes, diameter, sag_multiplier=1.0,
             # `last_top` is the highest CENTRELINE below, so the new floor is
             # r_below + r_this above it -- one diameter, the contact distance.
             # Exact does the same in two halves (`maybe_reset` adds r_below,
-            # `bed_at` adds r_this); the old `0.5 * diameter` here under the
-            # underside lift was half a diameter short and drove a reset layer
-            # into the one beneath it.
+            # `bed_at` adds r_this).
             bed = last_top + diameter
             struct.clear()
             prev_tails = ()           # a reset layer lies straight: no seam

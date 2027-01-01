@@ -275,33 +275,46 @@ def _draw_bundle(ax, bundle, colour, label, max_fibers):
         first = False
 
 
-def history_series_figure(series, label="value", unit=""):
-    """A time series of one saved-run parameter vs each run's date/time -- the
-    saved-log 'how has this changed across my runs' graph. `series` is a list of
-    (datetime, value) as `mew_history.series_for_key` returns (already time-sorted).
-    Points are drawn in time order with markers; a single point still shows as a dot;
-    an empty series yields a 'no data' figure rather than raising."""
+def history_series_figure(series, label="value", unit="", colours=None,
+                          family=None):
+    """One saved-run setting against each run's date. `series` is a date-sorted
+    list of (datetime, value); an empty one gives a figure that says so.
+    `colours` (ground, plot, text, grid, line) and `family` match it to the
+    window it sits in."""
     _require()
-    fig = Figure(figsize=(5.6, 3.4), tight_layout=True)
-    ax = fig.add_subplot(111)
+    c = {"ground": "white", "plot": "white", "text": "#222222",
+         "grid": "#dddddd", "line": _CRIMSON}
+    c.update(colours or {})
+    font = {"fontfamily": family} if family else {}
+    fig = Figure(figsize=(5.6, 2.8), layout="constrained",
+                 facecolor=c["ground"])
+    ax = fig.add_subplot(111, facecolor=c["plot"])
     if not series:
-        ax.text(0.5, 0.5, "no numeric values for this parameter\n"
-                "in the selected runs", ha="center", va="center",
-                transform=ax.transAxes, color="#777")
+        ax.text(0.5, 0.5, "No numbers recorded", ha="center", va="center",
+                transform=ax.transAxes, color=c["text"], **font)
         ax.set_axis_off()
         return fig
-    xs = [t for t, _v in series]
-    ys = [v for _t, v in series]
-    ax.plot(xs, ys, "-o", color=_CRIMSON, ms=5, lw=1.6, zorder=3)
-    u = f" ({unit})" if unit else ""
-    ax.set_xlabel("Run date / time")
-    ax.set_ylabel(f"{label}{u}")
-    ax.set_title(f"{label} over time", fontsize=10)
-    ax.grid(True, alpha=0.25)
-    try:
-        fig.autofmt_xdate()          # slant the date ticks so they don't collide
-    except Exception:  # noqa: BLE001 -- cosmetic only
-        pass
+    ax.plot([t for t, _v in series], [v for _t, v in series], "-o",
+            color=c["line"], ms=4.5, lw=1.3, zorder=3)
+    ax.set_ylabel(f"{label} ({unit})" if unit else label, color=c["text"],
+                  fontsize=9, **font)
+    ax.grid(True, color=c["grid"], lw=0.8)
+    ax.margins(x=0.04, y=0.12)
+    for side, spine in ax.spines.items():
+        spine.set_visible(side in ("left", "bottom"))
+        spine.set_color(c["grid"])
+    import matplotlib.dates as mdates
+    where = mdates.AutoDateLocator(minticks=3, maxticks=8)
+    ax.xaxis.set_major_locator(where)
+    ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(where))
+    ax.tick_params(colors=c["text"], labelsize=8.5, length=3,
+                   color=c["grid"])
+    extra = [ax.xaxis.get_offset_text(), ax.yaxis.get_offset_text()]
+    for t in ax.get_xticklabels() + ax.get_yticklabels() + extra:
+        t.set_color(c["text"])
+        t.set_fontsize(8.5)
+        if family:
+            t.set_fontfamily(family)
     return fig
 
 

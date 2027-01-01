@@ -47,8 +47,8 @@ def memory_headroom_bytes():
     a budget built on it then draws in full, as it would on a machine with
     room. Read on the thread that sizes a budget, at the moment it is sized.
 
-    What the pictures of a design may take is no longer read from this
-    (`draw_budget`, 2026-12-02): it sizes them on the memory the computer
+    What the pictures of a design may take is not read from this:
+    `draw_budget` sizes them on the memory the computer
     HAS, and only `memory_status`'s hard limits lower that."""
     st = memory_status()
     if st is None or sys.platform != "win32":
@@ -261,17 +261,16 @@ def studio_light_kit():
 
 
 # The deposition mesh's material. VTK's vtkProperty defaults are purely diffuse
-# with no highlight, which the deposition actors were always left at; under the
+# with no highlight; under the
 # studio kit the highlight has an off-axis light to come from. `False` restores
-# the VTK defaults exactly, so toggling back is byte-identical to the old look.
-# specular 0.18 / power 18, NOT the 0.45 / 30 this first shipped with. Measured
+# the VTK defaults exactly.
+# specular 0.18 / power 18. Measured
 # on real sagged geometry zoomed to a crossover (8 layers, 3 mm, 264k tris): at
-# 0.45 the crest CLIPS -- peak 255, 1815 pixels at or above 240 -- which is the
+# 0.45 the crest CLIPS -- peak 255, 1815 pixels at or above 240 -- which is a
 # white blob at junctions; 0.28 -> 1588 px, 0.18 -> 936 and no clipping. Mean
 # fibre luminance is 175 at every setting, so backing off costs no brightness.
-# The measurement must run on SAGGED geometry: the first attempt used idealised
-# non-touching cylinders, whose lobe never reached the camera, and returned an
-# identical peak for all four settings.
+# Measure on SAGGED geometry: the lobe of idealised non-touching cylinders never
+# reaches the camera, so every setting reads the same.
 _STUDIO_MATERIAL = dict(ambient=0.15, diffuse=0.75, specular=0.18, power=18.0)
 _FLAT_MATERIAL = dict(ambient=0.0, diffuse=1.0, specular=0.0, power=1.0)
 

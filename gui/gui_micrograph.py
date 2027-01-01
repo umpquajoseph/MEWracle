@@ -74,14 +74,14 @@ class _MicrographMixin:
                 import matplotlib.image as mpimg
                 img = mpimg.imread(p)
         except Exception as exc:  # noqa: BLE001
-            why = getattr(exc, "strerror", None) or "it is not an image this "                 "app can read (PNG, JPEG, TIFF or BMP)"
+            why = getattr(exc, "strerror", None) or "not a PNG, JPEG, TIFF or BMP image"
             self._micro_status(f"Could not open {os.path.basename(p)}: {why}.")
             return
         self._an_micro["image"] = img
         self._an_micro["path"] = p
         self._an_micro["_fresh"] = True          # re-importing the same file
         h, w = img.shape[:2]
-        self._micro_status(f"{os.path.basename(p)}  ({w}×{h} px) loaded.")
+        self._micro_status(f"Loaded {os.path.basename(p)}, {w}×{h} px")
 
     def _micro_status(self, msg):
         """Set the micrograph status. The old Analyze micrograph-launcher label
@@ -109,25 +109,24 @@ class _MicrographMixin:
         without the 3-D camera; the viewer still lets you tweak it afterward."""
         self._an_micro = getattr(self, "_an_micro", {})
         if not _HAVE_MPL_TK:
-            self._refuse("The scale tool needs matplotlib (pip install "
-                                "matplotlib).")
+            self._refuse("Not opened: matplotlib is not installed")
             return
         img = self._an_micro.get("image")
         if img is None:
-            self._refuse("Import an image first, then scale it.")
+            self._refuse("Not scaled: no image imported")
             return
         from matplotlib.figure import Figure
         state = {"pts": [], "line": None}
         top = tk.Toplevel()
-        top.title("Scale image: click two points on a known length")
+        top.title("Set image scale")
 
         fig = Figure(figsize=(6.4, 5.2), tight_layout=True)
         ax = fig.add_subplot(111)
         ax.imshow(img, origin="upper")
-        ax.set_title("Click two points spanning a known length", fontsize=10)
+        ax.set_title("")
         canvas = FigureCanvasTkAgg(fig, master=top)
         canvas.get_tk_widget().pack(fill="both", expand=True)
-        note = tk.StringVar(value="Click the first point.")
+        note = tk.StringVar(value="Click both ends of a known length")
         ttk.Label(top, textvariable=note, foreground="#555").pack(
             anchor="w", padx=8, pady=(0, 6))
 
@@ -136,7 +135,7 @@ class _MicrographMixin:
                 return
             state["pts"].append((float(ev.xdata), float(ev.ydata)))
             if len(state["pts"]) == 1:
-                note.set("Click the second point.")
+                note.set("Click the other end")
                 canvas.draw()
                 return
             (x0, y0), (x1, y1) = state["pts"][-2:]
@@ -148,14 +147,12 @@ class _MicrographMixin:
             canvas.draw()
             import gui_widgets
             mm = gui_widgets.ask_float(
-                top, "Scale bar", "Known length between the two points (mm):",
+                top, "Set image scale", "Length between the points (mm):",
                 minvalue=1e-12)
             if mm and dpx > 0:
                 mmpx = mm / dpx
                 self._an_micro["scale_mmpx"] = mmpx
-                msg = (f"Scale: {mmpx:.6g} mm/px ({mm:g} mm over {dpx:.1f} px). "
-                       "Adjust it live from the viewer's sidebar sliders, or "
-                       "click again to redo.")
+                msg = (f"Scale {mmpx:.6g} mm/px ({mm:g} mm over {dpx:.1f} px)")
                 note.set(msg)
                 if hasattr(self, "an_micro_scale_status"):
                     self.an_micro_scale_status.set(msg)

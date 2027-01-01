@@ -15,7 +15,7 @@ memory draws larger designs in full. A process inside a Windows job with a
 memory cap (the test rig's `heavy_run`) takes the same share of that CAP when
 it is the smaller: the job's fixed limit, never the room left in it, which
 moves with the process's own memory and drew the same design two ways on two
-runs (2026-12-02). Only the system's commit limit, where an allocation would
+runs. Only the system's commit limit, where an allocation would
 fail rather than page, can lower the share further (less `MARGIN_BYTES`). On
 an ordinary desktop it is far away, so the budget is the share alone.
 
@@ -31,7 +31,7 @@ A design that does not fit is drawn at REDUCED QUALITY, in one order:
 
 Never the other way round: a preview never thins the fibers of a sagged
 picture to keep its sag, which is what drew a 30-layer scaffold as "raw
-spaghetti" (2026-12-01). The page then says `REDUCED_NOTE` (or
+spaghetti". The page then says `REDUCED_NOTE` (or
 `reduced_note("simulation")`) in one line, with an override button.
 
 THE OVERRIDE (`full`) lifts all of it: the sag is computed however long it
@@ -46,14 +46,6 @@ it lifts that one (`gui_preview._PreviewMixin._pv_full_for`).
 setting of its own, on by default, that draws full detail where the camera
 looks and fits the rest into the same budget. Turned off, every point is
 drawn, so a large design is reduced sooner.
-
-History. Until 2026-12-02 each picture read the memory free at the moment it
-was built and took a share of it: half for the preview's drawing, the free
-memory less 512 MB for its drape, three quarters for the Simulation, half
-again for a tube switch in the panel, with a fixed 16 M-sample cap in the drape
-that no button lifted. The same scaffold could be refused once and drawn the
-next time, and a rebuild got half the room the last picture had, because the
-last picture still held its memory when the new one was sized.
 """
 
 import math
@@ -67,11 +59,11 @@ SHARE = 0.25
 #: what a hard limit (a job's cap, the commit limit) keeps back
 MARGIN_BYTES = 512 * 2 ** 20
 #: the most samples a live drape takes (one per half its raster cell, about a
-#: microsecond each on the 2026 laptop this was measured on). Past it the
+#: microsecond each on a laptop). Past it the
 #: preview skips the sag unless full quality is asked for.
 LIVE_DRAPE_SAMPLES = 32_000_000
 
-#: the one line a reduced picture shows, in the words asked for (2026-12-02)
+#: the one line a reduced picture shows
 REDUCED_NOTE = ("Displaying at reduced quality because it may take a long "
                 "time to compute the preview")
 #: the button beside it, on every page that draws a design
@@ -117,10 +109,9 @@ def hard_bytes(held=0):
     The override ("Draw full quality anyway") lifts `budget_bytes`'s share,
     not this: past it nothing is drawn at all. None when it cannot be read.
 
-    Asked for 2026-12-02: the override builds "however much memory it
-    needs". On 2026-12-03 a 100-layer override under a 3.5 GB cap tried to
-    tube all 9.5 M points (25.7 GB), the allocation failed, and the page
-    kept the old picture under the new status line."""
+    Tubing past it (a 100-layer design at every point wants 25.7 GB) fails
+    the allocation, and the page would keep the old picture under the new
+    status line."""
     import vtk_helpers
     st = vtk_helpers.memory_status() or {}
     room = st.get("hard_room")

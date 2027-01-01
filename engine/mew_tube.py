@@ -1,19 +1,18 @@
-"""Tube design relations -- McColl 2018, Eqs 1.1-6.1. A tube's parameters are NOT free.
+"""Tube design relations -- [S58], Eqs 1.1-6.1. A tube's parameters are NOT free.
 
-McColl, Cornock, Ryan, Cameron & Ryan et al., "Design and fabrication of melt
-electrowritten tubes using intuitive software", Materials & Design 155 (2018)
-46-58 [S58], MEWTubes. Pure math: stdlib only, no numpy, no VTK, no I/O.
+[S58], "Design and fabrication of melt electrowritten tubes using intuitive
+software". Pure math: stdlib only, no numpy, no VTK, no I/O.
 
 WHY THIS EXISTS. At a random radius, winding angle and length the helix does not
 close: the fibre misses its own start, the second layer lands between the first
-layer's fibres and the wall never registers. McColl's Fig 2 shows 3.24 mm
+layer's fibres and the wall never registers. [S58]'s Fig 2 shows 3.24 mm
 (closes) against 3.25 mm (not), so the page must SOLVE these, not collect them.
 
 CONVENTIONS, agreeing across all three mandrel sources we hold. The WINDING
 ANGLE is measured FROM THE MANDREL AXIS, 0 deg along the axis and 90 deg a ring;
-McColl's omega, Neuhaus's alpha and `mew_frame`'s psi are the same angle, which
+[S58]'s omega, [S73]'s alpha and `mew_frame`'s psi are the same angle, which
 is why `normal_curvature` takes psi from u. UNITS are MEWracle's (mm, mm/s,
-degrees); McColl's rpm / mm/min in Eq 1.2 converts in `tangential_speed_from_rpm`.
+degrees); [S58]'s rpm / mm/min in Eq 1.2 converts in `tangential_speed_from_rpm`.
 
 THE EQUATIONS, transcribed from the paper (not from a summary):
 
@@ -41,13 +40,13 @@ winding angle, "a fixed pitch length of 12.94 mm", eta = 2, 3, 4, 6."""
 import math
 
 #: The whole-number divisors of 360. Eq 4.1's text says eta must be one of
-#: these -- **and McColl's own experiments violate that**, so we do not enforce
+#: these -- **and [S58]'s own experiments violate that**, so we do not enforce
 #: it. See `_check_eta`. Kept because a divisor makes the pivot angle a whole
 #: number of degrees, which is a nicety worth being able to offer.
 DIVISORS_360 = tuple(n for n in range(1, 361) if 360 % n == 0)
 
 #: The largest eta the length ladder is searched over by default. 36 is already
-#: 36 pivot points; McColl's own prints used 6 to 18.
+#: 36 pivot points; [S58]'s own prints used 6 to 18.
 DEFAULT_MAX_ETA = 36
 
 
@@ -66,7 +65,7 @@ def winding_angle_deg(tangential_speed, translation_speed):
 def tangential_speed_from_rpm(radius, rpm):
     """Eq 1.2 -- surface speed in MM/S from mandrel rpm.
 
-    McColl writes `V_tang = r * V_rot * 2*pi` with V_rot in rpm, giving mm/MIN.
+    [S58] writes `V_tang = r * V_rot * 2*pi` with V_rot in rpm, giving mm/MIN.
     The /60 to mm/s is applied here and nowhere else.
     """
     return radius * rpm * 2.0 * math.pi / 60.0
@@ -91,7 +90,7 @@ def axis_speeds(radius, omega_deg, effective):
 
     This is the direction the GUI needs -- a user picks a winding angle and an
     effective speed (the one that has to sit above CTS), not two axis speeds.
-    McColl's own application presents "a table showing many possible
+    [S58]'s own application presents "a table showing many possible
     rotational/translational combinations and their associated effective
     velocity", and notes the choice "will require trial and error on the given
     machine". Ours is the same choice made from the other end.
@@ -138,7 +137,7 @@ def _check_eta(eta):
     the divisor buys is a pivot angle that is a whole number of degrees, which
     is a display nicety, not a manufacturing one.
 
-    Enforcing Eq 4.1 as written would refuse two of the four pivot counts McColl
+    Enforcing Eq 4.1 as written would refuse two of the four pivot counts [S58]
     actually printed -- a validator rejecting its own source's experiments.
     """
     if not isinstance(eta, int) or isinstance(eta, bool) or eta < 1:
@@ -183,7 +182,7 @@ def tube_length(pitch, fm, rm=0):
     """Eq 3.1 -- `L = lambda * (Fm + Rm)`.
 
     `Rm` is a whole number of EXTRA revolutions, so one (radius, winding angle,
-    eta) admits an infinite ladder of valid lengths, not one. McColl: "for a
+    eta) admits an infinite ladder of valid lengths, not one. [S58]: "for a
     fixed pitch length there exists an array of valid lengths available".
     """
     if rm < 0 or rm != int(rm):
@@ -256,7 +255,7 @@ class TubeDesign(object):
 class TurnedTubeDesign(object):
     """A tube that closes by TURNING at each end, not by its length.
 
-    McColl's Eq 3.1 closes the helix by length, so on one rod at one winding
+    [S58]'s Eq 3.1 closes the helix by length, so on one rod at one winding
     angle only a ladder of lengths closes -- 3 mm at 36 deg closes near 20 mm
     only with N = 2, one 7.8 mm diamond. Here the length and the angle are
     exactly what was asked, and after each pass the mandrel turns, with no
@@ -268,7 +267,7 @@ class TurnedTubeDesign(object):
     end turn) advances `m / N` revolutions, N even. After N passes the head
     is back at the near end and a whole `m` revolutions on, and the N/2
     forward passes start on N/2 evenly spaced angles exactly when
-    gcd(m, N/2) == 1. McColl's even eta is m = 1 + eta*Rm; odd eta is
+    gcd(m, N/2) == 1. [S58]'s even eta is m = 1 + eta*Rm; odd eta is
     m = 2*(1 + eta*Rm) over N = 2*eta. `m` here is the smallest that is
     coprime and does not turn BACKWARDS, so the turn is as short as it can be.
 
@@ -385,10 +384,10 @@ def solve_turned_tube(radius, omega_deg, length, target_pore_area, *,
 
 
 def valid_lengths(radius, omega_deg, max_length=None, max_rm=2, etas=None):
-    """Every closing length up to `max_length` -- McColl's Table 2, generated.
+    """Every closing length up to `max_length` -- [S58]'s Table 2, generated.
 
     Sorted by length. `etas` defaults to every integer up to `DEFAULT_MAX_ETA` --
-    NOT only the divisors of 360, because McColl printed eta = 14 and 16 and
+    NOT only the divisors of 360, because [S58] printed eta = 14 and 16 and
     neither divides 360 (see `_check_eta`).
     """
     _check_helix(radius, omega_deg)
@@ -571,7 +570,7 @@ def solve_tube_for_pore(radius, target_length, target_pore_area, *,
     if not 0.0 < lo <= hi < 90.0:
         raise TubeDesignError(
             "the winding-angle range must satisfy 0 < low <= high < 90 deg "
-            "(got %r): at 0 the fibre never wraps and at 90 it is a ring, so "
+            "(got %r): at 0 the fiber never wraps and at 90 it is a ring, so "
             "neither end has a pore." % (omega_range,))
     if not omega_step > 0.0:
         raise TubeDesignError("omega step must be positive, got %r" % (omega_step,))
@@ -633,14 +632,14 @@ def solve_tube_for_pore(radius, target_length, target_pore_area, *,
             "omega %.1f-%.1f deg (eta <= %d, Rm <= %d); the nearest closes at "
             "%.4f mm (omega %.1f deg, eta %d, Rm %d), %.3g %% away. A length "
             "that does not close leaves the helix out of sync, so the second "
-            "layer lands between the first layer's fibres instead of on them."
+            "layer lands between the first layer's fibers instead of on them."
             % (100.0 * length_tol, target_length, radius, lo, hi, max_eta,
                max_rm, len_n, w_n, eta_n, rm_n, 100.0 * err / target_length))
     if not survivors:
         raise TubeDesignError(
-            "the %.3f mm fibre leaves no pore at all in any of the %d closing "
+            "the %.3f mm fiber leaves no pore at all in any of the %d closing "
             "lengths within %.3g %% of %.4f mm: Eq 5.1's LA or 2 x Eq 5.2's HT "
-            "is below one fibre width in every one of them, so the two walls "
+            "is below one fiber width in every one of them, so the two walls "
             "meet. Lower the eta cap, widen the length tolerance, or use a "
             "larger mandrel."
             % (fiber, n_feasible, 100.0 * length_tol, target_length))
@@ -654,10 +653,10 @@ def solve_tube_for_pore(radius, target_length, target_pore_area, *,
     if rel_near > max_pore_rel_error or rel_best > max_pore_rel_error:
         if fiber is not None and target_pore_area < smallest:
             raise TubeDesignError(
-                "a %.1f um pore is smaller than the %.3f mm fibre that bounds "
+                "a %.1f um pore is smaller than the %.3f mm fiber that bounds "
                 "it: the pore diamond's diagonals are Eq 5.1's LA and 2 x "
-                "Eq 5.2's HT, and below one fibre width the two walls meet. "
-                "The smallest pore this mandrel and fibre admit is %.1f um "
+                "Eq 5.2's HT, and below one fiber width the two walls meet. "
+                "The smallest pore this mandrel and fiber admit is %.1f um "
                 "(%.6f mm^2). Use a finer fiber or a larger mandrel; the pore "
                 "you asked for is not clamped."
                 % (1000.0 * math.sqrt(target_pore_area), fiber,

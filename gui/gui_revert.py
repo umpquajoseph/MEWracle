@@ -113,6 +113,7 @@ class _RevertMixin:
                 typed = None
             st["base"][k] = (typed, _raw(w))
         self._revert_refresh_all()
+        self._preset_bar_dirty()
 
     def _revert_differs(self, key):
         st = self._rv()
@@ -120,8 +121,13 @@ class _RevertMixin:
         base = st["base"].get(key)
         if w is None or base is None:
             return False
-        cur = _raw(w)
-        return cur is None or not _same(cur, base[1])
+        return not self._revert_same_as_base(w, base)
+
+    @staticmethod
+    def _revert_same_as_base(var, base):
+        """Does `var` still hold its baseline `(typed, raw)`?"""
+        cur = _raw(var)
+        return cur is not None and _same(cur, base[1])
 
     def _revert_key(self, key):
         """Put one field back to its baseline."""
@@ -324,4 +330,7 @@ class _RevertMixin:
         self._revert_schedule_scan()
 
     def _revert_make_cb(self, name):
-        return lambda *_a: self._revert_refresh_var(name)
+        def edited(*_a):
+            self._revert_refresh_var(name)
+            self._preset_bar_dirty()        # "3 changes not saved"
+        return edited

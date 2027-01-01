@@ -8,8 +8,7 @@ tube and a planar scaffold express the same way is now ONE variable owned by
 ``gui_scaffold`` -- layers, speed and colour on ``scaf_vars[0]``, sag on
 ``s_sag_mode``/``s_sag_mult``, facets on ``s_faces``, fiber diameter on
 ``scaf_vars[0]["diameter"]`` (which ``gui_sim`` has already baked the prediction
-into) with the 3-axis ``sim_diam_override``, live only under physics-deposit --
-so the old ``m_*`` twins and their own prediction readout are gone.
+into) with the 3-axis ``sim_diam_override``, live only under physics-deposit.
 
 What stays here is genuinely collector-specific: mandrel diameter, tube length,
 the outcome the pattern is designed to, the closure ladder (η, Rm), the speed
@@ -25,7 +24,7 @@ a pore side, and builds all three: ``mew_tube.solve_turned_tube`` picks the
 even pivot count nearest the pore, and the mandrel turns at each end of a pass
 onto the next pivot instead of a length having to close the helix (argv
 ``--tube-pivots N``; ladder pinned in ``m_turn_pick``).  The other two close by
-LENGTH (McColl Eq 3.1) and are picked under Advanced's "Closure".  ``pore`` takes a pore SIDE
+LENGTH ([S58] Eq 3.1) and are picked under Advanced's "Closure".  ``pore`` takes a pore SIDE
 in micrometres and lets ``mew_tube.solve_tube_for_pore`` return the closing tube
 nearest it, so omega / eta / Rm become OUTPUTS: greyed in Advanced, written by
 ``_mandrel_write_solved``, sent to the worker off the design object.  ``angle``
@@ -33,12 +32,12 @@ takes omega as typed and STILL resolves eta / Rm:
 ``mew_tube.solve_tube_options`` gives the closing length nearest the request
 (the CLI's own answer at the default 5 %) plus a ladder of the other pore sizes
 that angle closes at, pinned in ``m_angle_pick``.  Advanced's "Set η and Rm
-myself" (``m_closure_override``) is the page this file used to be -- both typed,
-argv byte-identical to ``_ZIGZAG_ARGV``'s -- and a pre-redesign preset that
-typed an eta loads in it.  Pre-redesign presets load in ``angle``.
+myself" (``m_closure_override``) lets both be typed,
+argv byte-identical to ``_ZIGZAG_ARGV``'s -- and an older preset that
+typed an eta loads in it.  Older presets load in ``angle``.
 
 The cell families have no mode -- they are tiled, so there is no helix to
-resolve.  They get BOTH of Devlin's fits at once, side by side, and the two
+resolve.  They get BOTH of [S38]'s fits at once, side by side, and the two
 ``Use`` buttons under the table are the only writers of ``m_cell_fit``.  ONE
 table skeleton serves both: rows are what the user asked for, columns are
 Requested plus one resolved column (a helix) or two, Scaled and Fitted (a cell
@@ -54,6 +53,9 @@ from gui_common import *
 
 import dataclasses
 import math
+
+import gui_form
+import gui_widgets
 
 
 _MANDREL_PREVIEW_MS = 350
@@ -98,7 +100,7 @@ _MANDREL_GAP_STATUS_PAGE = ("Not redrawn: no tube closes at this length. "
 #: The shared preview panel's subtitle while the collector is the mandrel.
 #: Spelled once because three call sites now show the tube: the submit (which
 #: has no geometry yet), the result apply, and the collector-toggle handover.
-_MANDREL_SUBTITLE = "Collector-aware preview · X/A/Z path"
+_MANDREL_SUBTITLE = "X, A and Z path"
 
 #: Shown in RED, in place of "updating…", when the 4-axis preview refuses to
 #: build because the commanded speed is below CTS. See `_mandrel_below_cts`.
@@ -120,6 +122,10 @@ MANDREL_FAMILY_CHOICES = (
 )
 MANDREL_FAMILY_VAL2LBL = {v: l for v, l in MANDREL_FAMILY_CHOICES}
 MANDREL_FAMILY_LBL2VAL = {l: v for v, l in MANDREL_FAMILY_CHOICES}
+
+#: Advanced's two choices: (the saved key, what its button says)
+MANDREL_SPEED_CHOICES = (("surface", "At the fiber"), ("omega", "Of rotation"))
+MANDREL_FEED_CHOICES = (("auto", "From print speed"), ("fixed", "Fixed F and E"))
 #: every family except the legacy helix -- the ones `mew_unit_cell` tiles.
 MANDREL_CELL_FAMILIES = tuple(v for v, _ in MANDREL_FAMILY_CHOICES
                               if v != "zigzag")
@@ -152,7 +158,7 @@ _FAMILY_INFO = (
     "Which pattern the tube is built from.\n\n"
     "\u2018Diamond helix\u2019 is the McColl winding: one continuous helix that reverses at each end, closing after a "
     "whole number of revolutions. It is driven by the winding angle \u03c9.\n\n"
-    "Every other family is a literature UNIT CELL tiled on the unwrapped "
+    "Every other family is a literature unit cell tiled on the unwrapped "
     "(length \u00d7 circumference) plane and routed as one continuous path: it "
     "is driven by a cell size instead, and the winding angle does not apply.\n\n"
     "Sources, read as PDFs: McCosker et al. 2022, Adv. Mater. Technol. 7, "
@@ -162,7 +168,7 @@ _FAMILY_INFO = (
     "\u00a72.3.")
 
 _FIT_INFO = (
-    "How a requested cell is reconciled with the fact that a WHOLE number of "
+    "How a requested cell is reconciled with the fact that a whole number of "
     "cells has to close the circumference (Devlin 2024 \u00a72.3).\n\n"
     "\u2018scale\u2019 keeps the cell's aspect ratio and scales both sides, "
     "so the tube length moves away from what you asked for.\n\n"
@@ -189,11 +195,8 @@ PLACEMENT_KEYS = tuple(k for k, _l, _s in PLACEMENTS)
 _PLACEMENT_LABELS = [label for _k, label, _s in PLACEMENTS]
 #: What a placement was saved as before it was saved by key: its menu
 #: label, in every wording the menu has had. Read ONLY by
-#: `placement_from_saved`, the load-time migration. Until 2026-11-13 the var
-#: held the label, so the 2026-11-11 rewording ("Centred on the rod" ->
-#: "Centred on the mandrel") left saved values that matched nothing and were
-#: read as "left": the row said centred while the picture and the g-code put
-#: the tube at the left end.
+#: `placement_from_saved`, the load-time migration: a label in an older wording
+#: must not match nothing and read as "left".
 _SAVED_PLACEMENT_LABELS = {
     "offset from the left end": "left",
     "centred on the rod": "centre",
@@ -355,7 +358,7 @@ class _MandrelMixin:
         #   and all three are built -- `mew_tube.solve_turned_tube` picks the
         #   pivot count nearest the pore and the mandrel turns at each end of a
         #   pass onto the next pivot, so no length has to close the helix.
-        #   The other two close by LENGTH (McColl Eq 3.1) and live in Advanced.
+        #   The other two close by LENGTH ([S58] Eq 3.1) and live in Advanced.
         # An ENGINE token, never a label, for the same reason `m_family` holds
         # one.
         self.m_design_mode = tk.StringVar(value="turn")
@@ -381,7 +384,7 @@ class _MandrelMixin:
         self._m_family_syncing = False
         self.m_family.trace_add("write", self._mandrel_family_from_value)
         self._m_family_label.trace_add("write", self._mandrel_family_from_label)
-        # McCosker Sec. 4's longitudinal / radial spacing.  Their published
+        # [S61] Sec. 4's longitudinal / radial spacing.  Their published
         # homogeneous print is 2 mm x 4.18 mm, which is 6 cells around an 8 mm
         # mandrel; this page defaults to a 3 mm mandrel, so 1.5 mm of arc is
         # 6 cells around here as well.
@@ -456,7 +459,7 @@ class _MandrelMixin:
         self.m_lag_circ = tk.StringVar(value="")
         # ...and the two that make the pair MANDREL-ONLY: the
         # surface speed it was measured at (mm/s) and the CTS measured on the
-        # mandrel (mm/s). Blank is the old behaviour -- the pair a ratio only,
+        # mandrel (mm/s). Blank uses the pair as a ratio only, with
         # the flat amplitude and CTS. Written by the Calibration page's two
         # mandrel Applies, shown and edited on the Physics page's Jet lag card.
         self.m_lag_speed = tk.StringVar(value="")
@@ -843,7 +846,7 @@ class _MandrelMixin:
         self._mandrel_combo(
             box, 1, "Position on mandrel:", placement_menu_var(self.m_place),
             _PLACEMENT_LABELS,
-            "Where the tube sits along the mandrel. The mandrel's LENGTH is the "
+            "Where the tube sits along the mandrel. The mandrel's length is the "
             "printer's (Printer & collector -> Rotary collector), so this is "
             "what decides which part of it gets printed on: a distance in from "
             "the left (-X) end, the same in from the right, or centered with "
@@ -986,7 +989,7 @@ class _MandrelMixin:
         v["diameter_entry_tube"] = self._mandrel_field(
             box, 11, "Fiber diameter (mm):", v["diameter"],
             "The deposited fiber diameter. Predicted from the Physics page "
-            "while its Fiber diameter card's switch is on, and not editable "
+            "while its Fiber diameter switch is on, and not editable "
             "here.", tips)
         # the "From Physics" jump (gui_sim); absent on a stub or the classic UI
         link = getattr(self, "_diam_link", None)
@@ -1039,14 +1042,14 @@ class _MandrelMixin:
         F = self._mandrel_form(box)
         # HOW THE HELIX CLOSES. The default turns the mandrel at each end, so
         # the Tube card's angle, pore and length are all built as typed. The
-        # other two are McColl's Eq 3.1, closing by LENGTH with no end turn:
+        # other two are [S58]'s Eq 3.1, closing by LENGTH with no end turn:
         # only a ladder of lengths closes, so one of the Tube card's numbers
         # has to give.
         close_tip = (
             "Turn at the ends: the angle, pore and length you type are all "
             "built; after each pass the mandrel turns, without moving along "
             "the axis, onto the next pivot, which lays a short ring of fiber "
-            "at each end. The two others close the helix by LENGTH alone "
+            "at each end. The two others close the helix by length alone "
             "(McColl 2018), so the length you get is the nearest that closes: "
             "Length closes, pore picked solves the angle for your pore; "
             "Length closes, angle picked keeps your angle and the pore is "
@@ -1115,24 +1118,27 @@ class _MandrelMixin:
             box.columnconfigure(3, weight=1)
             box.columnconfigure(0, weight=0)
             F = self._mandrel_form(box)
-        F.combo("Speed policy", self.m_speed_mode, ("surface", "omega"),
-                "How the feed is held as the wall grows. surface: the "
-                "deposition-surface speed stays constant, so every layer is "
-                "drawn at the same rate. omega: the mandrel's angular rate "
-                "stays constant, so the surface speed drifts up by "
-                "(R0 + h)/R0 as the wall builds.")
+        speed_tip = (
+            "What stays constant as the wall grows. At the fiber: every "
+            "layer is drawn at the same speed. Of rotation: the surface "
+            "speed rises by (R0 + h)/R0 with the wall height h.")
+        row = F.group("Constant speed", speed_tip)
+        for val, lbl in MANDREL_SPEED_CHOICES:
+            row.add_radio(lbl, self.m_speed_mode, val, speed_tip)
         feed_tip = (
             "Only for a printer whose flavor splits the feed (Aerotech, set "
             "on the Printer & collector page): F is the linear (X) rate and E the rotary "
             "rate in degrees.\n\n"
-            "auto: both are worked out for every move from Speed, so each "
+            "From print speed: both are worked out for every move, so each "
             "move, every strut of a cell included, is drawn at the surface "
             "speed you set.\n\n"
-            "fixed: your own F and E, written on every move as you type "
+            "Fixed F and E: your own values, written on every move as you type "
             "them, in the Printer & collector page's feed time unit. Speed then sets no "
             "move's speed. Exact for a constant-angle helix; a cell's struts "
             "will run at different surface speeds.")
-        F.combo("Feeds", self.m_feed_mode, ("auto", "fixed"), feed_tip)
+        row = F.group("Feeds", feed_tip)
+        for val, lbl in MANDREL_FEED_CHOICES:
+            row.add_radio(lbl, self.m_feed_mode, val, feed_tip)
         fg = F.group("Fixed F and E", feed_tip, indent=1)
         fg.add_entry("F", self.m_fixed_f, feed_tip, width="small")
         fg.add_entry("E", self.m_fixed_e, feed_tip, width="small")
@@ -1147,21 +1153,21 @@ class _MandrelMixin:
         F.section("Calibrated placement (optional)")
         self._mandrel_field(
             box, None, "Support S (mm):", self.m_support,
-            "S in Neuhaus Eq 4, measured from the mandrel AXIS. Blank -> the "
+            "S in Neuhaus Eq 4, measured from the mandrel axis. Blank -> the "
             "geometric r + 0.75*gap.", tips)
         self._mandrel_field(
-            box, None, "Measured R_ax (mm):", self.m_lag_axial,
-            "The measured lag radii at YOUR calibration speed and gap, "
+            box, None, "Mandrel axial lag (mm):", self.m_lag_axial,
+            "The two measured lags at your calibration speed and gap, "
             "written by Calibrate's “Jet lag (mandrel)” type. With the speed "
-            "they were measured at (Physics page, Jet lag card) they set the "
-            "4-axis lag: R_ax at that speed, carried to others by the lag "
-            "law, and R_cir as a fraction of it. Without the speed only their "
-            "RATIO is used, in place of the geometric r/(r+H). Flat prints "
+            "they were measured at (Physics page, Jet lag) they set the "
+            "4-axis lag: the axial lag at that speed, carried to others by the "
+            "lag law, and the circumferential lag as a fraction of it. Without "
+            "the speed only their ratio is used. Flat prints "
             "never read them.", tips)
         self._mandrel_field(
-            box, None, "Measured R_cir (mm):", self.m_lag_circ,
-            "See R_ax: supplied as a pair, read as a ratio. Leave both blank "
-            "to use the parameter-free r/(r+H).", tips)
+            box, None, "Mandrel circumferential lag (mm):", self.m_lag_circ,
+            "Measured with the axial lag, and used only as a pair. Leave both "
+            "blank to use the laws on the Physics page, Jet lag.", tips)
 
     # ------------------------------------------------------------------ #
     # preview (drives the SHARED scaffold preview panel; see gui_preview)
@@ -1557,8 +1563,8 @@ class _MandrelMixin:
         if pts is None:
             return None, _EMPTY
         retr = 100.0 * diag["retraced_length"] / diag["total_length"]
-        return True, ("prints as one fiber · %.1f %% of it laid twice "
-                      "· %.1f mandrel reversals per cell along the axis"
+        return True, ("prints as one fiber, %.1f %% of it laid twice, "
+                      "%.1f mandrel reversals per cell along the axis"
                       % (retr, diag["reversals"] / 3.0))
 
     def _cell_speed_note(self):
@@ -1693,9 +1699,9 @@ class _MandrelMixin:
         # tube says 1.97" is exactly the confusion this caption exists to end.
         moved = []
         if abs(size.cell_w - req_w) > 5e-4:
-            moved.append("along %.3g → %.3g" % (req_w, size.cell_w))
+            moved.append("%.3g to %.3g along" % (req_w, size.cell_w))
         if abs(size.cell_h - req_h) > 5e-4:
-            moved.append("around %.3g → %.3g" % (req_h, size.cell_h))
+            moved.append("%.3g to %.3g around" % (req_h, size.cell_h))
         if moved:
             head += ("\nThe '%s' fit moved your request so a whole number of "
                      "cells closes: %s mm." % (fit, "; ".join(moved)))
@@ -1762,7 +1768,7 @@ class _MandrelMixin:
             ux, uy = x0 + s + 6, y0 + s + 14
             vx, vy = x0 - 6, y0 - 14
         canvas.create_text(ux, uy, anchor="w",
-                           text="u → (along the axis)", fill="#999999",
+                           text="u, along the axis", fill="#999999",
                            font=("TkDefaultFont", 7))
         canvas.create_text(vx, vy, anchor="w",
                            text="v ↑ (around)", fill="#999999",
@@ -1782,6 +1788,7 @@ class _MandrelMixin:
                                outline="white", width=1)
             canvas.create_text(px + 8, py - 8, anchor="w", text=str(i + 1),
                                fill="#777777", font=("TkDefaultFont", 7))
+        gui_widgets.pad_theme(canvas)
 
         size_var = getattr(self, "m_cell_size", None)
         if size_var is not None:
@@ -1825,18 +1832,18 @@ class _MandrelMixin:
                             "three toolbars")
         F.slot(None, editor, sticky="nw")
         tile_tip = (
-                "The cell is a TILE, so its edges join its neighbours: a node "
+                "The cell is a tile, so its edges join its neighbors: a node "
                 "on the right edge (u = 1) is the same point as the next "
                 "cell's left edge, and one on the top edge (v = 1) is the next "
-                "ring's bottom. The four grey ghosts around the square are "
-                "those neighbours. An edge reaching a boundary is what "
+                "ring's bottom. The four gray ghosts around the square are "
+                "those neighbors. An edge reaching a boundary is what "
                 "stitches the pattern together, and a cell whose edges reach "
                 "no boundary tiles into loose rings that cannot be printed as "
                 "one fiber.\n\n"
-                "u runs ALONG the mandrel axis and v runs AROUND it. Both are "
+                "u runs along the mandrel axis and v runs around it. Both are "
                 "fractions of the cell, so one drawing works on any mandrel "
                 "diameter and any cell size.\n\n"
-                "A green edge is one the router may lay TWICE if doubling it "
+                "A green edge is one the router may lay twice if doubling it "
                 "is what closes the path (McCosker's doubled struts, "
                 "“non-load-bearing in the tensile regime”). A blue "
                 "edge is load-bearing and is doubled only as a last resort. "
@@ -1844,7 +1851,7 @@ class _MandrelMixin:
 
         bar = ttk.Frame(editor)
         bar.grid(row=1, column=0, sticky="w", pady=(0, 4))
-        ttk.Label(bar, text="Click to:").grid(row=0, column=0, sticky="w")
+        ttk.Label(bar, text="Click to").grid(row=0, column=0, sticky="w")
         for i, (label, value) in enumerate((("Add / move node", "node"),
                                             ("Join nodes", "edge"),
                                             ("Remove", "remove"))):
@@ -1853,16 +1860,16 @@ class _MandrelMixin:
                 row=0, column=1 + i, sticky="w", padx=(6, 0))
         # "Snap", not "Grid": it is where a click LANDS, in cell fractions, and
         # calling it Grid is what made it read as the cell's size control.
-        ttk.Label(bar, text="Snap:").grid(row=0, column=4, sticky="e",
+        ttk.Label(bar, text="Snap").grid(row=0, column=4, sticky="e",
                                           padx=(12, 2))
         ttk.Entry(bar, width=5, textvariable=self.m_cell_grid).grid(
             row=0, column=5, sticky="w")
         if tips is not None:
             tips.info_dot(bar, (
-                "How finely a click snaps, as a FRACTION of the cell. 0.25 "
+                "How finely a click snaps, as a fraction of the cell. 0.25 "
                 "puts four steps across the square. It is a drawing aid and "
                 "changes nothing about the print.\n\n"
-                "The cell's REAL size is set by “Cell along the tube (mm)” "
+                "The cell's real size is set by “Cell along the tube (mm)” "
                 "and “Cell around the tube (mm)” in the section above, and "
                 "the caption under the canvas always says what one square is "
                 "currently worth in millimeters."),
@@ -1887,7 +1894,7 @@ class _MandrelMixin:
         # for 536 px against a 342 px canvas.
         ttk.Button(bar3, text="Join crossings", width=14,
                    command=self._cell_join_crossings).grid(row=0, column=0)
-        ttk.Label(bar3, text="Show:").grid(row=0, column=1, sticky="w",
+        ttk.Label(bar3, text="Show").grid(row=0, column=1, sticky="w",
                                           padx=(16, 2))
         for i, (label, value) in enumerate((("1 cell", "1"),
                                             ("9 cells", "9"))):
@@ -1896,15 +1903,15 @@ class _MandrelMixin:
                 row=0, column=2 + i, sticky="w", padx=(4, 0))
         if tips is not None:
             tips.info_dot(bar3, (
-                "“9 cells” zooms out to a 3 × 3 block of the SAME drawing, "
-                "with the eight neighbours shown in a tint and the cell you "
+                "“9 cells” zooms out to a 3 × 3 block of the same drawing, "
+                "with the eight neighbors shown in a tint and the cell you "
                 "are editing in the middle at full strength.\n\n"
-                "This is the view that shows whether the pattern actually "
-                "stitches. Where the tinted copies meet the middle one, the "
-                "lines should JOIN. A member that stops dead at the edge of "
+                "This is the view that shows whether the pattern "
+                "joins. Where the tinted copies meet the middle one, the "
+                "lines should join. A member that stops dead at the edge of "
                 "the square is a member with no twin on the far side, and it "
                 "is why a drawing gets refused as “not connected”.\n\n"
-                "Only the middle cell is editable. Clicks on a neighbour are "
+                "Only the middle cell is editable. Clicks on a neighbor are "
                 "ignored."),
                 title="Seeing the tiling").grid(row=0, column=4, padx=(6, 0))
 
@@ -1915,6 +1922,7 @@ class _MandrelMixin:
         canvas.grid(row=4, column=0, sticky="nw")
         gui_tips.add_tip(canvas, tile_tip)
         self._m_cell_canvas = canvas
+        gui_widgets.pad_theme(canvas, self._cell_redraw)
         canvas.bind("<Button-1>", self._cell_press)
         canvas.bind("<B1-Motion>", self._cell_drag)
         canvas.bind("<ButtonRelease-1>", self._cell_release)
@@ -2369,7 +2377,7 @@ class _MandrelMixin:
                          diag=math.dist(*meta["bbox"]),
                          color=self._pv_parse_color(self.scaf_vars[0]["color"]),
                          status_error=False,
-                         status=(f"toolpath only · {meta['layers']} layers · "
+                         status=(f"Toolpath only, {meta['layers']} layers, "
                                  "updating…"))
             self._refresh_mandrel_readout(design=meta.get("design"),
                                           a_max=meta.get("a_max_deg"))
@@ -2397,9 +2405,9 @@ class _MandrelMixin:
                          # the one memory rule's line when it reduced the
                          # picture (`draw_budget`), else what is drawn
                          status=(gui_preview.display_thin_note(meta) or (
-                                 f"mandrel Ø{2 * meta['radius']:.3f} mm · "
-                                 f"{meta['layers']} layers · {meta['n_pts']:,} points · "
-                                 + ("physics on · " if meta.get("physics") else "")
+                                 f"mandrel Ø{2 * meta['radius']:.4g} mm, "
+                                 f"{meta['layers']} layers, {meta['n_pts']:,} points, "
+                                 + ("physics on, " if meta.get("physics") else "")
                                  + ("approximate sag"
                                     if meta["preview_sagged"] else "sag off"))))
             self._refresh_mandrel_readout(design=meta.get("design"),
@@ -2717,11 +2725,10 @@ class _MandrelMixin:
                 design, 1, turn_out=self._mandrel_turn_out())])
 
     def _mandrel_cell_fits(self):
-        """BOTH of Devlin's fits, resolved at once -> {fit: design or Exception}.
+        """BOTH of [S38]'s fits, resolved at once -> {fit: design or Exception}.
 
-        The choice used to hide behind a combobox, so the compromise the fit
-        makes was invisible until after it had been made.  Both are shown side
-        by side instead and the two `Use` buttons write `m_cell_fit`; a fit that
+        Both are shown side by side, so the compromise a fit makes is visible
+        before it is made, and the two `Use` buttons write `m_cell_fit`; a fit that
         refuses carries its `UnitCellError` into the table's own column rather
         than taking the whole panel down with it.
 
@@ -3070,7 +3077,7 @@ class _MandrelMixin:
             ttk.Label(tbl, text=text).grid(
                 row=0, column=col, sticky="w" if col == 0 else "e",
                 padx=(0, 16), pady=(0, 2))
-        ttk.Separator(tbl, orient="horizontal").grid(
+        gui_form.divider(tbl).grid(
             row=1, column=0, columnspan=len(headers), sticky="ew", pady=(0, 4))
         for i, (label, cells) in enumerate(rows):
             ttk.Label(tbl, text=label).grid(row=2 + i, column=0, sticky="w",
@@ -3092,13 +3099,10 @@ class _MandrelMixin:
     def _mandrel_span_note(self, parent, row, design):
         """The one line under the table, drawn ONLY when there is a wave.
 
-        The span used to be a table ROW, which meant a "\u2014" in the Requested
-        column and the resolved length restated verbatim on the five families
-        that have no overhang: noise wherever it was not news.  Here it is a
-        sentence and it exists only when it says something -- so a straight
-        family and the diamond draw nothing at all.
+        A sentence rather than a table row, and only when it says something: a
+        straight family and the diamond draw nothing at all.
 
-        Same fact and same source as the readout sentence (1ef19e2):
+        Same fact and same source as the readout sentence:
         `params["axial_overhang"]` off the design object, never re-derived from
         the amplitude field.  Returns the label, or None when there is no wave.
         """
@@ -3154,7 +3158,7 @@ class _MandrelMixin:
             ttk.Label(tbl, text=text).grid(
                 row=0, column=col, sticky="w" if col == 0 else "e",
                 padx=(0, 5), pady=(0, 2))
-        ttk.Separator(tbl, orient="horizontal").grid(
+        gui_form.divider(tbl).grid(
             row=1, column=0, columnspan=ncol, sticky="ew", pady=(0, 4))
         for i, (key, cells, refusal) in enumerate(rows):
             ttk.Label(tbl, text=cells[0]).grid(row=2 + i, column=0, sticky="w",
@@ -3168,7 +3172,7 @@ class _MandrelMixin:
             for col, text in enumerate(cells[1:]):
                 ttk.Label(tbl, text=text).grid(row=2 + i, column=1 + col,
                                                sticky="e", padx=(0, 5), pady=1)
-            ttk.Button(tbl, text="Use" + (" ✓" if key == picked else ""),
+            ttk.Button(tbl, text="Using" if key == picked else "Use",
                        width=6, command=lambda k=key: on_use(k)).grid(
                            row=2 + i, column=ncol - 1, sticky="e",
                            padx=(0, 2), pady=1)
@@ -3516,10 +3520,11 @@ class _MandrelMixin:
         btns.grid(row=2, column=0, sticky="w", pady=(8, 0))
         for col, (fit, text) in enumerate((("scale", "Use scaled"),
                                            ("fit", "Use fitted"))):
-            ttk.Button(btns, text=text + ("  \u2713" if fit == chosen else ""),
+            ttk.Button(btns, text=(text.replace("Use", "Using", 1)
+                                           if fit == chosen else text),
                        command=lambda f=fit: self._mandrel_use_fit(f)).grid(
                            row=0, column=col, sticky="w", padx=(0, 8))
-        # Devlin's third option, "no change", cannot close a circumference
+        # [S38]'s third option, "no change", cannot close a circumference
         # (`mew_unit_cell.py:851-855`) and is not offered.
         # ... and the count ladder, the cell families' answer to the diamond's
         # trade: the rounding has neighbours, and they are the same widget.
@@ -3563,11 +3568,11 @@ class _MandrelMixin:
                 design = self._mandrel_resolved_design()
             if fam == "zigzag":
                 var.set(
-                    "Resolved: closing length %.4f mm (requested %.4f mm) \u00b7 "
-                    "%d pivots \u00b7 pivot angle %.2f\u00b0 \u00b7 pore area %.4f mm\u00b2%s"
+                    "Resolved: closing length %.4f mm (requested %.4f mm), "
+                    "%d pivots, pivot angle %.2f\u00b0, pore area %.4f mm\u00b2%s"
                     % (design.length, float(self.m_length.get()),
                        design.n_pivots, design.pivot_angle, design.pore_area,
-                       " \u00b7 turns %.2f\u00b0 at each end"
+                       ", turns %.2f\u00b0 at each end"
                        % design.end_turn_deg
                        if self._mandrel_is_turned(design) else ""))
                 self._mandrel_render_resolved(fam, design)
@@ -3588,13 +3593,13 @@ class _MandrelMixin:
                     ", printed span %.4f mm (rings wave %.4f mm past each end)"
                     % (u1 - u0, over))
             lines = [
-                "Resolved: %d \u00d7 %d cells of %.4f \u00d7 %.4f mm \u2192 length %.4f mm%s "
+                "Resolved: %d \u00d7 %d cells of %.4f \u00d7 %.4f mm, length %.4f mm%s "
                 "(requested %.4f mm of %.4f \u00d7 %.4f mm, fit \u2018%s\u2019)"
                 % (design.n_axial, design.n_around, design.cell_w,
                    design.cell_h, design.length, span, req["target_length"],
                    req["cell_w"], req["cell_h"], design.fit),
                 "%.1f %% of the path retraced (%.4f of %.4f mm, %d of %d "
-                "members) \u00b7 %d rotation reversals \u00b7 A ends at %.1f\u00b0 "
+                "members), %d rotation reversals, A ends at %.1f\u00b0 "
                 "(%.4g turns)"
                 % (100.0 * design.retraced_length / design.total_length,
                    design.retraced_length, design.total_length,
@@ -3660,7 +3665,7 @@ class _MandrelMixin:
 
         `mew_tube.TubeDesignError` propagates -- its message names the number it
         refused and the way out, and the panel prints it verbatim rather than
-        clamping the field, which is the defect class this redesign removes."""
+        clamping the field."""
         import mew_tube
         key = (float(self.m_diameter.get()), float(self.m_length.get()),
                self._mandrel_pore_target_area(),
@@ -3848,8 +3853,10 @@ class _MandrelMixin:
             e = self._faces_error(self.s_faces.get())
             if e:
                 return e
-            for label, v in (("S", self.m_support), ("R_ax", self.m_lag_axial),
-                             ("R_cir", self.m_lag_circ)):
+            for label, v in (("Support S", self.m_support),
+                             ("Mandrel axial lag", self.m_lag_axial),
+                             ("Mandrel circumferential lag",
+                              self.m_lag_circ)):
                 if v.get().strip() and float(v.get()) <= 0:
                     return "%s must be positive when supplied." % label
         except Exception as exc:
@@ -3904,8 +3911,8 @@ class _MandrelMixin:
                 (self.m_length_tol, "Length may miss by (%)", float, False),
                 (self.m_eta_cap, "η search cap", int, True),
                 (self.m_support, "Support S", float, True),
-                (self.m_lag_axial, "Measured R_ax", float, True),
-                (self.m_lag_circ, "Measured R_cir", float, True),
+                (self.m_lag_axial, "Mandrel axial lag", float, True),
+                (self.m_lag_circ, "Mandrel circumferential lag", float, True),
                 (self.m_layer_step, "Layer step", float, True),
                 (self.m_turn_out, "Perimeter travel offset", float, True),
                 (self.m_copies, "Copies", int, True),

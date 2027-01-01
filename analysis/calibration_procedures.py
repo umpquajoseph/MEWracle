@@ -128,7 +128,7 @@ class Procedure:
 # --------------------------------------------------------------------------- #
 # source: gui_sweeps.py:628-652, :654-795, :818-895, :897-930;
 _SHARED_PRINT_HEADERS = {
-    "plate_feed_limit": "Plate & feed limit",
+    "plate_feed_limit": "Plate and speed limit",
     "stabilization_base": "Base",
     "preview_options": "Preview",
     # the LABEL changed, the id did not: this box saves the calibration
@@ -171,8 +171,8 @@ SECTION_HEADERS: dict[str, dict[str, str]] = {
                  conditions="Conditions",
                  specimens="Specimens",
                  specimen_size="Specimen size",
-                 no_nesting="No nesting — one separate circle per specimen",
-                 spacing_lead_in="Spacing, lead-in & base speed",
+                 no_nesting="No nesting (one separate circle per specimen)",
+                 spacing_lead_in="Spacing, lead-in and stabilization speed",
                  printed_gap="Printed gap (mm)",
                  measured_rows="Deposited R (mm)",),
     "lag4": dict(_shared_headers(MANDREL_CARDS),
@@ -192,7 +192,7 @@ SECTION_HEADERS: dict[str, dict[str, str]] = {
 # The two sentences every fit-only tab needs, written once so the five of them
 # cannot drift apart.
 _NO_PRINT_HERE = (
-    "This type designs no print, so “Parameters” and “Base” stay "
+    "This type designs no print, so “Parameters” and “Stabilization scaffold” stay "
     "greyed and the window shows your own design."
 )
 _SHARED_NOTE = "Belongs to the types that design a print. Nothing on this type uses it."
@@ -234,21 +234,20 @@ _CTS = Procedure(
     title="Critical translation speed (CTS) on a plate",
     tab="CTS (plate)",
     calibrates=(
-        "This writes the critical translation speed: the collector speed at "
-        "which the jet stops coiling and starts laying a straight line. Every "
-        "other speed in the model is measured against it. Get it wrong and the "
-        "jet lag and the lag amplitude are wrong too. It drifts with melt age "
-        "and room temperature, so measure it again in the same session as any "
-        "calibration that uses it."
+        "The collector speed at which the jet stops coiling and lays a "
+        "straight line. Every other speed in the model, the jet lag "
+        "included, is measured against it. It drifts with melt age and room "
+        "temperature, so measure it in the same session as any calibration "
+        "that uses it."
     ),
     print_protocol="cts",
     groups=(
         (SETUP, (
-            "On Setup > Physics, set “Inner diameter, D (mm)” and "
-            "“Needle length, L (mm)” on the “Material and printer "
-            "parameters” card, then “Temperature (°C)”, “Pressure (psi)”, "
-            "“Voltage (kV)” and “Nozzle–collector gap (mm)” on the “Process "
-            "parameters” card. The CTS you measure holds only at those "
+            "On Setup › Physics, set “Inner diameter, D (mm)” and "
+            "“Needle length, L (mm)” in “Needle and "
+            "melt”, then “Temperature (°C)”, “Pressure (psi)”, "
+            "“Voltage (kV)” and “Nozzle–collector gap (mm)” in “Process "
+            "parameters”. The CTS you measure holds only at those "
             "settings.",
             "Set “Fastest speed (mm/min)”, “Slowest speed (mm/min)”, “Speed "
             "step (mm/min)” and “Lines per speed”. The defaults, 600 mm/min down "
@@ -266,12 +265,12 @@ _CTS = Procedure(
             "If every line wobbles, raise both speeds. If none wobble, lower "
             "both. Then print again.",
             "The answer is only as fine as “Speed step (mm/min)”. For a finer "
-            "answer, print again with a smaller step centred on the first "
+            "answer, print again with a smaller step centered on the first "
             "result.",
         )),
         (APPLY, (
             "Type the CTS into “Measured CTS (mm/min)”.",
-            "Press “Check” and confirm the speed it echoes is the one you read "
+            "Press Enter and confirm the speed shown is the one you read "
             "off the slide.",
             "Press “Apply” on the ribbon. It writes the CTS to the Physics "
             "page.",
@@ -319,21 +318,20 @@ _CTS4 = Procedure(
     title="Critical translation speed (CTS) on a mandrel",
     tab="CTS (mandrel)",
     calibrates=(
-        "This writes the critical translation speed measured on the mandrel, "
-        "for mandrel prints only. Plate prints keep their own. It is the ladder "
-        "of the “CTS (plate)” type, printed as short lines along the mandrel "
-        "axis. The “Jet lag (mandrel)” type and every mandrel print use it; left "
-        "unmeasured, they use the flat CTS."
+        "The critical translation speed for mandrel prints; plate prints "
+        "keep their own. The print is the “CTS (plate)” ladder, laid as "
+        "short lines along the mandrel axis. “Jet lag (mandrel)” and every "
+        "mandrel print use the result. Until it is measured, they use the "
+        "plate CTS."
     ),
     print_protocol="cts4",
     groups=(
         (SETUP, (
-            "Open the Scaffold designer, switch the collector to the "
-            "mandrel, and set “Mandrel diameter (mm)” to the mandrel you will "
-            "print on.",
+            "In Design, press “Collector”, pick “Mandrel (4-axis)”, and set "
+            "the mandrel’s diameter to the one you will print on.",
             "Set “Temperature (°C)”, “Pressure (psi)”, “Voltage (kV)” and "
-            "“Nozzle–collector gap (mm)” on the “Process parameters” card "
-            "(Setup > Physics). The CTS you measure holds only at those "
+            "“Nozzle–collector gap (mm)” in “Process parameters” "
+            "(Setup › Physics). The CTS you measure holds only at those "
             "settings.",
             "Set “Fastest speed (mm/min)”, “Slowest speed (mm/min)”, “Speed "
             "step (mm/min)” and “Lines per speed”, as on a slide.",
@@ -355,10 +353,10 @@ _CTS4 = Procedure(
         )),
         (APPLY, (
             "Type the CTS into “Measured CTS (mm/min)”.",
-            "Press “Check” and confirm the speed it echoes is the one you read "
+            "Press Enter and confirm the speed shown is the one you read "
             "off the mandrel.",
             "Press “Apply” on the ribbon. It writes the mandrel CTS, shown on "
-            "the Physics page's Jet lag card. The flat CTS is not changed.",
+            "the Physics page's Jet lag section. The flat CTS is not changed.",
             "You may save this ladder under “Presets” here.",
         )),
     ),
@@ -398,22 +396,21 @@ _VISCOSITY = Procedure(
     title="Viscosity",
     tab="Viscosity",
     calibrates=(
-        "This writes the melt viscosity anchor: how thick the melt is at one "
-        "reference temperature. It sets the size of every fiber diameter the "
-        "model predicts. Thinner melt, thinner fiber. It is one slide at one "
-        "temperature, and it is the calibration to repeat most often: the melt "
-        "ages in the barrel, so re-run it weekly."
+        "How thick the melt is at one reference temperature. It sets every "
+        "fiber diameter the model predicts: thinner melt, thinner fiber. The"
+        " melt ages in the barrel, so repeat it weekly. The print is one "
+        "slide at one temperature."
     ),
     print_protocol="visc",
     groups=(
         (SETUP, (
-            "On Setup > Physics, set your printer’s “Inner diameter, D "
-            "(mm)” and “Needle length, L (mm)” on the “Material and printer "
-            "parameters” card, then “Pressure (psi)”, “Voltage (kV)” and "
-            "“Nozzle–collector gap (mm)” on the “Process parameters” card. "
+            "On Setup › Physics, set your printer’s “Inner diameter, D "
+            "(mm)” and “Needle length, L (mm)” in “Needle and "
+            "melt”, then “Pressure (psi)”, “Voltage (kV)” and "
+            "“Nozzle–collector gap (mm)” in “Process parameters”. "
             "The anchor you measure holds only at those settings.",
             "Set “Print temperature (°C)” to the temperature you want the "
-            "anchor at, and “Print feed (mm/min)” to any speed above the CTS.",
+            "anchor at, and “Print speed (mm/min)” to any speed above the CTS.",
             "Set “Lines on the slide” to how many fibers you want to measure.",
         )),
         (PRINT, (
@@ -428,7 +425,7 @@ _VISCOSITY = Procedure(
             "stage micrometer.",
         )),
         (APPLY, (
-            "Under “Enter your measurements”, check that “Pressure (psi)”, "
+            "Under “Readings”, check that “Pressure (psi)”, "
             "“Temperature (°C)” and “Print speed” match what you printed "
             "at. They are filled in from the plate you designed.",
             "Type the fiber diameter in {fiber_d} into “Measured fiber Ø ({fiber_d})”.",
@@ -473,9 +470,8 @@ _ACTIVATION_ENERGY = Procedure(
     title="Activation energy",
     tab="Activation energy",
     calibrates=(
-        "This writes the flow activation energy: how fast the melt thins as it "
-        "gets hotter. It is what lets the model predict a fiber diameter at a "
-        "temperature you have not printed at."
+        "How fast the melt thins as it gets hotter. The model needs it to "
+        "predict a fiber diameter at a temperature you have not printed at."
     ),
     print_protocol="diam",
     groups=(
@@ -536,12 +532,10 @@ _ACTIVATION_ENERGY = Procedure(
 )
 
 
-# source: LAG_CIRCLE_PROTOCOL.md:31-197 (the runbook this module replaces);
-#   mew_circle_fit.py:1-20 (THE PROCEDURE THE USER FOLLOWS);
-#   `git show c6331b7:gui_sweeps.py`:135-141 (the retired "lag circles" chip, whose
-#   values ARE the defaults quoted below: eps {2, 3, 4, 6}, 2 replicates, nested
-#   layout, lag/radius 0.25, prior amplitude A, fixed radius off. The tab now OPENS at
-#   these values, so the steps state them rather than naming a preset);
+# source: LAG_CIRCLE_PROTOCOL.md:31-197; mew_circle_fit.py:1-20 (THE PROCEDURE THE
+#   USER FOLLOWS); the defaults quoted below are the ones the tab opens at (eps
+#   {2, 3, 4, 6}, 2 replicates, nested layout, lag/radius 0.25, prior amplitude A,
+#   fixed radius off), so the steps state them rather than naming a preset;
 #   gui_sweeps.py:660-795 (the section headers); gui_sweeps.py:1025-1030 (the
 #   measurement-CSV template); mew_circle_fit.py:305-316 (fit_amplitude -- the gap is
 #   REQUIRED); mew_circle_fit.py:407-418 (rows_from_csv -- rows printed at different
@@ -552,17 +546,17 @@ _LAG3 = Procedure(
     title="Jet lag on a plate",
     tab="Jet lag (plate)",
     calibrates=(
-        "This writes the jet-lag amplitude A, and the gap it was measured at. "
-        "A sets how far behind the nozzle the fiber actually lands on a flat "
-        "plate, and every plate print uses it. It only holds at the gap you "
-        "printed at, which is why the gap is stored beside it."
+        "How far behind the nozzle the fiber lands on a flat plate. Every "
+        "plate print uses it. The amplitude A holds only at the gap you "
+        "print at, so the gap is stored with it."
     ),
     print_protocol="circle",
     groups=(
         (SETUP, (
             "Measure the critical translation speed first, on this printer, in this "
-            "session, on the “CTS (plate)” type. A wrong value there gives a wrong A.",
-            "On Setup > Physics, open “Process parameters” and set "
+            "session, on the “CTS (plate)” type. A wrong value there gives a wrong A, "
+            "and averaging the circles does not reduce that error.",
+            "On Setup › Physics, open “Process parameters” and set "
             "“Nozzle–collector gap (mm)” to the gap you will print at.",
             "Open Calibrate and pick “Jet lag (plate)” from the “Type” menu.",
             "The amplitude this print yields holds only at that gap, so print "
@@ -579,10 +573,11 @@ _LAG3 = Procedure(
             "cannot.",
             "Do not add rows below a speed ratio of 2. They cost precision "
             "instead of buying it.",
-            "Leave “No nesting — one separate circle per specimen” unticked. "
+            "Leave “No nesting (one separate circle per specimen)” unticked. "
             "Nesting fits the whole plate onto two slides.",
-            "Leave “Spacing, lead-in & base speed”, “Plate & feed limit”, "
-            "“Base” and the bottom row’s display boxes at their defaults.",
+            "Leave “Spacing, lead-in and stabilization speed”, “Plate and speed limit”, "
+            "“Stabilization scaffold” and the bottom row’s display boxes at "
+            "their defaults.",
             "Open “Export” and tick “Also write the measurement-CSV "
             "template”.",
         )),
@@ -614,11 +609,13 @@ _LAG3 = Procedure(
             "Check the rows against what you measured. Press “Add row” if one "
             "is missing.",
             "Press “Compute”. “Measurements” shows A for each specimen, the mean, the "
-            "spread, and the trend across the speed ratios.",
-            "Read that trend against the floor printed beside it. Inside the "
-            "floor means your critical translation speed and the model agree.",
+            "spread, and the trend across the speed ratios. The shape exponent b "
+            "stays at its set value.",
+            "Read that trend against what the plate can resolve, given beside "
+            "it. Within that, your critical translation speed and the model "
+            "agree.",
             "Go back and measure the critical translation speed again if the "
-            "trend sits above the floor. It cannot tell you which of the "
+            "trend is larger. It cannot tell you which of the "
             "two is wrong.",
             "Check two things if the fit refuses to run: that each deposited "
             "radius is smaller than its commanded radius, and that your image "
@@ -638,7 +635,7 @@ _LAG3 = Procedure(
                          "of it, and the radius it will be given."),
         "specimen_size": (7, "The sizing dial and the starting A the sizing "
                              "assumes. Leave both alone."),
-        "no_nesting": (10, "Off packs the repeats as rings about one centre and "
+        "no_nesting": (10, "Off packs the repeats as rings about one center and "
                            "saves slides."),
         "spacing_lead_in": (11, "Gaps between circles, the straight run-in, the "
                                 "arc sampling and the base speed."),
@@ -688,26 +685,24 @@ _LAG4 = Procedure(
     title="Jet lag on a mandrel",
     tab="Jet lag (mandrel)",
     calibrates=(
-        "This writes the two mandrel lag radii, R_ax along the mandrel and "
-        "R_cir around it, and the speed they were measured at, for mandrel "
-        "prints only. This type prints one calibration tube: bands of parallel "
-        "lines at several winding angles, each line printed the opposite way "
-        "to its neighbor."
+        "The jet's lag on a mandrel, axial (along it) and circumferential "
+        "(around it), and the speed they were measured at. The print is "
+        "one tube: bands of parallel lines at several winding angles, each "
+        "line laid the opposite way to its neighbor."
     ),
     print_protocol="tube",
     groups=(
         (SETUP, (
-            "Open the Scaffold designer, switch the collector to the "
-            "mandrel, and set “Mandrel diameter (mm)” to the mandrel you will "
-            "print on.",
-            "On Setup > Physics, open “Process parameters” and set "
+            "In Design, press “Collector”, pick “Mandrel (4-axis)”, and set "
+            "the mandrel’s diameter to the one you will print on.",
+            "On Setup › Physics, open “Process parameters” and set "
             "“Nozzle–collector gap (mm)” to the nozzle-to-mandrel gap you "
             "will print at.",
             "Measure the CTS on the mandrel first, on the “CTS (mandrel)” type. "
-            "If you skip it, the flat CTS is used and the two radii absorb "
+            "If you skip it, the flat CTS is used and the two lags absorb "
             "the difference.",
             "On this type, set “Print speed (mm/min)” to the speed you print "
-            "tubes at. The radii hold at that speed.",
+            "tubes at. The lags hold at that speed.",
             "Check the design under “Tube design”. By default it prints 13 mm "
             "bands at 20°, 45° and 70° and a short 90° check band, lines 1 mm "
             "apart. To change the bands, edit “Winding angles (°)”.",
@@ -729,11 +724,11 @@ _LAG4 = Procedure(
         (APPLY, (
             "Type each band's wide and narrow gaps beside its angle in the "
             "table.",
-            "Press “Compute”. It shows the two lag radii, and how far each "
+            "Press “Compute”. It shows the two lags, and how far each "
             "wide and narrow pair averages from its programmed spacing. More "
             "than 2 % off means the image scale is likely wrong, and the "
-            "radii carry about the same error.",
-            "Press “Apply” on the ribbon. It writes the two radii and the "
+            "lags carry about the same error.",
+            "Press “Apply” on the ribbon. It writes the two lags and the "
             "speed they were measured at, for mandrel prints only. Refit them "
             "if you change the print speed a lot.",
             "Apply keeps it: it is saved in the physics preset “My calibration”, which loads at every start. Save this tube's design under “Presets” to print it again.",
@@ -774,7 +769,7 @@ _LAG4 = Procedure(
 #   THE LADDER FIT: log(droop) against log(span) over the whole
 #   row, whose slope is `sag_span_exp` and whose intercept is `sag_coeff`
 #   (mew_calibration.fit_sag_ladder; the card is gui_calibration `_build_fit_sag`).
-#   What that build settled, and why the card looks the way it does:
+#   Why the card looks the way it does:
 #     * NO "Fiber \xd8 (mm)" and NO "Temperature (\xb0C)" on the card. One ladder is
 #       one fiber at one temperature, so both are constant across every point in the
 #       regression and fold into the intercept -- mew_physics.py:1038-1041 says the
@@ -806,14 +801,11 @@ _SAG = Procedure(
     title="Sagging",
     tab="Sagging",
     calibrates=(
-        "This writes the fiber sag law: how far a fiber sags when it bridges "
-        "a pore instead of resting on something, and how fast that sag grows "
-        "as the pore gets wider. It sets how tall and how open the printed "
-        "scaffold really is. The values that ship were set by eye and by "
-        "theory, not fitted to measured sag. This type prints its own test "
-        "piece: a row of thin walls whose spacing steps wider along the plate, "
-        "with two fibers laid across the whole row so they sag into every gap "
-        "at once."
+        "How far a fiber sags across a pore, and how fast that grows as the "
+        "pore gets wider. It sets how tall and how open the printed scaffold"
+        " is. The shipped values were set by eye and by theory, not fitted "
+        "to measured sag. The print is a row of thin walls whose spacing "
+        "widens along the plate, with two fibers laid across the whole row."
     ),
     print_protocol="sag",
     groups=(
@@ -906,11 +898,10 @@ _FUSION = Procedure(
     title="Fusion",
     tab="Fusion",
     calibrates=(
-        "This writes the fusion sink: how far a fiber sinks into the "
-        "one it lands on, at crossovers and optionally along walls. It is why a "
-        "real stack is shorter than the layer count times the fiber diameter. "
-        "Fit it on the scaffold you want to show, because fusion changes with "
-        "the time between layers."
+        "How far a fiber sinks into the one it lands on, at crossovers and "
+        "optionally along walls. It is why a real stack is shorter than the "
+        "layer count times the fiber diameter. Measure the scaffold you want"
+        " to model: fusion changes with the time between layers."
     ),
     print_protocol=None,
     groups=(
@@ -918,8 +909,8 @@ _FUSION = Procedure(
             "Open Calibrate and pick “Fusion” from the “Type” menu.",
         )),
         (PRINT, (
-            "Print the scaffold you want to model, from the Scaffold designer "
-            "page or your own g-code.",
+            "Print the scaffold you want to model, from Design or your own "
+            "g-code.",
             "The sink you fit holds only for this design at the settings you "
             "print it at. A different pore size, footprint or speed is a new "
             "calibration.",
@@ -953,11 +944,11 @@ _FUSION = Procedure(
             "Press “Compute”. “Measurements” shows the junction sink φ, a fraction "
             "of the fiber diameter between 0 and 1.",
             "Press “Apply” on the ribbon and pick “Apply junction sink”. It fills "
-            "in “Junction sink φ” on the Physics page’s “Fusion” card.",
+            "in “Junction sink φ” in “Fusion”, on the Physics page.",
             "If you measured walls, enter each wall's fiber count and height in "
             "the wall table, press “Compute”, then pick “Apply straight-span sink” under “Apply”. "
-            "It fills in “Straight-span sink φ” on the Physics page’s “Fusion” "
-            "card.",
+            "It fills in “Straight-span sink φ” in “Fusion”, on the "
+            "Physics page.",
             "Apply keeps it: it is saved in the physics preset “My calibration”, which loads at every start. The sink holds only for this design: to keep it beside "
             "others, save a copy under “Physics presets” on the Physics page, "
             "named after the scaffold.",
@@ -979,7 +970,7 @@ _FUSION = Procedure(
 # source: mew_physics `MEWModel.feed_rate_per_unit` / `feed_flow` (filament
 #   mm/min per unit of the speed command; Q = filament area x feed speed, mass
 #   conservation); mew_calibration FEED_FIELDS ("Use a measured value"); the
-#   filament-feed spec (2026-11-16): two methods, a feed test with no print
+#   filament-feed spec: two methods, a feed test with no print
 #   (mark the filament, run e.g. OCTO1 20000 for 10 minutes, measure how far
 #   it went) and a printed line measured under a microscope. The feed test has
 #   no print, so it is not a Calibrate type: it lives on Setup's Material
@@ -988,20 +979,20 @@ _FUSION = Procedure(
 #   the feeder plate (`mew_sweeps.generate_diameter` with `feed_rates`):
 #   one temperature and one speed, since neither enters a filament
 #   print's diameter, and an optional slide at twice the rate as a slip
-#   check (2026-11-16).
+#   check.
 _FEEDER = Procedure(
     key="feeder",
     title="Fiber diameter on a filament printer",
     tab="Fiber diameter (filament)",
     calibrates=(
-        "This writes how fast the filament feeder pushes filament per unit of "
-        "its Feeder rate, in mm of filament per minute. MEWracle can work it "
-        "out from the gears on Setup › Printer & collector › Material delivery, "
-        "but a measured value is better: it holds whatever the gearbox, the "
-        "drive gear and the stepper driver really do. It is only for a feeder "
-        "run at a filament rate (OCTO1 on a MEWron). The print is one slide of "
-        "lines at your Feeder rate, plus an optional second slide at twice the "
-        "rate that shows whether the feeder gear slips."
+        "How fast the feeder pushes filament per unit of its Feeder rate, in"
+        " mm of filament per minute. MEWracle can work it out from the gears"
+        " in Setup › Printer & collector › Material delivery, but a measured"
+        " value also holds whatever the gearbox, the drive gear and the "
+        "stepper driver do. Only for a feeder run at a filament rate (OCTO1 "
+        "on a MEWron). The print is one slide of lines at your Feeder rate, "
+        "plus an optional second at twice the rate that shows whether the "
+        "feeder gear slips."
     ),
     print_protocol="feed",
     groups=(
@@ -1013,14 +1004,14 @@ _FEEDER = Procedure(
             "Under “Print conditions”, set “Feeder rate” to the rate you print "
             "scaffolds at. Tick “Slip check at twice the rate” if you want a "
             "second slide that shows whether the feeder gear slips. Set "
-            "“Print temperature (°C)” to what you print at, and “Print feed "
+            "“Print temperature (°C)” to what you print at, and “Print speed "
             "(mm/min)” to a speed above the CTS so the lines lay straight.",
             "Set “Lines on each slide” to how many fibers you want to measure.",
         )),
         (PRINT, (
             "Press “Generate”, then “Save g-code as…” and pick a folder. With "
             "the slip check on, each slide is its own file, and each file’s "
-            "start block sets its own Feeder rate.",
+            "G-code header sets its own Feeder rate.",
             "Set the nozzle to your print temperature and print the slide. "
             "With the slip check on, swap the glass slide and print the "
             "second file, which runs the feeder at twice the rate. The "
@@ -1033,15 +1024,15 @@ _FEEDER = Procedure(
             "apart.",
         )),
         (APPLY, (
-            "Under “Enter your measurements”, check that “Feeder rate” and "
+            "Under “Readings”, check that “Feeder rate” and "
             "“Print speed” match what you printed. They are filled in from "
             "the plate you designed. Type slide 1’s diameters into “Slide 1 "
             "fiber Ø”, and slide 2’s, if you printed it, into “Slide 2 fiber "
             "Ø”.",
             "Press “Compute”. “Measurements” shows the feed per unit, in mm "
             "of filament per minute, and whether slide 2 agrees with slide 1.",
-            "Press “Apply” on the ribbon. It ticks “Use a measured value” on "
-            "the Material delivery card and fills in the number.",
+            "Press “Apply” on the ribbon. It ticks “Use a measured value” in "
+            "Material delivery and fills in the number.",
             "The feeder is the printer’s, so it is kept with the printer "
             "preset: save it under “Presets” on Setup › Printer & collector "
             "to keep it for the next start.",

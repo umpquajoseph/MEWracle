@@ -31,6 +31,7 @@ import gui_lawedit
 import gui_mandrel
 import gui_math
 import gui_physics_diagrams
+import gui_sections
 import gui_tips
 import gui_widgets
 
@@ -61,11 +62,11 @@ class _ModernPagesMixin:
         if hasattr(self, "_gce_update_designer_from_page"):
             # the G-code page has its own design (gui_gcode_twodesigns):
             # this pulls it in, on demand, as that page's link pulls this
-            up = ttk.Button(head, text="Update from G-code window",
+            up = ttk.Button(head, text="Update from Design",
                             style="Link.TButton",
                             command=self._gce_update_designer_from_page)
             up.pack(side="left", padx=(gui_fonts.SP["m"], 0))
-            gui_tips.add_tip(up, "Copy the G-code page's design onto this "
+            gui_tips.add_tip(up, "Copy the design on the Design page onto this "
                              "page. The two are separate designs: neither "
                              "changes the other until you ask.")
         row += 1
@@ -213,7 +214,7 @@ class _ModernPagesMixin:
         # why mew_calibration.py:314 excludes them from the Physics registry.
         closure = grid.add("advanced", "Advanced", info=(
             "Overrides. Nothing in here is needed to design a tube: the "
-            "Tube card's Design by row chooses between asking for a pore and "
+            "Tube section's Design by row chooses between asking for a pore and "
             "typing a winding angle. The closure ladder (η and Rm) is worked "
             "out for you either way; \u201cSet η and Rm myself\u201d types it "
             "instead. It belongs to the diamond helix and is hidden for the "
@@ -448,7 +449,7 @@ class _ModernPagesMixin:
         return v or default
 
     def _join(self, *parts):
-        return " · ".join(p for p in parts if p)
+        return ", ".join(p for p in parts if p)
 
     def _summary_geometry(self, v, loops=True):
         mode = self._txt(self.s_collector, "plate")
@@ -716,7 +717,7 @@ class _ModernPagesMixin:
             hint = "Scaffold %d" % (i + 1)
             try:
                 if bool(v["array_on"].get()):
-                    hint += " · one array copy"
+                    hint += ", one array copy"
             except (KeyError, tk.TclError):
                 pass
         panel.set_hint(hint)
@@ -866,7 +867,7 @@ class _ModernPagesMixin:
     # it hides them from the modern Physics page alone.
     #
     # Do NOT "simplify" this into a group filter. `advanced` is not the same set:
-    # sag_span_exp (2.0, the viscous catenary), every lag_* constant (Hrynevich
+    # sag_span_exp (2.0, the viscous catenary), every lag_* constant ([S3]
     # 2020 Eq. 4) and fusion_max_overlap (0.9, a clamp) are all `advanced` AND
     # all fitted or grounded, so they are rendered. The one `advanced` field that
     # is NOT rendered for a different reason is contact_damping_zeta -- see
@@ -900,8 +901,7 @@ class _ModernPagesMixin:
     #
     # Same treatment as the hooks and for the same reason: NOT rendered here, and
     # left everywhere else -- the registry, the dataclass, every saved preset,
-    # Lite's mirrored field table (lite/lite_params.py hand-mirrors the registry
-    # by hand) and the classic UI.
+    # Lite's hand-mirrored field table (lite/lite_params.py) and the classic UI.
     # Deleting the FieldSpec is a separate, wider change.
     _PHYS_RETIRED = frozenset({"contact_damping_zeta"})
 
@@ -917,8 +917,8 @@ class _ModernPagesMixin:
         labels = {
             "inner_radius": "Inner diameter, D",
             "length": "Needle length, L",
-            "temperature_ref": "Anchor temperature, T_ref",
-            "viscosity_ref": "Viscosity at anchor, η_ref",
+            "temperature_ref": "Anchor temperature, Tref",
+            "viscosity_ref": "Viscosity at anchor, ηref",
             "activation_energy": "Temperature sensitivity, Ea",
             "cts_ref": "Measured CTS",
             "lag_amplitude": "Lag limit, A",
@@ -951,8 +951,7 @@ class _ModernPagesMixin:
         "sag_coeff": (
             "How deep every span sags. c is the depth, in mm, of a span 1 mm "
             "long; twice c makes every span twice as deep.\n\n"
-            "The Sag multiplier on the Scaffold designer page scales it per "
-            "scaffold. The default value is a visual match to one print, not "
+            "The default value is a visual match to one print, not "
             "a fit to sag measurements: measure yours with Measure sag."),
         "sag_span_exp": (
             "How much more a long span sags than a short one. Twice the span "
@@ -970,7 +969,7 @@ class _ModernPagesMixin:
             "through, not the syringe barrel. A longer needle lets less melt "
             "through."),
         "temperature_ref": (
-            "The melt temperature of the run where you measured η_ref. The "
+            "The melt temperature of the run where you measured ηref. The "
             "viscosity at every other temperature is worked out from here."),
         "viscosity_ref": (
             "How thick the melt is at the anchor temperature. Fit it so the "
@@ -1040,9 +1039,11 @@ class _ModernPagesMixin:
         if not hasattr(self, "_mandrel_vars_make"):
             return
         self._mandrel_vars_make()
-        cols, rows = parent.grid_size()
-        F = gui_form.Form(parent, row=rows)
-        F.section("Mandrel (4-axis)")
+        # a flat print reads none of this, so it shows with the mandrel only
+        block, F = gui_form.framed(parent, parent.grid_size()[1])
+        self._collector_register(block, "mandrel")
+        parent = block
+        F.section("On the mandrel", first=False)
         strip = gui_math.MathStrip(
             parent, r" \\ ".join(m for _k, m in self._MANDREL_LAW_ROWS))
         F.slot(None, strip)
@@ -1052,7 +1053,7 @@ class _ModernPagesMixin:
             "R_ax is the planar lag law above, with ε taken from the speed of "
             "the surface under the nozzle rather than the commanded feed. "
             "R_cir is the circumferential lag: how far round the mandrel the "
-            "fibre lands behind the nozzle, as an arc on the surface. The "
+            "fiber lands behind the nozzle, as an arc on the surface. The "
             "default law assumes the jet leans by the same angle θ from the "
             "mandrel's surface normal as it does from a flat collector, where "
             "tan θ = R_ax / H, and follows that leaning jet down to the curved "
@@ -1063,22 +1064,25 @@ class _ModernPagesMixin:
                 "The CTS measured on the mandrel. Calibrate's “CTS (mandrel)” "
                 "type writes it here, converted from mm/min. Blank uses the "
                 "flat CTS above. Only a mandrel print reads it.", unit="mm/s")
-        F.entry("Mandrel R_ax", self.m_lag_axial,
-                "The axial lag radius measured on a calibration tube. Calibrate's "
+        F.entry("Mandrel axial lag", self.m_lag_axial,
+                "R_ax in the law above, measured on a calibration tube. Calibrate's "
                 "“Jet lag (mandrel)” type writes it here. Blank uses the "
                 "plate lag law. Only a mandrel print reads it.", unit="mm")
-        F.entry("Mandrel R_cir", self.m_lag_circ,
-                "The circumferential lag radius from the same tube. Blank uses "
-                "the R_cir law above (the default, or your own form). Held at "
-                "its fraction of R_ax at every speed.", unit="mm")
-        F.entry("Radii measured at", self.m_lag_speed,
-                "The surface speed the two radii were measured at, written by "
-                "the same Apply. With it, R_ax follows the lag law to other "
+        F.entry("Mandrel circumferential lag", self.m_lag_circ,
+                "R_cir in the law above, from the same tube. Blank uses "
+                "that law (the default, or your own form). Held at "
+                "its fraction of the axial lag at every speed.", unit="mm")
+        F.entry("Both lags measured at", self.m_lag_speed,
+                "The surface speed the two lags were measured at, written by "
+                "the same Apply. With it, the axial lag follows the lag law to other "
                 "speeds from that point. Blank, only their ratio is used and "
                 "the size comes from the flat amplitude A.", unit="mm/s")
+        # the 4-axis composition switch, one builder for both shells
+        self._build_advanced_switches(block)
+        F.row = block.grid_size()[1]
         note = tk.StringVar(value="")
         self._phys_mandrel_note = note
-        F.live(None, textvariable=note, wrap=420)
+        F.live(None, textvariable=note, wrap=440)
         if card is not None:
             self._phys_mandrel_law_editor(card)
         import mew_calibration
@@ -1110,6 +1114,7 @@ class _ModernPagesMixin:
         if disc is None:
             return None
         disc.grid(row=0, column=0, sticky="ew")
+        self._collector_register(disc, "mandrel")
         self._phys_law_editors = getattr(self, "_phys_law_editors", {})
         self._phys_law_editors["rcir"] = disc
         self._phys_mandrel_recompose()
@@ -1162,7 +1167,7 @@ class _ModernPagesMixin:
                 calibration=cal, model=model)
         except Exception:  # noqa: BLE001 -- say so, never raise from a trace
             note.set("In use: cannot compute yet (check the mandrel diameter, "
-                     "the designer's speed and the gap, or your R_cir law).")
+                     "the print speed and the gap, or your own lag law).")
             return
         # One line per value, each saying CALIBRATED (and on which tab) or
         # DEFAULT (and what the default is), in the tabs' own words.
@@ -1180,19 +1185,19 @@ class _ModernPagesMixin:
             src_ax = "default: the planar lag law"
         if pair:
             src_cir = ("measured with Calibrate, “Jet lag (mandrel)”, at %.3g of "
-                       "R_ax" % (extras["mandrel_lag_circ"]
+                       "the axial lag" % (extras["mandrel_lag_circ"]
                                  / extras["mandrel_lag_axial"]))
         elif gui_lawedit.law_source(self, "rcir"):
-            src_cir = "your own R_cir law"
+            src_cir = "your own law"
         else:
-            src_cir = "the default R_cir law"
+            src_cir = "default law"
         src_cts = ("measured with Calibrate, “CTS (mandrel)”"
                    if extras.get("mandrel_cts")
                    else "default: the flat CTS, as no mandrel CTS is measured")
-        note.set("A 4-axis print at the Scaffold designer's %.4g mm/min uses:\n"
-                 "• R_ax %.3f mm, %s.\n"
-                 "• R_cir %.3f mm, %s.\n"
-                 "• CTS %.4g mm/min (%.3g mm/s), %s."
+        note.set("In use at the design's %.4g mm/min:\n"
+                 "Axial lag: %.3f mm (%s)\n"
+                 "Circumferential lag: %.3f mm (%s)\n"
+                 "CTS: %.4g mm/min, %.3g mm/s (%s)"
                  % (speed * 60.0, R_ax, src_ax, R_cir, src_cir,
                     cts * 60.0, cts, src_cts))
 
@@ -1304,7 +1309,9 @@ class _ModernPagesMixin:
         replaces landed on whichever card the page happened to be showing."""
         b = ttk.Button(parent, text=label,
                        command=lambda p=procedure: self._goto_calibration_page(p))
-        b.pack(side="left", padx=(0, gui_fonts.SP["s"]))
+        # gridded, not packed: the collector gate hides one with grid_remove()
+        b.grid(row=0, column=parent.grid_size()[0],
+               padx=(0, gui_fonts.SP["s"]))
         return b
 
     def _phys_reset_button(self, parent, title, sections=(), laws=()):
@@ -1357,11 +1364,10 @@ class _ModernPagesMixin:
             if callable(unmark):
                 unmark(done)
             self._after_calibration_preset_applied()
-            self.status.set("%s: %d value(s) back to the defaults."
-                            % (title, n))
+            self.status.set("%s: %d value%s reset to defaults" % (title, n, "" if n == 1 else "s"))
 
-        ttk.Button(parent, text="Reset to defaults", command=reset).pack(
-            side="left", padx=(0, gui_fonts.SP["s"]))
+        ttk.Button(parent, text="Reset to defaults", command=reset).grid(
+            row=0, column=parent.grid_size()[0], padx=(0, gui_fonts.SP["s"]))
         return reset
 
     def _build_calibration_section(self, grid):
@@ -1392,22 +1398,21 @@ class _ModernPagesMixin:
         # gap, flow or viscosity move it are all at exponent 0 and hidden.
         card, _h, fields, footer = self._phys_card(
             grid, "cts", "Critical translation speed",
-            law=r"CTS = \frac{4Q}{\pi d_{CTS}^{2}}",
             info=gui_tips.pic("cts", "The slowest stage speed that still lays "
                   "a straight fiber. Slower than this, the fiber coils.\n\n"
                   "Measure it on your printer each session: the model does not "
-                  "predict it. By mass balance CTS = 4Q/(π·d_CTS²), so "
-                  "predicting it would mean predicting the diameter where the "
-                  "jet lands, and no formula gives that.\n\n"
+                  "predict it.\n\n"
                   "Print speed is set per scaffold under Parameters on the "
                   "Design page. Below CTS the straight-fiber model no longer holds, "
-                  "and the Coiling wave card marks where."))
+                  "and Coiling wave marks where."))
         self._render_cal_fields(fields, self._phys_fields(
-            "Critical translation speed"), headers=False)
+            "Critical translation speed"), headers=False,
+            on_row=self._phys_origin_mark)
         # one jump per CTS tab, as the Jet lag card has one per lag tab; the
         # mandrel's CTS is shown and edited on the Jet lag card's mandrel block
         self._phys_calibrate_button(footer, "cts", "Measure on a plate…")
-        self._phys_calibrate_button(footer, "cts4", "Measure on a mandrel…")
+        self._collector_register(self._phys_calibrate_button(
+            footer, "cts4", "Measure on a mandrel…"), "mandrel")
         self._phys_reset_button(footer, "Critical translation speed",
                                 ("Critical translation speed",), ("cts",))
         self._phys_law_editor(card, "cts")
@@ -1427,22 +1432,37 @@ class _ModernPagesMixin:
         _flow_row = r"Q = \frac{\pi r^{4} \Delta P}{8\, \eta(T)\, L}"
         _diam_row = r"d = \sqrt{ \frac{4Q}{\pi v} }"
         card, _h, fields, footer = self._phys_card(
-            grid, "material", "Material and printer parameters",
+            grid, "material", "Needle and melt",
             law=_eta_row,
             info=("Your melt and your nozzle: the numbers the flow and "
                   "diameter laws are built from.\n\n"
                   "D is the needle's inner diameter and L its length; "
-                  "the flow law uses the radius r = D/2. η_ref is the melt's "
-                  "viscosity at the anchor temperature T_ref, and Ea is how "
+                  "the flow law uses the radius r = D/2. ηref is the melt's "
+                  "viscosity at the anchor temperature Tref, and Ea is how "
                   "fast that viscosity falls as the melt gets hotter.\n\n"
                   "Ea alone sets how temperature changes the print: an error "
-                  "in η_ref does not change it. Measure Ea on your own polymer "
+                  "in ηref does not change it. Measure Ea on your own polymer "
                   "before you claim a temperature effect.\n\n"
-                  "Flow data pins down only the combination πr⁴/(8·η_ref·L): "
-                  "r, L and η_ref trade off against each other.\n\n"
-                  "The flow law these feed is on the Fiber diameter card."))
-        self._render_cal_fields(fields, self._phys_fields(
-            "Nozzle (measured)", "Material (melt)"))
+                  "Flow data pins down only the combination πr⁴/(8·ηref·L): "
+                  "r, L and ηref trade off against each other.\n\n"
+                  "The flow law these feed is in Fiber diameter."))
+        self._render_cal_fields(
+            fields, self._phys_fields("Nozzle (measured)", "Material (melt)"),
+            names={"Nozzle (measured)": "Needle", "Material (melt)": "Melt"},
+            on_row=self._phys_origin_mark)
+        # The polymer's NAME sits with eta_ref and Ea, the melt it names. It is a
+        # label for the g-code header ([[polymer]]) and changes no physics.
+        if getattr(self, "sim_polymer", None) is None:
+            self.sim_polymer = tk.StringVar(value="")   # gui_sim keeps it
+        P = gui_form.Form(fields, row=fields.grid_size()[1])
+        name = P.entry("Polymer", self.sim_polymer,
+                "What the material is called, e.g. PCL. It is written into "
+                "the g-code header ([[polymer]]) and Print History. It does "
+                "not change the physics: the melt constants above do.",
+                width="text")
+        # a name is wider than a number: span it, or it pushes the value-origin
+        # column away
+        name.field.grid_configure(columnspan=2)
         # The JET, in the same grid so its entries line up with the bore's: the
         # drawn Taylor cone's switch (built into the reserved row by
         # gui_sim._sim_cone_field, from `hosts["jet"]`), its knee height, and
@@ -1451,20 +1471,8 @@ class _ModernPagesMixin:
         # (mew_physics JetState.cone_base_radius). The path of the drawn jet
         # has no setting either: its catenary is solved from the gap and the
         # lag (gcode_player._jet_arc_points). The tip-field hook stays hidden.
-        # The polymer's NAME: a label the g-code header carries ([[polymer]]);
-        # it changes no physics. It sits with eta_ref and Ea because it names
-        # the melt they describe.
-        if getattr(self, "sim_polymer", None) is None:
-            self.sim_polymer = tk.StringVar(value="")   # gui_sim keeps it
-        P = gui_form.Form(fields, row=fields.grid_size()[1])
-        P.section("Polymer", first=False)
-        P.entry("Polymer name", self.sim_polymer,
-                "What the material is called, e.g. PCL. It is written into "
-                "the g-code header ([[polymer]]) and Print History. It does "
-                "not change the physics: the melt constants above do.",
-                width="text")
         J = gui_form.Form(fields, row=fields.grid_size()[1])
-        J.section("Jet", first=False)
+        J.section("Drawn jet", first=False)
         self._phys_jet_row = J.row
         J.row += 1
         for fs in self._phys_fields("Taylor cone (render only)"):
@@ -1476,7 +1484,7 @@ class _ModernPagesMixin:
         hosts["jet"] = fields
         self._phys_calibrate_button(footer, "viscosity", "Measure η…")
         self._phys_calibrate_button(footer, "activation_energy", "Measure Ea…")
-        self._phys_reset_button(footer, "Material and printer parameters",
+        self._phys_reset_button(footer, "Needle and melt",
                                 ("Nozzle (measured)", "Material (melt)",
                                  "Taylor cone (render only)"),
                                 ("viscosity",))
@@ -1518,10 +1526,11 @@ class _ModernPagesMixin:
         hosts["lag"] = head
         self._phys_lag_card = card
         self._render_cal_fields(fields, self._phys_fields("Jet lag"),
-                                headers=False)
+                                headers=False, on_row=self._phys_origin_mark)
         self._phys_mandrel_lag(fields, card)
         self._phys_calibrate_button(footer, "lag3", "Measure on a plate…")
-        self._phys_calibrate_button(footer, "lag4", "Measure on a mandrel…")
+        self._collector_register(self._phys_calibrate_button(
+            footer, "lag4", "Measure on a mandrel…"), "mandrel")
         # The planar lag has no expression editor; the mandrel's R_cir does, so
         # the card's reset hands that law back too.
         self._phys_reset_button(footer, "Jet lag", ("Jet lag",), ("rcir",))
@@ -1533,11 +1542,11 @@ class _ModernPagesMixin:
         # help about the law, and the one-pattern rule puts help on hover.
         gui_tips.add_tip(
             card._law_strip,
-            "No ‘Try a different form’ for this law: the exported centerline "
+            "This law has no Custom law panel: the exported centerline "
             "and the live deposition integrate its closed-form inverse rather "
             "than evaluating it, so a typed replacement would leave the STL "
-            "following one law and this card showing another. The mandrel's "
-            "R_cir law, further down, is evaluated directly and can be "
+            "following one law and this page showing another. The mandrel's "
+            "circumferential lag law, further down, is evaluated directly and can be "
             "replaced.")
 
         # -- BRIDGE SAG --------------------------------------------------- #
@@ -1561,7 +1570,7 @@ class _ModernPagesMixin:
         hosts["sag"] = head
         self._phys_sag_card = card
         self._render_cal_fields(fields, self._phys_fields("Bridge sag"),
-                                headers=False)
+                                headers=False, on_row=self._phys_origin_mark)
         self._phys_calibrate_button(footer, "sag", "Measure sag…")
         self._phys_reset_button(footer, "Sagging", ("Bridge sag",),
                                 ("sag",))
@@ -1617,7 +1626,7 @@ class _ModernPagesMixin:
                   "through Q ∝ P (R² = 0.990). Voltage is not in it, which "
                   "matches the finding that voltage barely moves the "
                   "diameter. Straight fiber only (v ≥ CTS).\n\n"
-                  "No numbers live on this card: pressure and temperature are "
+                  "There are no numbers to set here: pressure and temperature are "
                   "on Process parameters, the needle and melt on Material and "
                   "printer parameters, and the speed on each scaffold under "
                   "Parameters on the Design page."))
@@ -1650,48 +1659,15 @@ class _ModernPagesMixin:
                   "wave, so you can see where CTS was crossed.\n\n"
                   "The wave is part of the jet-lag laydown, "
                   "so it reaches the STL and switches off with Jet lag. The "
-                  "Taylor cone is set in the Jet section of Material and "
-                  "printer parameters.\n\n"
+                  "Taylor cone is set under Drawn jet, in Needle and "
+                  "melt.\n\n"
                   "Whether each law is applied at all is the switch at the top "
-                  "of its own card: Jet lag, Sagging, Fusion and "
+                  "of its own section: Jet lag, Sagging, Fusion and "
                   "Fiber diameter.\n\n"
                   "How the simulated head speeds up and slows down is set by "
                   "the acceleration limits on the Printer & collector page."))
         hosts["visual"] = head
         self._phys_visual_card = card
-
-        # -- ADVANCED ----------------------------------------------------- #
-        # What is left once every law has its own card: the mandrel composition
-        # switch (deliberately not a registry field) and the reset. The
-        # "Contact dynamics" section is still asked for below and still returns
-        # NOTHING today -- `contact_damping_zeta` is its only field and
-        # _PHYS_RETIRED drops it. The call stays so a future contact-solver
-        # parameter lands here rather than nowhere.
-        #
-        # This card does NOT write `cal_show_advanced`, and checking showed there
-        # is nothing to preserve: that var is not in `_persist_map`, and its only
-        # readers are the CLASSIC "Show advanced parameters" tickbox and
-        # `_toggle_calibration_advanced` beside it (gui_calibration.py:178, :312).
-        # It was the modern page's disclosure open-state mirror; with one card per
-        # law there is no single "advanced" section left for it to describe.
-        card, _h, fields, footer = self._phys_card(
-            grid, "advanced", "Advanced",
-            info=("The settings that are not one law's parameters: the 4-axis "
-                  "per-layer lag re-registration switch, and a reset of every "
-                  "calibrated value on this page back to its "
-                  "default.\n\n"
-                  "Every law card carries its own “Reset to defaults” for just "
-                  "that law's constants. Use this one only when you want the "
-                  "whole physics preset back. It throws away a fitted viscosity "
-                  "and a fitted lag amplitude together."))
-        self._phys_advanced_card = card
-        self._render_cal_fields(fields, self._phys_fields("Contact dynamics"),
-                                headers=False)
-        # Same builder both shells call, so the mandrel switch cannot be worded
-        # two ways. It grids with columnspan=3 into whatever it is given.
-        self._build_advanced_switches(fields)
-        ttk.Button(footer, text="Reset every card to defaults",
-                   command=self._reset_calibration_defaults).pack(side="left")
 
         # -- PRESETS: the one WIDE tile, and the ONE box on this kind ----- #
         # The rig + material profile's only preset box, because this is where
@@ -1701,13 +1677,32 @@ class _ModernPagesMixin:
         # keeps a dead table.
         # The Calibration page's own box is a different kind -- the print design,
         # labelled "Calibration presets".
-        card, _h, fields, _ft = self._phys_card(
-            grid, "presets", "Physics presets", wide=True,
+        card, _h, fields, footer = self._phys_card(
+            grid, "presets", "Presets", wide=True,
             info=("Save every field on this page, the whole printer and material "
                   "calibration, as a named preset and reload it any time, "
                   "independent of the scaffold, printer and calibration-print "
                   "presets."))
         self._build_calibration_presets_tab(fields)
+        # every section resets its own law; this puts the whole page back
+        whole = ttk.Button(footer, text="Reset all physics to defaults",
+                           command=self._reset_calibration_defaults)
+        whole.grid(row=0, column=0)
+        gui_tips.add_tip(whole, (
+            "Put every calibrated value and law on this page back to the ones "
+            "that came with MEWracle. It throws away a fitted viscosity and a "
+            "fitted lag amplitude together: each section has its own Reset to "
+            "defaults for just that law."))
+        # what changes per print first, then the melt, then the jet
+        grid.set_groups((
+            ("This print", ("process", "target")),
+            ("Needle, melt and fiber", ("material", "diameter", "cts")),
+            ("After the nozzle", ("lag", "sag", "fusion", "visual")),
+            ("", ("presets",))))
+        gui_sections.PresetBar(grid.master, self, "calibration",
+                               "Physics preset").grid(
+            row=0, column=0, sticky="w", pady=(0, gui_fonts.SP["l"]))
+        grid.open("process")
         tree = self._pstores.get("calibration", {}).get("table")
         if tree is not None:
             gui_widgets.scroll_guard(tree)
@@ -1758,14 +1753,14 @@ class _ModernPagesMixin:
         return self._phys_num(txt, digits) if txt else default
 
     def _phys_law(self, law_key):
-        """" · your own law" when this law has been replaced, "" otherwise. A
+        """A line saying so when this law has been replaced, "" otherwise. A
         module tile has to say so: the whole point of the editor is that the
         number the build uses is no longer the one the docs describe."""
         try:
             note = gui_lawedit.summary(self, law_key)
         except Exception:                                # noqa: BLE001
             return ""
-        return "" if note in ("", "default law") else " · " + note
+        return "" if note in ("", "default law") else "\n" + note
 
     def _phys_sim(self, attr, default=""):
         var = getattr(self, attr, None)
@@ -1788,40 +1783,51 @@ class _ModernPagesMixin:
         else:
             feed = gui_units.show("pressure",
                                   self._phys_sim("sim_pressure", "?"), "psi")
-        return " · ".join((
+        return "\n".join((
             "Gap %s mm" % self._phys_sim("sim_standoff", "?"),
             "%s kV" % self._phys_sim("sim_voltage", "?"), feed,
             "%s °C" % self._phys_sim("sim_temperature", "?")))
 
-    PHYS_INTRO = ("Open a card to see its law, edit its constants or measure "
-                  "them on your printer.")
+    #: the values whose origin is shown beside them: what a first print rides on
+    #: and what Calibrate measures
+    _PHYS_ORIGIN_KEYS = ("cts_ref", "mat_viscosity_ref",
+                         "mat_activation_energy", "noz_inner_diameter",
+                         "noz_length", "lag_amplitude", "sag_coeff")
 
-    #: the values the intro's default sentence speaks for: one per card that
-    #: shows "(default)", the numbers a stranger's first print rides on
-    _PHYS_INTRO_KEYS = ("cts_ref", "mat_viscosity_ref", "mat_activation_energy",
-                        "noz_inner_diameter", "noz_length", "lag_amplitude",
-                        "sag_coeff", "fusion_overlap")
+    _PHYS_ORIGIN_WORDS = {
+        "measured": ("Measured", "Calibrate measured this on your printer."),
+        "from preset": ("From the preset", "The value the physics preset "
+                                           "loaded with."),
+        "edited": ("Edited", "Typed here, not measured with Calibrate.")}
 
-    def _phys_intro_text(self):
-        """The Physics page's intro. While any value is still the one the app
-        ships with, it also says whose values those are (direction page §3: the
-        shipped preset is "labelled as the lab's default, measured on the lab's
-        printer, and Calibrate is where the user replaces it")."""
-        fn = getattr(self, "_cal_provenance", None)
+    def _phys_origin_mark(self, fs, row):
+        """Say beside a value where it came from (`_cal_origin`), for
+        `_PHYS_ORIGIN_KEYS` only."""
+        if fs.key.split(".", 1)[-1] not in self._PHYS_ORIGIN_KEYS:
+            return
+        lbl = gui_form.mark(ttk.Label(row.form.frame, style="Hint.TLabel"),
+                            "live")
+        # past the ↺ that an edited field shows at its right edge
+        lbl.grid(row=row.row, column=2, sticky="w",
+                 padx=(self.MARK_ROOM, gui_fonts.SP["s"]))
+        tip = gui_tips.Tooltip(lbl, "")
+        self.__dict__.setdefault("_phys_origins", {})[fs.key] = (lbl, tip)
+
+    def _refresh_phys_origins(self):
+        origin = getattr(self, "_cal_origin", None)
+        if origin is None:
+            return
         name = getattr(self, "_shipped_physics_name", lambda: "")()
-        if fn is None or not name:
-            return self.PHYS_INTRO
-        try:
-            shipped = any(fn("cal." + k) == "default"
-                          for k in self._PHYS_INTRO_KEYS)
-        except Exception:                                # noqa: BLE001
-            return self.PHYS_INTRO
-        if not shipped:
-            return self.PHYS_INTRO
-        return (self.PHYS_INTRO + " Values marked (default) are the lab's "
-                "“%s” preset, measured on the lab's own printer and needle, "
-                "so they are a starting point for yours: Calibrate measures "
-                "your printer's and replaces them." % name)
+        for key, (lbl, tip) in getattr(self, "_phys_origins", {}).items():
+            word = origin(key)
+            text, why = self._PHYS_ORIGIN_WORDS.get(word, (
+                "Default",
+                "From the “%s” preset that comes with MEWracle, measured on "
+                "the lab's own printer and needle. It is a starting point for "
+                "yours: Calibrate measures your printer's and replaces it."
+                % name))
+            lbl.configure(text=text)
+            tip.text = why
 
     def _phys_prov(self, *names):
         """" (measured)", " (default)", " (from preset)" or " (edited)": where
@@ -1862,13 +1868,13 @@ class _ModernPagesMixin:
         # "480 mm/min (default)" on this card.
         m = self._phys_mandrel_val("m_cts")
         if m:
-            text += " · mandrel %s%s" % (gui_units.show("speed", m, "mm/s"),
+            text += "\nmandrel %s%s" % (gui_units.show("speed", m, "mm/s"),
                                          self._phys_prov("m_cts"))
         return text
 
     def _summary_phys_material(self):
         name = str(self._phys_sim("sim_polymer", "")).strip()
-        return (name + " · " if name else "") + "Viscosity %s Pa·s at %s °C%s · temperature sensitivity Ea %s J/mol%s" % (
+        return (name + "\n" if name else "") + "Viscosity %s Pa·s at %s °C%s\ntemperature sensitivity Ea %s J/mol%s" % (
             self._phys_cal("mat_viscosity_ref", "?"),
             self._phys_cal("mat_temperature_ref", "?"),
             self._phys_prov("mat_viscosity_ref"),
@@ -1878,13 +1884,13 @@ class _ModernPagesMixin:
     def _summary_phys_lag(self):
         if not self._phys_sim("sim_physics_deposit", True):
             return "Off: fibers keep the commanded path"
-        return "Lag limit A %s× gap%s · climb rate b %s · angle at CTS %s°" % (
+        return "Lag limit A %s× gap%s\nclimb rate b %s\nangle at CTS %s°" % (
             self._phys_cal("lag_amplitude", "?"),
             self._phys_prov("lag_amplitude"),
             self._phys_cal("lag_saturation_exp", "?"),
             self._phys_cal("lag_angle_cts_deg", "?")) + (
-            " · your own R_cir law" if self._phys_law("rcir") else "") + (
-            " · mandrel R_ax %s mm%s" % (
+            "\nyour own circumferential lag law" if self._phys_law("rcir") else "") + (
+            "\nmandrel axial lag %s mm%s" % (
                 self._phys_short(self._phys_mandrel_val("m_lag_axial")),
                 self._phys_prov("m_lag_axial", "m_lag_circ"))
             if self._phys_mandrel_val("m_lag_axial") else "")
@@ -1892,7 +1898,7 @@ class _ModernPagesMixin:
     def _summary_phys_sag(self):
         if not self._phys_sim("sim_sag_law", True):
             return "Off: fibers stay at their commanded height"
-        return ("A 1 mm span sags %s mm · span exponent p %s" % (
+        return ("A 1 mm span sags %s mm\nspan exponent p %s" % (
             self._phys_cal("sag_coeff", "?"),
             self._phys_cal("sag_span_exp", "?")) + self._phys_prov("sag_coeff")
             + self._phys_law("sag"))
@@ -1911,7 +1917,7 @@ class _ModernPagesMixin:
         txt = "Junction sink φ %s%s" % (self._phys_cal("fusion_overlap", "?"),
                           self._phys_prov("fusion_overlap"))
         if gate and wall:
-            txt += " · straight spans φ %s%s" % (wall,
+            txt += "\nstraight spans φ %s%s" % (wall,
                                         self._phys_prov("fusion_wall_overlap"))
         return txt + self._phys_law("fusion")
 
@@ -1924,12 +1930,45 @@ class _ModernPagesMixin:
         return ("Drawn where the print is below CTS"
                 if self._phys_sim("sim_coil_wave", False) else "Off")
 
-    def _summary_phys_advanced(self):
-        # ζ is gone from this card (see _PHYS_RETIRED), so the summary cannot
-        # report it: a tile saying "ζ 1.0" advertises a knob that is not there
-        # and does not reach geometry.
-        return "Per-layer lag re-registration %s" % (
-            "on" if self._phys_sim("sim_mandrel_per_layer", False) else "off")
+    # -- the few characters each section shows in the list -------------------- #
+    def _phys_values(self):
+        """{section: value}: what the page assumes, readable without opening
+        anything. A section switched off says Off by itself (SectionRow)."""
+        cal, sim = self._phys_cal, self._phys_sim
+        own = lambda key, text: "own law" if self._phys_law(key) else text
+        mode = self._feed_mode()
+        feed = ("rate %s" % cal("feed_setting", "?") if mode == "speed"
+                else gui_units.show("fiber_d", sim("sim_fiber_d", "?"), "mm")
+                if mode == "e"
+                else gui_units.show("pressure", sim("sim_pressure", "?"),
+                                    "psi"))
+        out = {"process": "%s kV, %s, %s °C" % (
+            sim("sim_voltage", "?"), feed, sim("sim_temperature", "?"))}
+        out["material"] = str(sim("sim_polymer", "")).strip() or (
+            "%s Pa·s" % cal("mat_viscosity_ref", "?", 3))
+        cts, cunit = cal("cts_ref", "?", 12), "mm/s"
+        if self._txt(self.s_collector, "plate") == "mandrel" \
+                if hasattr(self, "s_collector") else False:
+            cts = self._phys_mandrel_val("m_cts") or cts
+        out["cts"] = own("cts", gui_units.show("speed", cts, cunit))
+        out["lag"] = own("rcir", "%s × gap" % cal("lag_amplitude", "?", 3))
+        out["sag"] = own("sag", "%s mm at 1 mm" % cal("sag_coeff", "?", 3))
+        out["fusion"] = own("fusion", "φ = %s" % cal("fusion_overlap", "?", 3))
+        out["visual"] = "On" if sim("sim_coil_wave", False) else "Off"
+        st = None
+        try:
+            if not sim("sim_diam_override", False):
+                st = self._jet_for_scaffold_speed(
+                    self.scaf_vars[0]["speed"].get())
+        except Exception:  # noqa: BLE001 -- scaffolds not built yet
+            st = None
+        out["diameter"] = (own("diameter", own("flow", gui_units.show(
+            "fiber_d", "%.4g" % st.fiber_diameter, "mm"))) if st is not None
+            else "")
+        d = getattr(self, "_ft_target_d", lambda: None)()
+        out["target"] = (gui_units.show("fiber_d", "%.4g" % d, "mm")
+                         if d else "")
+        return out
 
     def _summary_phys_presets(self):
         # counted off the table, the same way _summary_presets counts the
@@ -1970,22 +2009,24 @@ class _ModernPagesMixin:
                     ("target", getattr(self, "_summary_phys_target",
                                        lambda: "")),
                     ("visual", self._summary_phys_visual),
-                    ("advanced", self._summary_phys_advanced),
                     ("presets", self._summary_phys_presets)):
                 card = g.card(key)
                 if card is None:
                     continue
                 try:
+                    # the whole account, one fact a line, is the row's tooltip
                     card.set_summary(fn())
                 except Exception:  # noqa: BLE001
                     # a cosmetic line must never take the page down
                     card.set_summary("")
-            lbl = getattr(self, "_phys_intro_label", None)
-            if lbl is not None:
-                try:
-                    lbl.configure(text=self._phys_intro_text())
-                except Exception:  # noqa: BLE001
-                    pass
+            try:
+                for key, text in self._phys_values().items():
+                    card = g.card(key)
+                    if card is not None:
+                        card.set_value(text)
+                self._refresh_phys_origins()
+            except Exception:  # noqa: BLE001
+                pass
 
         try:
             self.root.after_idle(_run)
@@ -2047,7 +2088,7 @@ class _ModernPagesMixin:
                 except Exception:  # noqa: BLE001
                     pass
         else:
-            self.status.set("Open Calibrate to measure these values.")
+            self.status.set("")
 
     # -- preset-load re-sync ------------------------------------------------ #
     # ------------------------------------------------------------------ #
@@ -2072,14 +2113,9 @@ class _ModernPagesMixin:
                             "mandrel": (True, "mandrel")}
 
     def _build_machine_grid(self, mbody):
-        """Lay the Machine page out as a ModuleGrid: Instructions, Machine,
-        Calibrate, Collector, G-code, Presets.
-
-        A FIRST-TIMER'S PAGE. Each card answers one question in the order you
-        set a printer up -- what the printer is made of, where its key points
-        are, what is mounted and where zero is -- and the Instructions tile
-        walks those steps with a status per item from `machine_setup`, the one
-        source the tile summaries and the per-row chips also read.
+        """Lay the Printer page out as a section list (`gui_sections`), ordered by
+        `set_groups` at the end. The checklist, the list's values and the tooltips
+        all read `machine_setup`.
 
         Called before the Scaffold designer exists, so the mode toggle and the
         mode sync wait for `_finish_machine_page`; the collector registrations
@@ -2095,18 +2131,19 @@ class _ModernPagesMixin:
         self._setup_factory = {k: getattr(self, a).get()
                                for k, a in self._SETUP_VARS.items()
                                if hasattr(self, a)}
+        # row 0: the preset bar, added at the end with its store
         self._machine_mode_head = ttk.Frame(mbody)
-        self._machine_mode_head.grid(row=2, column=0, sticky="w",
-                                     pady=(0, gui_fonts.GAP_HEADER))
-        grid = gui_widgets.ModuleGrid(mbody, columns=2)
-        grid.grid(row=3, column=0, sticky="nsew")
-        mbody.rowconfigure(3, weight=1)
+        self._machine_mode_head.grid(row=1, column=0, sticky="w",
+                                     pady=(0, gui_fonts.SP["l"]))
+        grid = gui_sections.SectionNav(mbody)
+        grid.grid(row=2, column=0, sticky="nsew")
+        mbody.rowconfigure(2, weight=1)
         self._machine_grid = grid
         # the toggle, not `_sync_rotary_enable`, grids the kind-dependent rows
         self._rotary_rows_by_mode = True
         reg = self._collector_register
         words = self._collector_text
-        self._setup_items = {}       # item key -> its Instructions StatusChip
+        self._setup_items = {}       # item key -> its status label
         self._setup_focus = {}       # item key -> widget that takes focus
         gap = gui_fonts.SP["s"]
 
@@ -2136,24 +2173,23 @@ class _ModernPagesMixin:
             for w in row.widgets:
                 reg(w, mode)
 
-        # --- Instructions ------------------------------------------------- #
-        setup = grid.add("setup", "Instructions", info=(
-            "Five steps to set up your printer for the mode chosen above. Each "
-            "step shows what is done and what is left. Go opens the card for "
-            "that step, and each item opens it at that item's row.\n\n"
-            "✓ Done   ✗ Missing   ! Auto-detected   ? Default values   "
-            "– Waiting on an earlier step   ○ Optional"))
+        # --- Checklist ---------------------------------------------------- #
+        setup = grid.add("setup", "Checklist", info=(
+            "Everything that describes your printer for the collector chosen "
+            "above, and whether it is set. Click a name to go to it."))
         self._setup_body = gui_form.exempt(
             ttk.Frame(setup.body),
             "the setup checklist: step statuses, not parameter rows")
+        self._setup_body._finder_skip = True      # names, not the settings
         self._setup_body.grid(row=0, column=0, sticky="w")
         self._setup_sig = None
 
         # --- 1 Machine ----------------------------------------------------- #
         mach = grid.add("machine", "Printer model", info=(
-            "Step 3: what your printer is made of. Load one STL per part and "
+            "What your printer is made of. Load one STL per part and "
             "choose how it moves, so the 3D simulation moves like your "
-            "printer. Optional on a plate: a first print does not need it.\n\n"
+            "printer. Only the simulation uses it: the g-code is the same "
+            "without it.\n\n"
             "4-axis: the mandrel holder goes in the bed slot."))
         f = host(mach, stretch=True)
         # TRAVEL RANGES ARE NOT ON THIS PAGE. Their rows are built into a frame
@@ -2174,30 +2210,35 @@ class _ModernPagesMixin:
         self._setup_focus["kinematics"] = self._machine_kin_combo
         # No holder hint row: the bed slot's label and tooltip follow the mode
         # (`_sync_collector_words`), and say where the holder goes.
-        reg(self._build_rotary_mount_fields(f, 17, pad), "mandrel")
+        # --- Motion and limits --------------------------------------------- #
+        # What the axes are called and can do. Not part of Printer model: a
+        # mandrel's first print needs its rotary letter, not the STLs.
+        lim = grid.add("limits", "Motion and limits", info=(
+            "What your printer's axes can do. The limits are facts about the "
+            "printer, so they are saved in its preset."))
+        f = host(lim)
+        mount = self._build_rotary_mount_fields(f, 0, pad)
+        mount.grid_configure(pady=(0, gui_fonts.SP["l"]))
+        reg(mount, "mandrel")
         self._setup_focus["letter"] = self._rotary_letter_entry
-        # the firmware dialect, row 19: a rig fact like the kinematics above,
-        # so it rides the machine preset. The G-code page's documents start
-        # in it.
-        # the ACCELERATION LIMITS, row 21 on (the flavor takes 19-20): the
-        # machine's own, so they sit with the rest of what it is made of and
-        # ride the machine preset
+        # PROCESS LIMITS: the pressure, print speed and melt temperature this rig
+        # can hold. Fiber target judges against them
+        # (gui_fiber_target._ft_range_vars).
+        if hasattr(self, "_build_machine_process_limits"):
+            pl, _F = gui_form.framed(f, 1)
+            self._build_machine_process_limits(pl, 0)
+        # ACCELERATION LIMITS ride the machine preset too
         # (`gui_sim._machine_motion_keys`). Built before the Physics page, which
-        # `gui_sim._lag_on` allows for. Rotary accel means a mandrel's A axis,
-        # so its row shows on 4 axis only.
-        self._build_machine_motion_limits(f, 21, pad)
+        # `gui_sim._lag_on` allows for. Rotary accel is a mandrel's A axis, so its
+        # row shows on 4 axis only.
+        al, _F = gui_form.framed(f, 3)
+        self._build_machine_motion_limits(al, 1, pad)
         if getattr(self, "_rotary_accel_row", None) is not None:
             reg_row(self._rotary_accel_row, "mandrel")
-        # the PROCESS LIMITS, row 30 on: the pressure, print speed and melt
-        # temperature this rig can hold. Fiber target judges "out of reach"
-        # against them (gui_fiber_target._ft_range_vars); they ride the
-        # machine preset like the acceleration limits above.
-        if hasattr(self, "_build_machine_process_limits"):
-            self._build_machine_process_limits(f, 30)
 
         # --- 2 Calibrate --------------------------------------------------- #
-        cal = grid.add("calibrate", "Calibrate", info=(
-            "Step 4: where the key points are on your printer's STLs. Each one "
+        cal = grid.add("calibrate", "Alignment", info=(
+            "Where the key points are on your printer's STLs. Each one "
             "is picked in a 3D window on the part it belongs to.\n\n"
             "The nozzle and a flat bed's top face are found automatically; "
             "pick them only if the simulation looks wrong. A mandrel axis "
@@ -2205,15 +2246,17 @@ class _ModernPagesMixin:
         f = host(cal)
         # ONE FORM for every point, so the columns line up down the card and
         # nothing opens or closes to shift them: label | Pick in 3D… | its
-        # coordinates in the tail column, each "X (mm):" + entry. The
+        # coordinates in the tail column, each "X:" + entry (the unit is on
+        # the row, so the row fits a narrow window). The
         # coordinates are always shown; a pick writes the same vars, so the
         # entries fill in when the 3D window closes.
         C = gui_form.Form(f)
 
         def point_row(r, label, command, info, fields=(), mode=None):
-            row = C.button(label, "Pick in 3D…", command, info, row=r)
+            row = C.button(label + (" (mm)" if fields else ""),
+                           "Pick in 3D…", command, info, row=r)
             for text, var in fields:
-                row.add_entry(text, var, info, unit="mm", width="coord")
+                row.add_entry(text, var, info, width="coord")
             if mode is not None:
                 reg_row(row, mode)
             return row
@@ -2230,15 +2273,15 @@ class _ModernPagesMixin:
 
         bed = point_row(
             1, "Bed top face", self._calibrate_bed, "",
-            (("Top Z", self.bed_datum_z), ("Corner X", self.bed_corner_x),
-             ("Corner Y", self.bed_corner_y)), mode=("plate", "mandrel"))
+            (("X", self.bed_corner_x), ("Y", self.bed_corner_y),
+             ("Z", self.bed_datum_z)), mode=("plate", "mandrel"))
         # its tooltip text follows the mode; `_render_setup_statuses` writes it
         for w in [bed.label, bed.field] + list(bed.sublabels):
             bed._tip(w, " ")
         self._cal_bed_info = bed
         # the three datum labels are renamed with the mode (`_BED_DATUM_WORDS`)
         self._bed_datum_field_labels = list(bed.sublabels)
-        words(bed.label, "Bed top face:", "Mandrel axis:")
+        words(bed.label, "Bed top face (mm):", "Mandrel axis (mm):")
         self._setup_focus["bed_face"] = self._setup_focus["mandrel_axis"] = \
             bed.field
         nudge = C.entry("Bed height fine-tune", self.machine_bed_nudge,
@@ -2249,7 +2292,7 @@ class _ModernPagesMixin:
 
         # --- 3 Collector --------------------------------------------------- #
         coll = grid.add("collector", "Collector", info=(
-            "Step 1: what is mounted for this print, where it sits, and where "
+            "What is mounted for this print, where it sits, and where "
             "g-code zero is.\n\n"
             "The mandrel's diameter is part of the design, so it is on the "
             "Scaffold designer."))
@@ -2280,8 +2323,10 @@ class _ModernPagesMixin:
         so = self._build_bed_offset_row(ow, 0, pad)
         self._setup_focus["position"] = first_input(so)
 
-        _hw, H = gui_form.framed(f, 2)
+        hw, H = gui_form.framed(f, 2)
         H.section("G-code zero", first=False)
+        # curved: one row, which names itself
+        reg(hw, ("plate", "mandrel"))
         of = ttk.Frame(f)
         of.grid(row=3, column=0, sticky="w")
         self._build_origin_fields(of, pad, export_z=False, intro=False)
@@ -2292,11 +2337,21 @@ class _ModernPagesMixin:
 
         # --- 4 G-code ------------------------------------------------------ #
         code = grid.add("gcode", "G-code", info=(
-            "Step 2: which firmware reads the file (the g-code flavor), and "
-            "the commands your printer runs at the start and end of each "
-            "print."))
+            "How the file is written for your printer. The flavor is the "
+            "firmware it runs: a home-built printer is most often Klipper or "
+            "Marlin. Leave the options as they are unless your controller "
+            "asks for something else."))
+        blocks = grid.add("blocks", "G-code header and footer", info=(
+            "The header is the commands every file starts with, and the footer "
+            "the ones it ends with. "
+            "Write [[name]] where a value from the print goes."))
+        rules = grid.add("scripts", "Automatic commands", info=(
+            "Scripts that run on every print, each at the place it says. They "
+            "are the scripts in My library with Run automatically ticked. In "
+            "Design they show as locked rows in the tree."))
         self._setup_focus["gcode_flavor"] = self._build_machine_gcode_fields(
-            host(code, stretch=True))
+            host(code, stretch=True), host(blocks, stretch=True),
+            host(rules, stretch=True))
         self._setup_focus["gcode_blocks"] = self._machine_start_text
         self._setup_focus["gcode_rules"] = self._machine_rules_library
 
@@ -2319,7 +2374,7 @@ class _ModernPagesMixin:
 
         # --- 5 Presets ----------------------------------------------------- #
         pre = grid.add("presets", "Presets", wide=True, info=(
-            "Step 5: save this page as a named printer preset and reload it any "
+            "Save this page as a named printer preset and reload it any "
             "time, independent of the scaffold and physics presets. Set it as "
             "the default for a plate, a mandrel or both: the plate default "
             "loads when the app starts, the mandrel default when you switch "
@@ -2329,11 +2384,16 @@ class _ModernPagesMixin:
         if tree is not None:
             gui_widgets.scroll_guard(tree)
 
-        # REQUIRED BEFORE OPTIONAL. Built in the order above (the collector
-        # card reads widgets the model card made), drawn in the order a first
-        # print needs them: the numbers are machine_setup.STEP_NO's.
-        grid.reorder(("setup", "collector", "gcode", "feed", "machine",
-                      "calibrate", "presets"))
+        # What a print needs, then what only the simulation needs. Not the build
+        # order: the collector section reads widgets the model section made.
+        grid.set_groups((
+            ("Printer", ("collector", "gcode", "blocks", "scripts", "feed",
+                         "limits")),
+            ("3D model for the simulation", ("machine", "calibrate")),
+            ("", ("setup", "presets"))))
+        gui_sections.PresetBar(mbody, self, "machine", "Printer preset").grid(
+            row=0, column=0, sticky="w", pady=(0, gui_fonts.SP["m"]))
+        grid.open("collector")
         self._rotary_sections_built = True
         self._toggle_plate_shape()
 
@@ -2348,7 +2408,7 @@ class _ModernPagesMixin:
             head,
             options=(("plate", "Plate (3-axis)"), ("mandrel", "Mandrel (4-axis)")),
             variable=self.s_collector,
-            command=self._collector_mode_chosen)
+            command=self._collector_mode_chosen, repeat=False)
         # The bar reads "3 axis / 4 axis" with no caption in front of
         # it, so nothing in the widget tree says what it is called; the Ctrl+F
         # finder needs a name for it. A searchable name only -- no new text is
@@ -2357,19 +2417,19 @@ class _ModernPagesMixin:
         self._machine_collector_bar.pack(side="left")
         dot = gui_tips.info_dot(
             head,
-            "The same toggle as the Scaffold designer's, and the same setting: "
-            "switching it on either page switches both, and loads that mode's "
-            "default printer and scaffold presets.\n\n"
+            "The same setting as the Design page's collector switch. Changing "
+            "it on either page changes both, and loads that mode's default "
+            "printer and scaffold presets.\n\n"
             "It also says whether a rotary stage is installed. 3-axis "
             "describes the printer without one, so a four-axis printer "
             "printing flat is described as a 3-axis printer. 4-axis declares "
             "one rotary joint.",
             title="Collector")
         gui_form.mark(dot, "intro").pack(side="left",
-                                         padx=(gui_fonts.SP["s"], 0))
-        # What the last click loaded, beside the switch that loaded it: the
-        # status line alone was missed, so a switch read as a silent swap
-        # of the printer settings (vireo, item 1)
+                                         padx=(gui_fonts.SP["xl"], 0))
+        # (the gap is the undo arrow's: gui_revert places it after the switch)
+        # What the last click loaded, beside the switch that loaded it: a switch
+        # also swaps the printer settings, and the status line alone is easy to miss
         self._collector_loaded_note = tk.StringVar(value="")
         self._collector_loaded_label = ttk.Label(
             head, textvariable=self._collector_loaded_note, style="Hint.TLabel")
@@ -2406,6 +2466,9 @@ class _ModernPagesMixin:
             self._refresh_machine_summaries()
 
     # -- the setup checklist (machine_setup) ------------------------------- #
+    _CHECK_HEADS = {True: "Needed to print",
+                    False: "Only for the 3D simulation"}
+
     #: persist key -> the var attribute `machine_setup` reads it from
     _SETUP_VARS = {
         "machine.x_stl": "machine_x_stl", "machine.z_stl": "machine_z_stl",
@@ -2475,7 +2538,7 @@ class _ModernPagesMixin:
         self._setup_example = snap
 
     def _setup_go(self, card, item_key=None):
-        """Open `card` and put the keyboard on the item's row -- the Instructions
+        """Open `card` and put the keyboard on the item's row -- the checklist
         tile's Go and item buttons. Focus is deferred one idle pass so it lands
         after the grid has swapped the detail pane in."""
         g = self._machine_grid
@@ -2495,8 +2558,24 @@ class _ModernPagesMixin:
             _focus()
 
     def _render_setup_statuses(self, steps):
-        """The card side of the checklist. Cards show no status, so all that
-        follows the mode here is the Calibrate card's bed-face info text."""
+        """The section side of the checklist: what each point with no typed
+        coordinates was picked at, and the bed-face row's tooltip."""
+        import machine_setup as ms
+        items = {i.key: i for st in steps for i in st.items}
+        for key, var in (("seat", self.rotary_seat),
+                         ("zero_pick", self.rotary_home),
+                         ("joint1_axis", self.rotary1_pivot),
+                         ("joint2_axis", self.rotary2_pivot)):
+            lbl = getattr(self, "_pick_readouts", {}).get(key)
+            if lbl is None:
+                continue
+            at = self._parse_pivot(self._txt(var))
+            item = items.get(key)
+            lbl.configure(
+                text=("X %.3f, Y %.3f, Z %.3f mm" % (at[1], at[2], at[0])
+                      if at else ms.WORD.get(item.state, "") if item else ""),
+                style=("Warn.TLabel" if item and not at
+                       and item.state == ms.MISSING else "Hint.TLabel"))
         mode = self._txt(self.s_collector, "plate")
         info = getattr(self, "_cal_bed_info", None)
         if info is not None:
@@ -2514,13 +2593,12 @@ class _ModernPagesMixin:
                     "wrong place.")
 
     def _render_setup_tile(self, steps):
-        """Rebuild the Instructions body only when a status actually changed."""
+        """Redraw the checklist, a line per item, only when a status changed."""
         import machine_setup as ms
-        mode = self._txt(self.s_collector, "plate")
-        example = bool(getattr(self, "_setup_example", None))
-        sig = (mode, example, tuple((st.key, st.state,
-                            tuple((i.key, i.state) for i in st.items))
-                           for st in steps))
+        preset = self._setup_preset_line()
+        sig = (preset, bool(getattr(self, "_setup_example", None)),
+               tuple((st.key, tuple((i.key, i.label, i.state)
+                                    for i in st.items)) for st in steps))
         if sig == self._setup_sig:
             return
         self._setup_sig = sig
@@ -2528,94 +2606,120 @@ class _ModernPagesMixin:
         for w in body.winfo_children():
             w.destroy()
         self._setup_items = {}
-        name = {"plate": "3-axis", "mandrel": "4-axis"}.get(mode, "3-axis")
-        s, gap = gui_fonts.SP["s"], gui_fonts.SP["l"]
-        head = ttk.Frame(body)
-        head.grid(row=0, column=0, sticky="w")
-        ttk.Label(head, text="Set up your %s printer" % name,
-                  style="Section.TLabel").grid(row=0, column=0, columnspan=3,
-                                               sticky="w")
-        if example:
-            # the example's values are not the user's: say so above the list
-            ttk.Label(head, style="Hint.TLabel", wraplength=480,
-                      justify="left",
-                      text="These values come from the example printer "
-                           "preset that ships with the app. Each one shows ? "
-                           "until you change it to match your printer.").grid(
-                row=3, column=0, columnspan=3, sticky="w", pady=(s, 0))
-        # the key: what each symbol means, three to a row so it fits a
-        # single-width card
-        for i, (state, word) in enumerate((
-                (ms.DONE, "Done"), (ms.MISSING, "Missing"),
-                (ms.AUTO, "Auto-detected"), (ms.DEFAULT, "Default values"),
-                (ms.WAITING, "Waiting on an earlier step"),
-                (ms.OPTIONAL, "Optional"))):
-            c = gui_widgets.StatusChip(head)
-            c.set(state, label=word)
-            c.grid(row=1 + i // 3, column=i % 3, sticky="w", padx=(0, gap))
-        # THE LIST is its own grid, so the key's width cannot widen the
-        # number column:  0 step number | 1 title, what it needs, items | 2 Go
-        # A step has no status of its own; its items carry it.
-        lst = ttk.Frame(body)
-        lst.grid(row=1, column=0, sticky="w", pady=(s, 0))
-        rotary = mode != "plate"
-        notes = {
-            "machine": ("Required: the rotary axis letter. The STLs are "
-                        "optional: only needed to see your printer in the "
-                        "simulation." if rotary else "Optional: only needed "
-                        "to see your printer in the simulation."),
-            "calibrate": ("Optional: only needed to see your printer in the "
-                          "simulation. Once a holder STL is loaded, pick its "
-                          "mandrel axis." if rotary else "Optional: only "
-                          "needed to see your printer in the simulation."),
-            "collector": "Required: what is mounted, and where G-code zero is.",
-            "gcode": "Required: the g-code flavor your printer's firmware "
-                     "reads, and what runs at the start and end of a print.",
-            # not "Optional": a setup that is not saved is gone at the next
-            # start; saving never changes the default, Set as default does
-            "save": "To keep it: save it under Presets, then Set as default "
-                    "so it loads at every start.",
-        }
+        s, m = gui_fonts.SP["s"], gui_fonts.SP["m"]
         r = 0
-        for st in steps:
-            top = (gui_fonts.SP["m"], 0)
-            ttk.Label(lst, text=str(st.number), style="Section.TLabel").grid(
-                row=r, column=0, sticky="w", pady=top, padx=(0, s))
-            ttk.Label(lst, text=st.title, style="Section.TLabel").grid(
-                row=r, column=1, sticky="w", pady=top, padx=(0, gap))
-            ttk.Button(lst, text="Go →",
-                       command=lambda cd=st.card: self._setup_go(cd)).grid(
-                row=r, column=2, sticky="w", pady=top)
+        if getattr(self, "_setup_example", None):
+            # the example's values are not the user's: say so above the list
+            ttk.Label(body, style="Hint.TLabel", wraplength=520,
+                      justify="left",
+                      text="These values describe the example printer that "
+                           "comes with MEWracle. Change each one to match "
+                           "yours.").grid(
+                row=r, column=0, columnspan=3, sticky="w", pady=(0, m))
             r += 1
-            note = notes.get(st.key, "")
-            if note:
-                ttk.Label(lst, style="Hint.TLabel", text=note).grid(
-                    row=r, column=1, columnspan=2, sticky="w", pady=(0, 2))
+        last = None
+        for st in steps:
+            if st.for_print != last:
+                ttk.Label(body, text=self._CHECK_HEADS[st.for_print],
+                          style="Section.TLabel").grid(
+                    row=r, column=0, columnspan=3, sticky="w",
+                    pady=(0 if last is None else gui_fonts.SP["l"], s))
+                last = st.for_print
                 r += 1
-            for it in st.items:
-                c = gui_widgets.StatusChip(
-                    lst, title=it.label, font="MewBody",
-                    command=lambda cd=it.card, k=it.key: self._setup_go(cd, k))
-                c.set(it.state, it.tip, label=it.label)
-                c.grid(row=r, column=1, sticky="w", padx=(gui_fonts.INDENT, gap),
-                       pady=1)
-                self._setup_items[it.key] = c
+            for n, it in enumerate(st.items):
+                if n == 0:
+                    ttk.Label(body, text=st.title, style="Hint.TLabel").grid(
+                        row=r, column=0, sticky="w", padx=(0, 2 * m))
+                go = lambda _e=None, cd=it.card, k=it.key: \
+                    self._setup_go(cd, k)
+                name = ttk.Button(body, text=it.label, style="Link.TButton",
+                                  command=go)
+                name.grid(row=r, column=1, sticky="w", padx=(0, 2 * m))
+                word = ttk.Label(
+                    body, text=ms.WORD[it.state],
+                    style=("Warn.TLabel" if it.state == ms.MISSING
+                           else "Hint.TLabel"))
+                word.grid(row=r, column=2, sticky="w")
+                if it.tip:
+                    gui_tips.add_tip(word, it.tip)
+                self._setup_items[it.key] = word
                 r += 1
+        # a setup that is not saved is gone at the next start
+        ttk.Label(body, text="Preset", style="Section.TLabel").grid(
+            row=r, column=0, columnspan=3, sticky="w",
+            pady=(gui_fonts.SP["l"], s))
+        ttk.Label(body, text=preset, style="Hint.TLabel", wraplength=520,
+                  justify="left").grid(row=r + 1, column=0, columnspan=3,
+                                       sticky="w")
+
+    def _setup_preset_line(self):
+        """Whether this printer comes back at the next start."""
+        name = self._preset_current("machine")
+        if not name:
+            return "Not saved as a preset. Use Save as… to keep this printer."
+        if self._preset_edited_keys("machine"):
+            return "“%s” has changes that are not saved." % name
+        if self._is_startup_default("machine", name):
+            return "“%s” is saved and loads when MEWracle starts." % name
+        return ("“%s” is saved. To load it at every start, use Set as default "
+                "in Presets." % name)
 
     def _summary_machine_feed(self):
         """The Material delivery tile: the mode, the print's number for it,
         and on a filament printer the filament."""
         mode = self._feed_mode()
         if mode == "pressure":
-            return "Pressure · " + gui_units.show(
+            return "Pressure: " + gui_units.show(
                 "pressure", self._phys_sim("sim_pressure", "?"), "psi")
         fil = "filament %s mm" % self._phys_cal("filament_diameter", "?")
         fd = gui_units.show("fiber_d", self._phys_sim("sim_fiber_d", "?"),
                             "mm")
         if mode == "e":
-            return "Per line (E) · fiber %s · %s" % (fd, fil)
-        return "Filament rate · Feeder rate %s · %s" % (
-            self._phys_cal("feed_setting", "?"), fil)
+            return "Per line (E)\nFiber %s\n%s" % (fd, fil.capitalize())
+        return "Feeder rate %s\n%s" % (
+            self._phys_cal("feed_setting", "?"), fil.capitalize())
+
+    def _machine_values(self, steps):
+        """{section: (value, warn)} for the list, such as the firmware or how
+        many settings are not set."""
+        import machine_setup as ms
+        mode = self._txt(self.s_collector, "plate")
+        num = lambda var: self._phys_num(self._txt(var, "?"))
+        out = {}
+        if mode == "plate":
+            out["collector"] = (
+                "%s mm round" % num(self.plate_diameter)
+                if self._txt(self.plate_shape).lower().startswith("circ")
+                else "%s × %s mm" % (num(self.plate_x), num(self.plate_y)))
+        elif mode == "mandrel":
+            d = self._txt(getattr(self, "m_diameter", None))
+            out["collector"] = "%s mm mandrel" % self._phys_num(d) if d else ""
+        else:
+            # "Dome — convex cap": the list has room for the name
+            out["collector"] = self._txt(
+                getattr(self, "sf_shape", None)).split(" ")[0]
+        out["gcode"] = self._txt(self.gcode_flavor)
+        if self.machine_omit_blocks.get():
+            out["blocks"] = "Left out"
+        n = len(getattr(self, "_automatic_names", None) or ())
+        out["scripts"] = str(n) if n else "None"
+        feed = self._feed_mode()
+        out["feed"] = {"pressure": "Pressure", "speed": "Filament rate",
+                       "e": "Per line (E)"}.get(feed, "")
+        parts = sum(1 for v in (self.machine_x_stl, self.machine_y_stl,
+                                self.machine_z_stl, self.machine_static_stl)
+                    if self._txt(v))
+        out["machine"] = ("No STL files"
+                          if not parts else "%d STL file%s"
+                          % (parts, "" if parts == 1 else "s"))
+        out = {k: (v, False) for k, v in out.items()}
+        for key in ("collector", "gcode", "blocks", "scripts", "limits", "machine", "calibrate"):
+            n = len(ms.not_set(steps, key))
+            if n:
+                out[key] = ("%d not set" % n, True)
+        n = len(ms.not_set(steps))
+        out["setup"] = ("%d not set" % n, True) if n else ("", False)
+        return out
 
     def _summary_machine_presets(self):
         try:
@@ -2626,8 +2730,8 @@ class _ModernPagesMixin:
 
     def _refresh_machine_summaries(self, *_a):
         """Coalesced like `_refresh_module_summaries`: a preset load writes
-        dozens of these vars. One `setup_steps` answer feeds the tiles, the
-        row chips and the Instructions checklist."""
+        dozens of these vars. One `setup_steps` answer feeds the list and
+        the checklist."""
         if getattr(self, "_msumm_pending", False):
             return
         if getattr(self, "_machine_grid", None) is None:
@@ -2642,21 +2746,17 @@ class _ModernPagesMixin:
                 steps = self._setup_steps()
             except Exception:  # noqa: BLE001
                 return
-            # on a plate the printer model is only for the simulation, so
-            # its two cards say "Optional" before a newcomer opens them
-            flat = self._txt(self.s_collector, "plate") == "plate"
-            summaries = {"setup": ms.next_action(steps),
-                         "machine": ms.card_summary(steps, "machine", flat),
-                         "calibrate": ms.card_summary(steps, "calibrate",
-                                                      True),
-                         "collector": ms.card_summary(steps, "collector"),
-                         "gcode": ms.card_summary(steps, "gcode"),
+            values = self._machine_values(steps)
+            left = ms.not_set(steps)
+            summaries = {"setup": ("Not set: " + ", ".join(left) if left
+                                   else ""),
                          "feed": self._summary_machine_feed(),
                          "presets": self._summary_machine_presets()}
-            for key, text in summaries.items():
+            for key in g.keys():
                 card = g.card(key)
-                if card is not None:
-                    card.set_summary(text)
+                card.set_summary(summaries.get(
+                    key, ms.card_summary(steps, key)))
+                card.set_value(*values.get(key, ("", False)))
             for fn in (self._render_setup_statuses, self._render_setup_tile):
                 try:
                     fn(steps)
@@ -2669,7 +2769,8 @@ class _ModernPagesMixin:
             _run()
 
     def _install_machine_summary_traces(self):
-        for attr in ("s_collector",) + tuple(self._SETUP_VARS.values()):
+        for attr in ("s_collector", "sf_shape") + tuple(
+                self._SETUP_VARS.values()):
             var = getattr(self, attr, None)
             if var is None:
                 continue
@@ -2678,7 +2779,7 @@ class _ModernPagesMixin:
             except (AttributeError, tk.TclError):
                 pass
         # the Material delivery tile reads the feed keys and the print's number
-        for name in ("sim_pressure", "sim_fiber_d"):
+        for name in ("sim_pressure", "sim_fiber_d", "machine_omit_blocks"):
             var = getattr(self, name, None)
             if var is not None:
                 var.trace_add("write", self._refresh_machine_summaries)

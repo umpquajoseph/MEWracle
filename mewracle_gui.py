@@ -201,6 +201,8 @@ from gui_embed import _EmbedMixin
 from gui_preview import _PreviewMixin
 from gui_pages import _ModernPagesMixin
 from gui_home import _HomeMixin
+from gui_recent import _RecentMixin
+from gui_help import _HelpMixin
 from gui_modern_theme import _ModernThemeMixin
 from gui_sweeps import _SweepsMixin
 from gui_machine_link import _MachineLinkMixin
@@ -246,8 +248,12 @@ import gui_units
 # `_refuse` and the viewer's events (its own snaps) first, and calls the
 # feed's after. It starts nothing unless `agent_start` is called (main()
 # below, or agent/mewracle_hidden.py). _CatalogMixin (gui_catalog, the
-# names both use) only reads.
-class ModernApp(_AgentMixin, _FeedMixin, _CatalogMixin, _FinderMixin, _LegacyMixin, _EmbedMixin, _GcodeCalibrateMixin,
+# names both use) only reads. _RecentMixin (Home's recent work) hears loads,
+# saves and pictures the G-code layers define, so it comes before them all;
+# _HelpMixin adds F1 to the shell's keys, so it comes before _ShellMixin.
+class ModernApp(_AgentMixin, _FeedMixin, _CatalogMixin, _FinderMixin,
+                _RecentMixin, _HelpMixin, _LegacyMixin, _EmbedMixin,
+                _GcodeCalibrateMixin,
                 _GcodeTutorialMixin, _GcodeSubsectionMixin, _GcodeTwoDesignsMixin,
                 _GcodeViewMixin, _GcodeJetMixin, _GcodeCollectorMixin,
                 _GcodePanelsMixin,

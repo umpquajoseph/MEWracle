@@ -152,7 +152,7 @@ CHAINS = {
 #: `mew_frame.CylinderFrame` reads back, so it is the only one exercised; B and C
 #: cost nothing to allow and stop a second collector orientation needing a schema
 #: change. A word OUTSIDE this table is legal only when the profile also names
-#: the linear axis it turns about: Terranova 2024's five-axis files use `U` and
+#: the linear axis it turns about: [S66]'s five-axis files use `U` and
 #: `V`, which ISO reserves for secondary LINEAR axes, so there is no mapping to
 #: infer -- but refusing the word outright is the schema change this table exists
 #: to avoid. No axis and an unknown word still raises.
@@ -202,13 +202,12 @@ class RotaryAxis:
     share a CAD frame.
 
     THE COLLECTOR'S ORIGIN SITS AT `rotaries[0].pivot`. The collector-carrying
-    joint's axis passes through the collector's own origin -- that is the
-    "mounted concentric with the spin axis" statement the Machine page used to
-    DISCLOSE as an assumption, made structural instead. So the pivots the
+    joint's axis passes through the collector's own origin: mounted concentric
+    with the spin axis. So the pivots the
     KINEMATICS want (`rotary_transform`, `collector_rotations`) are these ones
     taken RELATIVE to joint 0's: joint 0's comes out identically zero, and the
-    joint under it carries the real axis-to-axis offset, which is the trunnion
-    number the page used to disclose as the second assumption. Every shipped
+    joint under it carries the real axis-to-axis offset, the trunnion
+    number. Every shipped
     single-joint rig has no pivot at all, so relative and absolute agree there
     and nothing moves. `_relative_pivots` is the one place the rule lives.
 
@@ -224,11 +223,9 @@ class RotaryAxis:
     one number, which is how they drift apart. `word_from_angle` /
     `angle_from_word` are the only two places it is ever applied.
 
-    **NO VALUE IS ESTABLISHED FOR ANY REAL RIG, AND 90 IS NOT ONE.** This field
-    was added after reading Terranova 2024's six supplied five-axis files, whose
-    tilt word `U` opens at 90 in every one -- and the first version of this
-    docstring called that "their tilt reading 90 where the table is flat", which
-    the files do not say. `U` sweeps (69.28-110.63 in `Fig3D_Wavy.g`,
+    **NO VALUE IS ESTABLISHED FOR ANY REAL RIG, AND 90 IS NOT ONE.** [S66]'s six
+    supplied five-axis files open their tilt word `U` at 90, but `U` sweeps
+    (69.28-110.63 in `Fig3D_Wavy.g`,
     0.72-145.00 in `Fig5_Bifurcating_vessel.g`), so 90 is a rest pose, and a
     machine homed at 0 whose part simply starts level-and-tilted opens at 90
     too. Their zero convention is unknown. Do not read `zero_deg = 90` off that
@@ -329,8 +326,8 @@ class RotaryAxis:
                    zero_deg=d.get("zero_deg", 0.0), home=d.get("home"),
                    seat=d.get("seat"),
                    home_standoff=d.get("home_standoff", 0.0))
-        # "axis_height" in an old profile
-        # is read and dropped: it was a guess for the no-datum case (see above).
+        # "axis_height" in an old profile is read and dropped: it is a guess
+        # for the no-datum case (see above).
 
     def to_dict(self):
         # `pivot` and `axis` are written only when they carry information, so a
@@ -485,9 +482,8 @@ def collector_mount(rotaries):
     A PAIR ONLY. A single-joint rig is left at the identity even when its word
     is not A: every shipped mandrel spins about X, which is the collector axis,
     so the rotation would be the identity anyway -- and a mandrel declared about
-    B or C already draws its rod along the joint axis while its tube geometry is
-    built along X, which is a real pre-existing inconsistency and not this
-    slice's to change. (Filed rather than fixed: no shipped profile does it.)
+    B or C draws its rod along the joint axis while its tube geometry is
+    built along X, a real inconsistency. No shipped profile does it.
     """
     js = tuple(rotaries)
     if len(js) < 2:
@@ -643,8 +639,7 @@ def collector_home_offset(rotaries, mount_axial=None):
     standoff (3.5 mm) up -- the ordinary way of setting a Z zero -- while
     g-code (0, 0, 0) names a DEPOSITION point, because `place_scene` holds the
     tip one standoff above whatever the file commands. Reading the pick
-    directly made the file's zero the tip position, which is one standoff too
-    high everywhere.
+    directly would make the file's zero one standoff too high everywhere.
 
     IT COMES OFF ALONG +Z, the contact normal, and that is the same assumption
     the rest of this module already runs on: `bed_top_z` is a Z, the contact
@@ -916,7 +911,7 @@ def solve_rotaries(rotaries, normal):
     **THE RETURNED READING IS IN (-180, 180] AND A SPIN JOINT'S IS NOT.** This
     function sees one orientation and has no path to be continuous along, so a
     principal-range answer is the only one it can give. A collector spin word
-    does NOT wrap: Terranova 2024's `V` runs monotonically past -27000 degrees
+    does NOT wrap: [S66]'s `V` runs monotonically past -27000 degrees
     in one file and past +42000 in another, dozens of turns, the same way our
     own `A` word accumulates on a mandrel (`mew_frame.CylinderFrame.unroll`
     keeps `v` unwrapped on purpose). So a caller marching a path must ADD the
@@ -1117,7 +1112,7 @@ class MachineProfile:
         # a factor nothing on screen names.
         if float(self.scale) != 1.0 and any(j.pivot_set for j in self.rotaries):
             raise ValueError(
-                "a rotation centre is a point in millimetres, so a profile "
+                "a rotation center is a point in millimeters, so a profile "
                 "with scale %g cannot carry one: the collector kinematics "
                 "(shared with the generator and the parser) have no scale to "
                 "apply to it. Export the body STLs in mm and set scale to 1."
@@ -1187,8 +1182,8 @@ class MachineProfile:
     def load(cls, path):
         """Read a machine.json. A file of the wrong SHAPE -- empty, not an
         object, a list where an object belongs, a string where a number does
-        -- raises ValueError naming the file, not the bare AttributeError /
-        TypeError it used to die in, which named neither the file nor the key.
+        -- raises ValueError naming the file, not a bare AttributeError /
+        TypeError.
         (A machine.json can be hand-written: `frame` above is still read from
         one.)"""
         try:
@@ -1396,8 +1391,7 @@ class MachineProfile:
         A mandrel names at most one: the chuck/stage that grips the rod (the rod
         itself is not a part, it is drawn from the job's radius). A five-axis
         table names two REAL BODIES, the spinning table and the tilt cradle
-        under it, and each of them turns about its own line -- so resolving only
-        the first, which is what this property used to do, drew half a machine.
+        under it, and each of them turns about its own line.
 
         Indexed rather than named because the joints are already an ordered
         tuple and a second naming scheme beside it is a second thing to keep in
@@ -1417,7 +1411,7 @@ class MachineProfile:
         left a dome's rim hanging `mount_axial` above the table -- 3.624 mm on
         an R=10 dome spanning 0-12 mm, more on a bigger one.
 
-        One pick, two facts, which is why there is no separate collector-height
+        There is no separate collector-height
         field anywhere: it is a point on the collector-carrying joint's axis AND
         the face the collector is bolted to. It plays exactly the part
         `bed_top_z` + `bed_corner` play for a mandrel (the axis in the holder's
@@ -1425,8 +1419,7 @@ class MachineProfile:
         rather than growing a second seating path.
 
         `None` is the UNCALIBRATED case and it has to stay distinguishable from
-        a pick that landed on the origin -- a believable number in this slot is
-        what `rotary.axis_height`'s deletion was about. Hence `pivot_set`, not
+        a pick that landed on the origin. Hence `pivot_set`, not
         `any(pivot)`."""
         if not self.rotaries or not self.rotaries[0].pivot_set:
             return None
@@ -1699,9 +1692,9 @@ def place_scene(profile, tip, head, origin=None, registration=None,
     #     -> the BED slides UNDER the fixed nozzle by the opposite amount; the nozzle and
     #        build do NOT move. Choosing where the collector sits along the bed's travel
     #        is the same as sliding the bed beneath it -- so a bed-slinger's gantry is
-    #        NEVER shoved off its frame by the seating (the bug the diagnostic exposed).
+    #        NEVER shoved off its frame by the seating.
     #   * an axis no part drives -> there's nothing to move it, so it rides with the tool
-    #     (a rigid registration of the whole build), as before.
+    #     (a rigid registration of the whole build).
     reg_tool = np.array([reg[i] if profile.axis_side(a) != "collector" else 0.0
                          for i, a in enumerate(AXES)])
     reg_coll = reg - reg_tool                         # the collector-driven remainder

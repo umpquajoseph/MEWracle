@@ -59,6 +59,7 @@ import gui_form
 import gui_revert
 import gui_units
 import gui_widgets
+from gui_gcode_cad import tree_arrow, tree_row_style
 import line_diff
 from gui_tips import Tooltip, add_tip
 
@@ -313,13 +314,10 @@ class _GcodeChangesMixin:
         # the status line described the step just undone or redone
         if page.get("source") == getattr(self, "_GCE_FILE", None):
             self._gce_status(
-                "%s is on the page again. Generate turns it into fibers for "
-                "Simulation; Back to this design returns to your design."
+                "Opened %s"
                 % os.path.basename(page.get("path") or "The file"))
         else:
-            self._gce_status("This page's design is on the page again: the "
-                             "text is its g-code and follows it as it "
-                             "changes.")
+            self._gce_status("Back to this page's design")
 
     def _gce_zero_carry(self, dx, dy):
         """G-code zero moved on the plate (`gui_buildplate._zero_moved`),
@@ -539,8 +537,8 @@ class _GcodeChangesMixin:
             [("Update the g-code", self._gce_take_pending_design),
              ("Keep my text (freeze it)",
               self._gce_detach)], kind="design-moved")
-        self.gce_link_var.set("This page's design · the design "
-                              "has changed")
+        self.gce_link_var.set("This page's design (the design "
+                              "has changed)")
 
     def _gce_take_pending_design(self):
         """Update: drop the typed chips, then take the waiting design."""
@@ -925,10 +923,7 @@ class _GcodeChangesMixin:
         self._flavors_changed(edited=fl.name)
         what = "printing moves" if cmd == "G1" else "travels"
         self._gce_status(
-            "%s now reads as %s in %s. Change it under Syntax > Edit "
-            "flavors%s." % (word, what, fl.label,
-                            ", where Reset to default brings back the "
-                            "shipped one" if fl.builtin else ""))
+            "%s now reads as %s in %s" % (word, what, fl.label))
 
     def _gce_not_a_move(self, word):
         """`word` is the lab's own command, not a move: never ask again, in
@@ -976,7 +971,7 @@ class _GcodeChangesMixin:
             buttons.append(("Go to line",
                             lambda: self.gce.goto_line(g.lines[0] + 1)))
         self._gce_notice_show(
-            "%s: %s%s — %s.%s The printer may not do what the "
+            "%s: %s%s: %s.%s The printer may not do what the "
             "preview shows." % ("Not sent yet" if send else "Not saved yet",
                                 what[0].upper() + what[1:], where, g.message,
                                 more),
@@ -1051,15 +1046,15 @@ class _GcodeChangesMixin:
         super()._gce_set_link_label()
         doc = self._gce_doc
         if doc["source"] == _DETACHED:
-            self.gce_link_var.set("● A frozen copy of the g-code")
+            self.gce_link_var.set("A frozen copy of the g-code")
             self._gce_src_tool(self._gce_relink_btn, True)
         elif (doc["source"] == self._GCE_LINKED
               and getattr(self, "_gce_pending_design", None)):
             # the design waits on the typed-edits question
             # (`_gce_pending_notice`): a relabel after Undo said
             # "following" over it
-            self.gce_link_var.set("This page's design · the design "
-                                  "has changed")
+            self.gce_link_var.set("This page's design (the design "
+                                  "has changed)")
 
     def _gce_detach(self):
         """Stop following the designer. Nothing in the text changes."""
@@ -1187,21 +1182,17 @@ class _GcodeChangesMixin:
 
     def _gce_head_refresh(self):
         link = self.gce_link_var.get()
-        source = link[2:] if link.startswith("● ") \
-            and "page's design" not in link else ""
+        source = "" if "page's design" in link else link
         work = self.gce_work_var.get()
         if source:
-            work = source + " · unsaved (Ctrl+S)" if "unsaved" in work \
+            work = source + ", unsaved" if "unsaved" in work.lower() \
                 else source
         self._gce_head_var.set(work)
-        tip = ("Where this text comes from. This page's design: it updates "
-               "when you change the design here. A file: never written back "
-               "to.\n\nNow: " + (link[2:] if link.startswith("● ") else link))
+        tip = link + (", never written back to." if link.startswith("File")
+                      else ".")
         stats = self.gce_stats_var.get()
         if stats:
-            tip += "\n\n" + stats + ": at the commanded speed, the length " \
-                   "of fiber laid and the volume of polymer, worked out from " \
-                   "this text as it is now."
+            tip += "\n" + stats + ", at the commanded speed."
         self._gce_head_tip.text = tip
 
     def _build_gce_anatomy(self, bottom):
@@ -1213,10 +1204,16 @@ class _GcodeChangesMixin:
         self._gce_tree_head = head
         head.columnconfigure(4, weight=1)
         # the whole panel folds to this title bar (remembered)
-        self._gce_fold_btn = ttk.Button(head, text="▾", width=2,
+        self._gce_fold_btn = ttk.Button(head,
                                         style="GceBar.Link.TButton",
                                         command=self._gce_tree_fold)
         self._gce_fold_btn.grid(row=0, column=0, sticky="w")
+        self._gce_fold_face(False)
+
+        def themed(_e=None):
+            self._gce_tree_rows_style()
+            self._gce_fold_face(not self._gce_tree_frame.winfo_manager())
+        head.bind("<<ThemeChanged>>", themed, add="+")
         add_tip(self._gce_fold_btn, "Fold the tree away, or open it again.")
         title = gui_widgets.section_header(head, "Print")
         title.configure(style="GceBar.SectionHeader.TLabel")
@@ -1254,8 +1251,7 @@ class _GcodeChangesMixin:
         # then acts on all of them. Each row is one bar as wide as its text,
         # as in Fusion's browser, so the columns hold their values but none
         # is drawn: `_gce_row_text` writes them into the row's text
-        from gui_gcode_cad import tree_row_style
-        self._gce_chevrons = tree_row_style(frame, "GceTree.Treeview")
+        self._gce_tree_rows_style()
         tree = ttk.Treeview(frame, show="tree", selectmode="extended",
                             style="GceTree.Treeview", columns=("sum", "x"),
                             displaycolumns=(), height=4)
@@ -1484,6 +1480,21 @@ class _GcodeChangesMixin:
             self._gce_tree_want = want
             self._gce_layout_soon()
 
+    def _gce_tree_rows_style(self):
+        """Lay the rows out in the ttk theme in use. Once per theme: a layout
+        belongs to one, and setting it announces a theme change itself."""
+        made = self.__dict__.setdefault("_gce_row_themes", set())
+        theme = ttk.Style().theme_use()
+        if theme not in made:
+            made.add(theme)
+            tree_row_style("GceTree.Treeview")
+
+    def _gce_fold_face(self, folded):
+        """The fold button's arrow, the one the tree's rows carry."""
+        self._gce_fold_img = tree_arrow(self._gce_fold_btn, folded,
+                                        gui_widgets.palette()["fg"])
+        self._gce_fold_btn.configure(image=self._gce_fold_img, text="")
+
     def _gce_tree_fold(self, folded=None):
         """Fold the tree panel to its title bar, or open it (remembered)."""
         frame = self._gce_tree_frame
@@ -1493,7 +1504,7 @@ class _GcodeChangesMixin:
             frame.grid_remove()
         else:
             frame.grid()
-        self._gce_fold_btn.configure(text="▸" if folded else "▾")
+        self._gce_fold_face(folded)
         self._gce_tree_shape_soon()
         if hasattr(self, "_gce_prefs_set") \
                 and bool(self._gce_prefs().get("tree_folded")) != folded:
@@ -1561,11 +1572,11 @@ class _GcodeChangesMixin:
             if c.op == "delete":
                 return eng.delete_phrase(m, c)
             return "Changed line: " + eng.chip_label(m, c).partition(": ")[2]
-        return eng.chip_label(m, c).partition(" · ")[0]
+        return eng.chip_parts(m, c)[0]
 
     def _gce_layers_words(self, sc):
         """A layers scope as the tree names its layers ("layer 5 of
-        scaffold 1 · copy 2", "layers 3–5 of scaffold 1"), not the file's
+        scaffold 1, copy 2", "layers 3–5 of scaffold 1"), not the file's
         running numbers ("layers 15"); None for any other scope."""
         if sc is None or sc.kind != "layers" or sc.first in (None, ""):
             return None
@@ -1593,9 +1604,10 @@ class _GcodeChangesMixin:
         m = self._gce_model_now()
         if isinstance(c, eng.Rule) and c.where not in ("start", "end",
                                                         "before_first_print"):
-            return eng.chip_label(m, c).partition(" · ")[2]
+            return eng.chip_parts(m, c)[1]
         if isinstance(c, eng.Transform):
-            where = self._gce_layers_words(c.scope) or                 eng.chip_label(m, c).partition(" · ")[2]
+            where = self._gce_layers_words(c.scope) or \
+                eng.chip_parts(m, c)[1]
             return where or "the whole file"
         info = self._gce_tree_info.get(self._gce_home_of.get(c.id, ""), {})
         lines = getattr(self, "_gce_chip_lines", {}).get(c.id)
@@ -1604,7 +1616,7 @@ class _GcodeChangesMixin:
         bits = [info.get("label", "")] if info.get("kind") != "file" else []
         if lines and isinstance(c, eng.Insert):
             bits.insert(0, f"line {lines[0]}")
-        return " · ".join(b for b in bits if b) or "the whole file"
+        return ", ".join(b for b in bits if b) or "the whole file"
 
     # -- the tree -------------------------------------------------------- #
     def _gce_refresh_anatomy(self):
@@ -2011,7 +2023,7 @@ class _GcodeChangesMixin:
                 gap = self._gce_gap_after(c, iid, info)
                 if gap is not None:
                     gaps[eid] = gap
-                rows.append((eid, par, text, tags, (summ, "✕")))
+                rows.append((eid, par, text, tags, (summ, "×")))
                 if "@" in eid:
                     continue        # its operations sit under its own row
                 todo += [(eid, k) for k in reversed(kids.get(eid, ()))]
@@ -2276,8 +2288,7 @@ class _GcodeChangesMixin:
         if kind == "edit":
             self._gce_select_edit(info["cid"])
         elif kind == "auto":
-            self._gce_status("Runs on every print. Double-click to open it "
-                             "in My library.")
+            self._gce_status("Automatic script, runs on every print")
         elif kind:
             self._gce_select_node(iid)
 
@@ -2368,7 +2379,7 @@ class _GcodeChangesMixin:
         except KeyError:
             return
         if isinstance(c, eng.LineEdit):
-            self._gce_status("A changed line stays on its own line.")
+            self._gce_status("Not moved: a changed line belongs to its line")
             return
         fs = getattr(self, "_gce_fs", None)
         if fs is not None and fs["cid"] == cid:
@@ -2377,16 +2388,16 @@ class _GcodeChangesMixin:
         if isinstance(c, eng.Transform):
             scope = self._gce_node_scope(info)
             if scope is None:
-                self._gce_status("A change covers the whole file, a scaffold "
-                                 "or a layer: drop it on one of those.")
+                self._gce_status("Not moved: a change applies to the whole "
+                                 "file, a scaffold or a layer")
                 return
             before = self._gce_snap()
             m.get(cid).scope = scope
         else:
             anchor = self._gce_node_anchor(info)
             if anchor is None:
-                self._gce_status("Drop it on a part of the print: the "
-                                 "header, a scaffold, a layer or the end.")
+                self._gce_status("Not moved: lines go in the header, a "
+                                 "scaffold, a layer or the end")
                 return
             before = self._gce_snap()
             m.place(cid, anchor)
@@ -2744,9 +2755,8 @@ class _GcodeChangesMixin:
         add = ribbon_group(edit, "Add")
         tools["insert"] = tool(
             add, "add", "insert", "Insert",
-            "Add a command after the selection: a line or an arc, a "
-            "dwell, a temperature, a pressure or voltage change, a message, "
-            "your own lines, or one you saved.", menu=self._gce_insert_menu)
+            "Add a move, a dwell, a temperature, a message or your own lines"
+            " after the selection.", menu=self._gce_insert_menu)
         smenu = tk.Menu(self.root, tearoff=False)
         # a stitched file is an edit of your own g-code, placed like any
         # other (the piece forms -- offset, rotation, layers -- are shelved
@@ -2758,19 +2768,16 @@ class _GcodeChangesMixin:
                           command=lambda: self._gce_stitch_edit("snippet"))
         tools["stitch"] = tool(
             add, "add", "stitch", "Stitch\nfile",
-            "Put other g-code into this one, after the selection: a file, "
-            "or lines you paste.", menu=smenu)
+            "Put a g-code file, or lines you paste, after the selection.", menu=smenu)
         tools["library"] = tool(
             add, "add", "library", "My\nlibrary",
-            "Your saved edits: view them, open one to change it, or use it "
-            "here. Save an edit from its form to keep it.",
+            "Your saved edits and scripts, to change or to use here.",
             command=self._gce_library_toggle)
         chg = ribbon_group(edit, "Change selection")
         tools["speed"] = tool(
             chg, "change", "speed", "Speed",
-            "Set the speed (F) of exactly the selected moves: a scaffold, a "
-            "layer, lines, an edit, or several of them (Ctrl-click in the "
-            "tree).", command=lambda: self._gce_tool_change("speed_set"))
+            "Set the speed (F) of the selected moves. Ctrl-click in the tree"
+            " to select several parts.", command=lambda: self._gce_tool_change("speed_set"))
         self._gce_move_menu = mmenu = tk.Menu(self.root, tearoff=False)
 
         def post_move_menu():
@@ -2801,22 +2808,18 @@ class _GcodeChangesMixin:
             # distances (gui_gcode_move)
             tools["translate"] = tool(
                 chg, "change", "translate", "Move",
-                "Move the selected scaffolds and layers (M): drag the arrows "
-                "or squares on the picture, or type the distances in its "
-                "box. Select in the tree or the picture: click a fiber "
-                "for its layer, double-click for its scaffold, Ctrl-click "
-                "to add.", command=self._gce_tool_move)
+                "Move the selected scaffolds or layers (M), by arrows on the"
+                " picture or by typed distances. In the picture, a click "
+                "selects a layer and a double-click its scaffold.", command=self._gce_tool_move)
             self.root.bind_all("<KeyPress-m>", self._gce_key_m, add="+")
         tools["move"] = tool(
             chg, "change", "move", "Transform",
-            "Offset, scale, layer-shift or repeat the selection, or change "
-            "it another way. The selection can be a part of the print, an "
-            "edit, lines, or several (Ctrl-click in the tree).",
+            "Offset, scale or repeat the selection, or shift it a little "
+            "more on each layer.",
             menu=post_move_menu)
         tools["delete"] = tool(
             chg, "change", "delete", "Delete",
-            "Delete the selection: the selected lines, a layer's lines, or "
-            "the selected edits. Undo brings them back.",
+            "Delete the selected lines, layers or edits (Del).",
             command=self._gce_tool_delete)
         # the Delete key is this tool, wherever on the page the focus is
         # (the tree has its own binding, `_gce_tree_key`, to the same end)
@@ -2901,7 +2904,7 @@ class _GcodeChangesMixin:
                    if k not in self._GCE_NOT_OFFERED
                    and not eng.form_available(k, fl)[0]]
             tools["insert"].set_note(
-                "Greyed in this flavor: " + ", ".join(off).lower()
+                "Grayed in this flavor: " + ", ".join(off).lower()
                 + ". They need your own flavor; Help explains how."
                 if off else None)
         if "move" in tools:
@@ -2980,14 +2983,14 @@ class _GcodeChangesMixin:
             self._gce_remove_piece(index)
             self._gce_sel = None
             self._gce_sel_show()
-            self._gce_status("Deleted from this g-code. Undo brings it back.")
+            self._gce_status("Deleted from this g-code")
             return
         if sel[0] == "node" and getattr(
                 self, "_gce_design_can_delete", lambda _i: False)(sel[1]):
             self._gce_design_delete(sel[1])
             self._gce_sel = None
             self._gce_sel_show()
-            self._gce_status("Deleted from the design. Undo brings it back.")
+            self._gce_status("Deleted from the design")
             return
         edits = [t[1] for t in self._gce_targets() if t[0] == "edit"]
         fs = getattr(self, "_gce_fs", None)
@@ -2996,7 +2999,7 @@ class _GcodeChangesMixin:
             self._gce_edit_finish(keep=True, remove=True)
             self._gce_sel = None
             self._gce_sel_show()
-            self._gce_status("Deleted from this g-code. Undo brings it back.")
+            self._gce_status("Deleted from this g-code")
             return
         if edits:
             # the selected edits out, their operations with them: one step
@@ -3008,7 +3011,7 @@ class _GcodeChangesMixin:
             self._gce_sel = None
             self._gce_rerender(before)
             self._gce_sel_show()
-            self._gce_status("Deleted from this g-code. Undo brings it back.")
+            self._gce_status("Deleted from this g-code")
             return
         if sel[0] == "text":
             a, b = sel[1], sel[2]
@@ -3028,7 +3031,7 @@ class _GcodeChangesMixin:
         self._gce_sel = None
         self._gce_sel_show()
         self._gce_render_changes()
-        self._gce_status("Deleted from this g-code. Undo brings it back.")
+        self._gce_status("Deleted from this g-code")
 
     _GCE_DELETE_MAX = 2000
 
@@ -3061,9 +3064,8 @@ class _GcodeChangesMixin:
         info = self._gce_tree_info.get(iid) or {}
         sel = tuple(tree.selection())
         if info.get("kind") == "auto" and (not sel or sel == (iid,)):
-            self._gce_status("An automatic script runs on every print. "
-                             "Stop it in My library (Automatic) or on "
-                             "the Printer & collector page.")
+            self._gce_status("Not deleted: an automatic script is turned off"
+                             " in My library")
             return
         if iid and iid not in sel:
             tree.selection_set(iid)
@@ -3367,9 +3369,8 @@ class _GcodeChangesMixin:
         info = self._gce_tree_info.get(iid) or {}
         if info.get("kind") == "auto":
             if action == "delete":
-                self._gce_status("An automatic script runs on every print. "
-                                 "Stop it in My library (Automatic) or on "
-                                 "the Printer & collector page.")
+                self._gce_status("Not deleted: an automatic script is turned"
+                                 " off in My library")
             return "break"
         if action == "delete":
             # the ribbon's Delete, on the rows selected: several edits at
@@ -3420,7 +3421,7 @@ class _GcodeChangesMixin:
                 self.custom_gcode.set("")
             finally:
                 self._machine_migrating = False
-            self._migrated_custom_note = "Old line 0 moved to the start block."
+            self._migrated_custom_note = "Old line 0 moved to the G-code header."
             return
         line_map = model._map()
         candidates = [(0, "start", None), (line_map.n_lines, "end", None)]
@@ -3489,7 +3490,7 @@ class _GcodeChangesMixin:
             name = self._gce_edit_name(c) + ("" if c.on else " (off)")
             if hit["name"].cget("text") != name:
                 hit["name"].configure(text=name)
-            where = ("typed, not kept yet · "
+            where = ("typed, not kept yet, "
                      if c.typed and not self._gce_chip_fixed(c) else "") \
                 + self._gce_edit_where(c)
             if hit["where"].cget("text") != where:
@@ -3532,11 +3533,8 @@ class _GcodeChangesMixin:
         host, body = self._gce_host_open("My library")
         self._gce_lib_host = host
         self._gce_library_fill(body)
-        btns = ttk.Frame(host)
-        btns.grid(row=1, column=0, sticky="w", pady=(4, 0))
-        ttk.Button(btns, text="Close", width=7,
-                   command=lambda: self._gce_library_toggle(False)).pack(
-            side="left")
+        self._gce_host_button("Close",
+                              lambda: self._gce_library_toggle(False))
         self._gce_host_keys(host, lambda: self._gce_library_toggle(False),
                             lambda: self._gce_library_toggle(False))
         self._gce_library_btn_on()
@@ -3565,20 +3563,19 @@ class _GcodeChangesMixin:
         new = ttk.Button(top, text="New script\u2026", width=12,
                          command=lambda: self.open_script_library(new=True))
         new.pack(side="left")
-        add_tip(new, "Write a script from scratch in its own window. It is "
-                     "saved to My library and is not put into this g-code "
-                     "until you press Use here.")
+        add_tip(new, "Write a script in its own window. It goes to My "
+                     "library, and into this g-code only when you press Use "
+                     "here.")
         allb = ttk.Button(top, text="Open window", width=12,
                           command=self.open_script_library)
         allb.pack(side="left", padx=(4, 0))
         add_tip(allb, "My library in its own window, with room to read and "
                       "change the scripts.")
-        link = ttk.Button(body, text="Header, end and automatic commands\u2026",
+        link = ttk.Button(body, text="Header, footer and automatic commands\u2026",
                           command=self._open_machine_gcode_card)
         link.grid(row=3, column=0, sticky="w", pady=(6, 0))
-        add_tip(link, "The Printer & collector page's G-code card: what the header and "
-                      "end of every print say, and the scripts that run on "
-                      "every print.")
+        add_tip(link, "The G-code header and footer of every print, and the "
+                      "scripts that run on every print. Opens Setup.")
         gui_form.mark(ttk.Label(body, text="Saved", font="MewSection"),
                       "label").grid(row=1, column=0, sticky="w", pady=(0, 2))
         box = ttk.Frame(body)
@@ -3672,7 +3669,7 @@ class _GcodeChangesMixin:
         if rec.automatic and not rec.builtin:
             bits.append("runs on every print")
         if bits:
-            gui_form.mark(ttk.Label(f, text=" · ".join(bits),
+            gui_form.mark(ttk.Label(f, text=", ".join(bits),
                                     wraplength=150, justify="left",
                                     style="Hint.TLabel"), "live").grid(
                 row=1, column=0, sticky="w")
@@ -3726,13 +3723,13 @@ class _GcodeChangesMixin:
         except KeyError:
             return
         self._gce_rerender(before)
-        self._gce_status("Deleted from this g-code. Undo brings it back.")
+        self._gce_status("Deleted from this g-code")
 
     def _gce_remove_recipe(self, rec, btn):
         """A saved row's Remove (press twice): out of My library. Its uses
         in this g-code stay, as unsaved edits."""
-        if btn.cget("text") != "Sure?":
-            btn.configure(text="Sure?")
+        if btn.cget("text") != "Confirm":
+            btn.configure(text="Confirm")
             return
         lib = [r for r in self._gce_library()
                if r.builtin or r.name != rec.name]
@@ -3744,7 +3741,7 @@ class _GcodeChangesMixin:
         self._gce_edit_lib_vis()
         self._gce_render_changes()
         self._gce_sync_persist()
-        self._gce_status(f"“{rec.name}” is out of My library.")
+        self._gce_status(f"Removed “{rec.name}” from My library")
 
     def _gce_toggle_id(self, cid, on):
         m = self._gce_model_now()
@@ -3788,7 +3785,7 @@ class _GcodeChangesMixin:
         if not c.label:
             c.label = name
         self._gce_write_library(lib)
-        self._gce_status(f"“{name}” is in My library.")
+        self._gce_status(f"Added “{name}” to My library")
         self._gce_render_changes()
         self._gce_sync_persist()
 
@@ -3859,8 +3856,7 @@ class _GcodeChangesMixin:
             for o in m.changes:
                 if o.saved == c.saved:
                     o.saved = ""
-            self._gce_status("Out of My library. The edit is still in this "
-                             "g-code.")
+            self._gce_status("Removed from My library, still in this g-code")
         else:
             for r in lib:
                 if not r.builtin and r.name == c.saved:
@@ -3897,7 +3893,7 @@ class _GcodeChangesMixin:
         vals = self._gce_fs["vals"]
         if not vals.get("del_armed"):
             vals["del_armed"] = True
-            vals["del_btn"].configure(text="Sure? Remove it")
+            vals["del_btn"].configure(text="Confirm remove")
             vals["lib_note"].set("Press again to take it out of My library. "
                                  "Edits already in a g-code stay there.")
             return
@@ -3905,8 +3901,11 @@ class _GcodeChangesMixin:
         self._gce_edit_lib_set(delete=True)
 
     # -- the library's other view: a panel in its place --------------------- #
-    def _gce_host_open(self, title):
+    def _gce_host_open(self, title, about=""):
         """Show a panel in place of the library list: ``(host, body)``.
+        Every panel has one frame: a title bar with the tool's name, what it
+        acts on (`about`: "Scaffold 2") and the buttons that finish it
+        (`_gce_host_button`), in view while a long panel scrolls under it.
         Anything open there is finished first (an edit is kept), and the
         Parameters box closes: it sits in the same place, and left open it
         showed through around the panel (`_gcp_show` does the converse)."""
@@ -3929,11 +3928,60 @@ class _GcodeChangesMixin:
         if box is not None:
             box._canvas.yview_moveto(0)
             self._gce_layout_soon()
-        ttk.Label(host, text=title, font="MewSection").grid(
-            row=0, column=0, sticky="w")
+        self._gce_host_bar(host, title, about)
         body = ttk.Frame(host)
-        body.grid(row=2, column=0, sticky="nsew", pady=(4, 0))
+        body.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
         return host, body
+
+    def _gce_host_bar(self, host, title, about):
+        """The panel's title bar, placed over an empty grid row of its own size
+        and moved with the scroll, so Done stays in view."""
+        room = ttk.Frame(host)
+        room.grid(row=0, column=0, sticky="ew")
+        bar = ttk.Frame(host)
+        bar.columnconfigure(1, weight=1)
+        host._title = ttk.Label(bar, text=title, font="MewSection")
+        host._title.grid(row=0, column=0, sticky="w")
+        on = ttk.Label(bar, text=about, style="Hint.TLabel")
+        on.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        acts = ttk.Frame(bar)
+        acts.grid(row=0, column=2, sticky="e", padx=(16, 0))
+        gui_widgets.hairline(bar).grid(row=1, column=0, columnspan=3,
+                                       sticky="ew", pady=(5, 0))
+        self._gce_host_acts, host._bar = acts, bar
+        box = getattr(self, "_gce_formbox", None)
+
+        def fit(_e=None):
+            try:
+                room.configure(width=bar.winfo_reqwidth(),
+                               height=bar.winfo_reqheight())
+            except tk.TclError:
+                pass
+
+        def stick(*_a):
+            try:
+                y = 0
+                if box is not None:
+                    y = max(0, int(box._canvas.canvasy(0)))
+                bar.place_configure(x=0, y=y, relwidth=1.0)
+            except tk.TclError:
+                pass
+        bar.place(x=0, y=0, relwidth=1.0)
+        for w in bar.winfo_children():
+            w.bind("<Configure>", fit, add="+")
+        fit()
+        if box is not None:
+            def scrolled(lo, hi):
+                box._on_yscroll(lo, hi)
+                stick()
+            box._canvas.configure(yscrollcommand=scrolled)
+
+    def _gce_host_button(self, text, command, commit=False):
+        """A button at the right end of the open panel's title bar."""
+        b = ttk.Button(self._gce_host_acts, text=text, command=command,
+                       style="Default.TButton" if commit else "TButton")
+        b.pack(side="left", padx=(6, 0))
+        return b
 
     def _gce_host_keys(self, host, ok, esc):
         """Return runs `ok` in a field, Esc runs `esc` -- and stops there,
@@ -4031,8 +4079,6 @@ class _GcodeChangesMixin:
         gui_form.mark(ttk.Label(host, textvariable=err, wraplength=240,
                                 justify="left", foreground="#c0392b"),
                       "live").grid(row=3, column=0, sticky="w", pady=(4, 0))
-        btns = ttk.Frame(host)
-        btns.grid(row=1, column=0, sticky="w", pady=(4, 0))
 
         def ok():
             msg = on_ok(vals)
@@ -4040,10 +4086,8 @@ class _GcodeChangesMixin:
                 err.set(msg)
             else:
                 self._gce_host_close()
-        ttk.Button(btns, text=ok_text, style="Primary.TButton",
-                   command=ok).pack(side="left")
-        ttk.Button(btns, text="Cancel", command=self._gce_host_close).pack(
-            side="left", padx=(6, 0))
+        self._gce_host_button(ok_text, ok, commit=True)
+        self._gce_host_button("Cancel", self._gce_host_close)
         if extra:
             more = ttk.Frame(host)
             more.grid(row=4, column=0, sticky="w", pady=(4, 0))
@@ -4155,8 +4199,9 @@ class _GcodeChangesMixin:
         # the short form (a ribbon tool, or a simple edit opened from the
         # tree): where it applies, Re-target, and only the tool's fields
         tw = ttk.Frame(F.frame)
+        inset = gui_form.PAD["padx"]    # the rows' own left edge
         tw.grid(row=F._next(None), column=0, columnspan=3, sticky="ew",
-                pady=(0, 4))
+                padx=inset, pady=(0, 4))
         tw.columnconfigure(0, weight=1)
         vals["tool_where"] = tk.StringVar(value="")
         gui_form.mark(ttk.Label(tw, textvariable=vals["tool_where"],
@@ -4191,6 +4236,7 @@ class _GcodeChangesMixin:
             "and in My library.", width="text")
         if is_line:
             vals["type"] = tk.StringVar(value="line")
+            host._title.configure(text="Changed line")
             F.intro("A line of the design, changed by hand. It stays on "
                     "that line when the design changes.", wrap=250)
         else:
@@ -4209,6 +4255,7 @@ class _GcodeChangesMixin:
                     (c.command or {}).get("kind")
                 w0 = label_of.get(k0, self._GCE_CUSTOM)
             vals["what"] = tk.StringVar(value=w0)
+            host._title.configure(textvariable=vals["what"])
             vals["what_row"] = F.combo(
                 "What", vals["what"],
                 ch_labels if t0 == self._GCE_CHANGE else add_labels,
@@ -4229,9 +4276,8 @@ class _GcodeChangesMixin:
             rp["where"], self._GCE_REPEAT_HERE))
         vals["rwhere_row"] = F.combo(
             "Repeat it", vals["rwhere"], rw_labels,
-            "How often the edit is written again: after every Nth layer, "
-            "every N lines, N more times right after itself, or at every "
-            "place of another pattern. Its own place is never doubled.",
+            "How often the edit is written again. Its own place is never "
+            "doubled.",
             width="text")
         if rw0 is None:     # a new Repeat, or another pattern: defaults
             rep_n = self._GCE_REP_N0["layers"]
@@ -4260,10 +4306,11 @@ class _GcodeChangesMixin:
         cap = gui_form.mark(ttk.Label(F.frame, textvariable=vals["cap"]),
                             "label")
         cap.grid(row=F._next(None), column=0, columnspan=3, sticky="w",
-                 pady=(6, 0))
+                 padx=inset, pady=(6, 2))
         txt = tk.Text(F.frame, height=4, width=30, font="MewMono",
                       undo=True, wrap="none")
-        txt.grid(row=F._next(None), column=0, columnspan=3, sticky="ew")
+        txt.grid(row=F._next(None), column=0, columnspan=3, sticky="ew",
+                 padx=inset)
         ph = ", ".join(f"[[{k}]] = {d}" for k, d in eng.PLACEHOLDERS)
         add_tip(txt, "The g-code itself. Change it here, or with the fields "
                      "above. These are filled in at each place it is "
@@ -4272,7 +4319,8 @@ class _GcodeChangesMixin:
         note = gui_form.mark(ttk.Label(F.frame, textvariable=vals["box_note"],
                                        style="Hint.TLabel", wraplength=250,
                                        justify="left"), "live")
-        note.grid(row=F._next(None), column=0, columnspan=3, sticky="w")
+        note.grid(row=F._next(None), column=0, columnspan=3, sticky="w",
+                  padx=inset, pady=(2, 0))
         vals["box"] = txt
         vals["box_rows"] = (cap, txt, note)
         if is_line:
@@ -4297,8 +4345,8 @@ class _GcodeChangesMixin:
             fs["box_source"] = "fields" if getattr(c, "command", None) \
                 else "hand"
             if fs["box_source"] == "fields":
-                vals["box_note"].set("Written from the fields above. You can "
-                                     "change it here too.")
+                vals["box_note"].set("Written from the fields above, and "
+                                     "can be edited.")
         txt.insert("1.0", start)
         fs["box_text"] = fs["start"] = start
         # before -> after, for a change
@@ -4307,7 +4355,7 @@ class _GcodeChangesMixin:
                                      style="Hint.TLabel", wraplength=250,
                                      justify="left"), "live")
         ba.grid(row=F._next(None), column=0, columnspan=3, sticky="w",
-                pady=(4, 0))
+                padx=inset, pady=(4, 0))
         vals["ba_row"] = ba
         # WHERE, for added lines
         vals["where"] = tk.StringVar(
@@ -4315,16 +4363,15 @@ class _GcodeChangesMixin:
             if isinstance(c, eng.Rule) else self._GCE_SPOT)
         vals["where_row"] = F.combo(
             "Where", vals["where"], where_labels,
-            "One spot is one place in the text. Every other choice is part "
-            "of the print's structure: it lands in every such place and "
-            "stays right when the design changes.", width="text")
+            "One spot is one place in the text. The other choices follow the"
+            " print's structure, so they stay right when the design changes.", width="text")
         spot = ttk.Frame(F.frame)
         spot.grid(row=F._next(None), column=0, columnspan=3, sticky="ew",
-                  pady=(2, 2))
+                  padx=inset, pady=(2, 2))
         spot.columnconfigure(0, weight=1)
         arrows = ttk.Frame(spot)
         arrows.grid(row=0, column=0, sticky="w")
-        gui_form.mark(ttk.Label(arrows, text="Line:"), "label").pack(
+        gui_form.mark(ttk.Label(arrows, text="Line"), "label").pack(
             side="left", padx=(0, 4))
         vals["line"] = tk.StringVar(value="")
         le = ttk.Entry(arrows, textvariable=vals["line"], width=7)
@@ -4371,8 +4418,8 @@ class _GcodeChangesMixin:
         vals["applies_row"] = F.combo(
             "Applies to", vals["applies"], [lab for _k, lab in
                                             self._GCE_SCOPES],
-            "Which part of the file it changes. Or click a part in the "
-            "tree. It stays on that part when the design changes.",
+            "The part of the file it changes. You can also click a part in "
+            "the tree.",
             width="text")
         vals["sfrom"] = tk.StringVar(value=self._gce_fmt(sc.first))
         vals["sto"] = tk.StringVar(value=self._gce_fmt(sc.last))
@@ -4393,29 +4440,25 @@ class _GcodeChangesMixin:
         gui_form.mark(ttk.Label(host, textvariable=fs["err"], wraplength=250,
                                 justify="left", foreground="#c0392b"),
                       "live").grid(row=3, column=0, sticky="w", pady=(4, 0))
-        btns = ttk.Frame(host)
-        btns.grid(row=1, column=0, sticky="w", pady=(4, 0))
         btns2 = ttk.Frame(host)
-        btns2.grid(row=4, column=0, sticky="w", pady=(4, 0))
-        done = ttk.Button(btns, width=6, text="Keep" if c.typed else "Done",
-                          style="Primary.TButton", command=self._gce_edit_done)
-        done.pack(side="left")
+        btns2.grid(row=4, column=0, sticky="w", padx=inset, pady=(8, 0))
+        done = self._gce_host_button("Keep" if c.typed else "Done",
+                                     self._gce_edit_done, commit=True)
         add_tip(done, "Keep this edit as it is now." + (
             " A typed edit is otherwise replaced when the design changes."
             if c.typed else ""))
-        cancel = ttk.Button(btns, width=7, text="Cancel",
-                            command=lambda: self._gce_edit_finish(keep=False))
-        cancel.pack(side="left", padx=(6, 0))
+        cancel = self._gce_host_button(
+            "Cancel", lambda: self._gce_edit_finish(keep=False))
         add_tip(cancel, "Put everything back as it was before you opened "
                         "it" + (" (the new edit goes away)." if new else "."))
-        rm = ttk.Button(btns, width=7, text="Remove", command=lambda: (
+        rm = ttk.Button(btns2, text="Remove", command=lambda: (
             self._gce_edit_finish(keep=True, remove=True)))
-        rm.pack(side="left", padx=(6, 0))
+        rm.pack(side="left", padx=(0, 6))
         add_tip(rm, "Take this edit out of the g-code (Undo brings it "
                     "back).")
         # My library: save, every new print, delete -- for added lines and
         # changes (a changed line belongs to its file)
-        save =ttk.Button(btns2, text="Save to library",
+        save = ttk.Button(btns2, text="Save to library",
                           command=self._gce_edit_save)
         save.pack(side="left")
         add_tip(save, "Keep it in My library under its name, to use on any "
@@ -4431,12 +4474,9 @@ class _GcodeChangesMixin:
             variable=vals["auto"],
             command=lambda: self._gce_edit_lib_set(
                 use_on_new=vals["auto"].get()))
-        auto.grid(row=5, column=0, sticky="w", pady=(4, 0))
-        add_tip(auto, "Save it to My library (if it is not there yet) and "
-                      "write it into every g-code the app makes, at the "
-                      "place it says. This g-code takes it when you press "
-                      "Done. It shows in the tree as a locked row; turn it "
-                      "off here or in My library.")
+        auto.grid(row=5, column=0, sticky="w", padx=inset, pady=(4, 0))
+        add_tip(auto, "Save it to My library and write it into every g-code "
+                      "the app makes. It shows in the tree as a locked row.")
         vals["lib_note"] = tk.StringVar(value="")
         gui_form.mark(ttk.Label(host, textvariable=vals["lib_note"],
                                 style="Hint.TLabel", wraplength=250,
@@ -4444,7 +4484,7 @@ class _GcodeChangesMixin:
             row=6, column=0, sticky="w")
         vals["auto_row"] = auto
         if is_line:
-            btns2.grid_remove()
+            save.pack_forget()
             auto.grid_remove()
         self._gce_fs = fs
         self._gce_edit_lib_vis()
@@ -4675,8 +4715,8 @@ class _GcodeChangesMixin:
             txt.delete("1.0", "end")
             txt.insert("1.0", text)
         fs["box_text"] = text
-        vals["box_note"].set("Written from the fields above. You can "
-                             "change it here too.")
+        vals["box_note"].set("Written from the fields above, and "
+                             "can be edited.")
 
     def _gce_edit_kick(self):
         fs = self._gce_fs
@@ -4842,10 +4882,9 @@ class _GcodeChangesMixin:
         was = c.on
         c.on = False
         try:
-            # cached on everything the render reads, as `_gce_render` is: a
-            # Move's every apply asked for it again, though only the edit's
-            # own numbers had changed -- a whole render (2 s on a 20x20 mm
-            # waved scaffold) per gimbal release
+            # cached on everything the render reads, as `_gce_render` is:
+            # otherwise each apply of a Move would cost a whole render (2 s on a
+            # 20x20 mm waved scaffold) though only its own numbers changed
             key = self._gce_doc_key(m, off=c.id)
             hit = getattr(self, "_gce_rcache_without", None)
             if hit is not None and hit[0] == key:
@@ -4938,8 +4977,8 @@ class _GcodeChangesMixin:
         n = lambda f: gui_units.num("speed", "%g" % round(f, 4),  # noqa
                                     "mm/min")
         if abs(to - was) < 1e-9:
-            return f"Now {n(was)} {u}. Type the new speed."
-        out = f"{n(was)} → {n(to)} {u}"
+            return f"Now {n(was)} {u}"
+        out = f"{n(was)} to {n(to)} {u}"
         back = next((j for j in range(i + 1, len(feeds))
                      if abs(feeds[j] - to) > 1e-9), None)
         if back is None:
@@ -4982,7 +5021,7 @@ class _GcodeChangesMixin:
                     fs["naming"] = False
         if isinstance(c, eng.Transform) and c.scope is not None \
                 and c.scope.kind in self._GCE_FIXED:
-            on = eng.chip_label(m, c).partition(" · ")[2]
+            on = eng.chip_parts(m, c)[1]
             if c.scope.kind == "edit":
                 on = on[3:] if on.startswith("on ") else on
                 vals["tool_where"].set(("Repeats " if c.op == "repeat"
@@ -4999,7 +5038,7 @@ class _GcodeChangesMixin:
             elif one and sc.kind == "layers":
                 where = f"layer {sc.first}"
             else:
-                where = eng.chip_label(m, c).partition(" · ")[2] \
+                where = eng.chip_parts(m, c)[1] \
                     or "the whole file"
             vals["tool_where"].set("Applies to " + where)
         elif isinstance(c, eng.Insert):
@@ -5011,7 +5050,7 @@ class _GcodeChangesMixin:
                      and rl.uid[0] == "rule"})
             vals["tool_where"].set(
                 ("Goes after every layer" if n == 1 else
-                 f"Goes after every {n} layers") + f" · {k} places")
+                 f"Goes after every {n} layers") + f", in {k} places")
         if isinstance(c, eng.Transform) and c.op == "layer_shift":
             # how far the last layer went, and what found nothing to move
             said = eng.layer_shift_summary(m, c)
@@ -5044,8 +5083,8 @@ class _GcodeChangesMixin:
             plain = self._gce_render_without(c)
             before = plain[i].text.strip() if i < len(plain) else ""
             vals["ba"].set(self._gce_count_words(plain, r.lines)
-                           + f". First, line {lines[0]}: {before}  →  "
-                           f"{r.lines[i].text.strip()}")
+                           + f". Line {lines[0]} was {before}\n"
+                           f"and is now {r.lines[i].text.strip()}")
         elif isinstance(c, eng.Transform):
             vals["ba"].set("Changes no lines here yet.")
         elif fs["line"]:
@@ -5099,13 +5138,13 @@ class _GcodeChangesMixin:
             return
         vals = fs["vals"]
         if fs["line"]:
-            self._gce_status("A changed line stays on its own line.")
+            self._gce_status("Not moved: a changed line belongs to its line")
             return
         if vals["type"].get() == self._GCE_CHANGE:
             sc = self._gce_node_scope(info)
             if sc is None:
-                self._gce_status("A change covers the whole file, a scaffold "
-                                 "or a layer: click one of those.")
+                self._gce_status("Not moved: a change applies to the whole "
+                                 "file, a scaffold or a layer")
                 return
             vals["applies"].set(dict(self._GCE_SCOPES)[sc.kind])
             vals["sfrom"].set(self._gce_fmt(sc.first))
@@ -5113,8 +5152,8 @@ class _GcodeChangesMixin:
         else:
             a = self._gce_node_anchor(info)
             if a is None:
-                self._gce_status("For the whole file, pick a Where such as "
-                                 "After each layer.")
+                self._gce_status("Not moved: for the whole file, set Where "
+                                 "to a pattern such as After each layer")
                 return
             fs["anchor"] = a
             vals["where"].set(self._GCE_SPOT)
@@ -5330,7 +5369,7 @@ class _GcodeChangesMixin:
             if at:
                 lines = lines[at[0]:at[-1] + 1]
             if not lines:
-                self._gce_status("That file has no g-code to stitch in.")
+                self._gce_status("Not stitched: the file has no g-code")
                 return
             name = os.path.basename(path)
         self._gce_edit_finish(keep=True)
@@ -5410,7 +5449,7 @@ class _GcodeChangesMixin:
             if notes:
                 F.intro("Made ready to stitch: " + " ".join(notes))
             if p.source == "snippet":
-                gui_form.mark(ttk.Label(F.frame, text="G-code:"),
+                gui_form.mark(ttk.Label(F.frame, text="G-code"),
                               "label").grid(row=F._next(None), column=0,
                                             sticky="w")
                 txt = tk.Text(F.frame, height=5, width=30, font="MewMono",
@@ -5600,6 +5639,8 @@ class _GcodeChangesMixin:
             pane.destroy()
             self._gce_wc = None
             self.gce.grid()
+            self._gce_head_parts[2].grid()
+            self._gce_layout_soon()
             self._gce_wc_btn.set_on(False)
             if getattr(self, "_gce_wc_showed_code", False):
                 self._gce_wc_showed_code = False
@@ -5619,24 +5660,26 @@ class _GcodeChangesMixin:
         right = self.gce.get_text()
         mid = self.gce.master
         pane = ttk.Frame(mid)
-        pane.grid(row=1, column=0, sticky="nsew")
+        pane.grid(row=2, column=0, sticky="nsew")
         self.gce.grid_remove()
+        self._gce_head_parts[2].grid_remove()   # Look at, Hide header
+        self._gce_layout_soon()                 # two columns need more room
         self._gce_wc = pane
         self._gce_wc_btn.set_on(True)
         pane.columnconfigure(0, weight=1, uniform="wc")
         pane.columnconfigure(1, weight=1, uniform="wc")
-        pane.rowconfigure(1, weight=1)
+        pane.rowconfigure(2, weight=1)
         lt = ("This design's plain output"
               if self._gce_from_designer() else "The file as opened")
         # the column titles wrap to their column: the G-code panel is narrow,
         # and the right one was cut off mid-word
         titles = [ttk.Label(pane, text=lt, style="Hint.TLabel",
                             justify="left", wraplength=120),
-                  ttk.Label(pane, text="This text  (← what changed each line)",
+                  ttk.Label(pane, text="This text, and what changed each line",
                             style="Hint.TLabel", justify="left",
                             wraplength=120)]
         for col, lab in enumerate(titles):
-            lab.grid(row=0, column=col, sticky="nw")
+            lab.grid(row=1, column=col, sticky="nw", pady=(0, 2))
 
         def wrap(_e=None):
             try:
@@ -5656,13 +5699,20 @@ class _GcodeChangesMixin:
                         selectbackground=pal["select"],
                         selectforeground=pal["fg"],
                         borderwidth=0, highlightthickness=0)
-            t.grid(row=1, column=col, sticky="nsew", padx=(0, 4))
+            t.grid(row=2, column=col, sticky="nsew", padx=(0, 4))
             for tag in ("del", "add", "chg"):
                 t.tag_configure(tag, background=pal[tag])
             t.tag_configure("why", foreground=pal["mark"])
             texts.append(t)
         sb = ttk.Scrollbar(pane, orient="vertical")
-        sb.grid(row=1, column=2, sticky="ns")
+        sb.grid(row=2, column=2, sticky="ns")
+        xb = ttk.Scrollbar(pane, orient="horizontal", command=lambda *a: [
+            t.xview(*a) for t in texts])
+        xb.grid(row=3, column=0, columnspan=2, sticky="ew")
+
+        def xfollow(f0, f1):
+            xb.set(f0, f1)
+        texts[1].configure(xscrollcommand=xfollow)
 
         def yview(*a):
             for t in texts:
@@ -5680,7 +5730,7 @@ class _GcodeChangesMixin:
             t.configure(yscrollcommand=follow(t))
         close = ttk.Button(pane, text="Back to the text",
                            command=self._gce_toggle_whatchanged)
-        close.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        close.grid(row=0, column=0, sticky="w", pady=(0, 6))
         a, b = left.split("\n"), right.split("\n")
         if len(a) + len(b) > 240000:
             texts[0].insert("1.0", "This text is too large to compare here.")
@@ -5701,7 +5751,7 @@ class _GcodeChangesMixin:
                     texts[1].insert("end", b[j1 + k],
                                     "add" if op == "insert" else "chg")
                     if why.get(j1 + k):
-                        texts[1].insert("end", "    ← " + why[j1 + k], "why")
+                        texts[1].insert("end", "    " + why[j1 + k], "why")
                 texts[1].insert("end", "\n")
         if n_changed == 0:
             texts[1].insert("1.0", "(No differences.)\n", "why")
@@ -5803,7 +5853,7 @@ class _GcodeChangesMixin:
                 self._gce_gaps_notice(gaps)
                 if not self._gce_on_page():
                     self._gce_status(
-                        "Not saved: the G-code page says why.")
+                        "Not saved: Design says why")
                 return None
         if hasattr(self, "gce") and not self._gce_on_page() \
                 and getattr(self, "_gce_gen_doc", None) \
@@ -5822,8 +5872,8 @@ class _GcodeChangesMixin:
                 return self._gce_save_text(text)
             if disk is not None:
                 self._gce_status(
-                    "This g-code was made from an older design than the "
-                    "G-code page shows. Save it from the G-code page.")
+                    "Not saved: Design has changed since this g-code was "
+                    "made")
                 return
         return super().save_gcode_as()
 
@@ -5888,7 +5938,7 @@ class _GcodeChangesMixin:
         except OSError as exc:
             self._gce_status(f"The file could not be saved: {exc}")
             return
-        self._gce_status(f"Saved {os.path.basename(path)}.")
+        self._gce_status(f"Saved {os.path.basename(path)}")
 
     # ------------------------------------------------------------------ #
     # the Export card's badge (spec 4.4: nothing reaches an export unseen)
@@ -5905,10 +5955,10 @@ class _GcodeChangesMixin:
         gui_form.mark(ttk.Label(f, textvariable=self.gce_badge_var,
                                 wraplength=360, justify="left"),
                       "live").pack(side="left")
-        b = ttk.Button(f, text="Open the G-code page",
+        b = ttk.Button(f, text="Open Design",
                        command=lambda: self._nav_select("gcode"))
         b.pack(side="left", padx=(8, 0))
-        add_tip(b, "See every change, tinted in the text, and untick any.")
+        add_tip(b, "Shows every change, tinted in the text.")
         return f
 
     def _gce_badge_count(self):
@@ -5966,6 +6016,10 @@ class _GcodeChangesMixin:
         base. A detached copy keeps its base too."""
         doc = self._gce_doc
         m = self._gce_model_now()
+        if m is None and getattr(self, "_gce_restore", None) is not None:
+            # loaded, but the page has not been shown yet: a save now must still
+            # keep the preset's edits
+            return self.gce_document.get()
         if m is None or doc["source"] not in (self._GCE_LINKED, _DETACHED):
             return ""
         flavor = self.gce_flavor.get() if self._gce_flavor_picked else ""

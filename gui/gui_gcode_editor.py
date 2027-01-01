@@ -872,7 +872,7 @@ class GcodeEditor(ttk.Frame):
                          command=lambda: self.find_step(1))
         nxt.grid(row=0, column=3, padx=2)
         add_tip(nxt, "The next match (Enter).")
-        close = ttk.Button(r0, text="✕", width=3, command=self.close_find)
+        close = ttk.Button(r0, text="Hide", command=self.close_find)
         close.grid(row=0, column=4)
         add_tip(close, "Close Find (Esc).")
         r0b = ttk.Frame(bar, padding=(0, 2, 0, 0))
@@ -930,7 +930,7 @@ class GcodeEditor(ttk.Frame):
         gui_form.mark(ttk.Label(bar, textvariable=self._goto_msg,
                                 style="Hint.TLabel"), "live").pack(
             side="left", padx=(10, 0))
-        close = ttk.Button(bar, text="✕", width=3, command=self.close_goto)
+        close = ttk.Button(bar, text="Hide", command=self.close_goto)
         close.pack(side="right")
         add_tip(close, "Close Go to line (Esc).")
         ent.bind("<Return>", lambda _e: self._key(self._goto_from_bar))
@@ -1116,7 +1116,7 @@ def _line_renumber(src, dst):
             continue
         # a changed run pairs its lines in order, but never with a line
         # that is only a comment: `dst` has the export's own (the layer
-        # markers, the start block's notes) and `src` has none, so pairing
+        # markers, the header's notes) and `src` has none, so pairing
         # with them put the lead-in move on `;LAYER_COUNT:20`, two lines up,
         # and clicking the lead-in lit nothing. Lines past the pairs take
         # the run's last line.
@@ -1255,16 +1255,16 @@ class _GcodeEditorMixin:
                            command=lambda: self._gce_help_toggle())
         helpb.pack(side="right")
         self._gce_help_btn = helpb
-        add_tip(helpb, "An index of g-code commands (a dwell, an arc, a "
-                       "temperature…) in this text's flavor, and how this "
-                       "page works.")
+        add_tip(helpb, "Look up a g-code command in this text's syntax, and "
+                       "how this page works.")
         # the shared code still refreshes this one by name
         self.gcode_text_status = tk.StringVar(value="")
         if hasattr(self, "_gw_build_state"):
             self._gw_build_state()          # unsaved state, job stats
 
         # -- the ribbon: Fusion's captioned tool groups -------------------- #
-        from gui_gcode_cad import ToolButton, ribbon_group, GROUP_TINT
+        from gui_gcode_cad import (ToolButton, ribbon_group, GROUP_TINT,
+                                   TOOL_PADY)
         rib = ttk.Frame(page, style="Bar.TFrame", padding=(margin - 4, 0,
                                                            margin, 0))
         rib.grid(row=1, column=0, sticky="ew")
@@ -1274,7 +1274,7 @@ class _GcodeEditorMixin:
         def tool(row, grp, glyph, text, tip, command=None, menu=None):
             b = ToolButton(row, glyph, text, command=command, menu=menu,
                            tint=GROUP_TINT[grp], tip=tip)
-            b.pack(side="left", padx=1, pady=(3, 0))
+            b.pack(side="left", padx=1, pady=TOOL_PADY)
             # a click on a greyed tool puts its reason on the status line
             b.say = lambda text: self.status.set(text)
             return b
@@ -1284,17 +1284,17 @@ class _GcodeEditorMixin:
         ins = ribbon_group(rib, "Inspect")
         self._gce_code_btn = tool(
             ins, "inspect", "code", "G-code\n(G)",
-            "Show or hide the g-code text (G). Type in it directly if you "
-            "prefer g-code: what you type shows up in the tree.",
+            "Show or hide the g-code text (G). You can type in it, and the "
+            "tree follows.",
             command=lambda: self._gce_toggle_code())
         tool(ins, "inspect", "find", "Find",
-             "Find and replace in the g-code. In the g-code text, Ctrl+F "
-             "and Ctrl+H open it too; elsewhere Ctrl+F finds a setting.",
+             "Find and replace in the g-code (Ctrl+F while the text is "
+             "active).",
              command=self._gce_find)
         self._gce_wc_btn = tool(
             ins, "inspect", "compare", "Compare",
-            "This design's plain g-code beside this text, each "
-            "difference labelled with what made it. Press again to go back.",
+            "This text beside the design's plain g-code, with what made each"
+            " difference.",
             command=self._gce_toggle_whatchanged)
         self._gce_inspect = ins         # the view tools join it
         fil = ribbon_group(rib, "File", last=True)
@@ -1303,11 +1303,8 @@ class _GcodeEditorMixin:
             self._build_gce_work_tools(fil, tool)   # Save design, Open, Send
         self._gce_syntax_btn = tool(
             fil, "file", "flavor", "Syntax",
-            "The syntax this text is written in: your printer firmware's "
-            "flavor of g-code. It starts as the Printer & collector page's choice; "
-            "changing it respells the commands (a pause, a wait, a "
-            "message), never the nozzle's path. Edit flavors… makes, "
-            "imports and exports your own.",
+            "The firmware syntax this text is written in. Changing it "
+            "respells the commands and leaves the nozzle's path alone.",
             menu=self._gce_flavor_menu)
         # Quality, Export (which holds what Output options did) and Presets:
         # the designer's own cards (gui_gcode_panels)
@@ -1425,7 +1422,7 @@ class _GcodeEditorMixin:
                                 foreground="#c0392b", justify="left"),
                       "live").pack(side="left")
 
-        # the old Refresh button: no job on this page, but the shared
+        # a hidden button with no job on this page, but the shared
         # _sync_result_buttons still enables it by name
         self.view_gcode_btn = ttk.Button(self._legacy_holder_for_gce(),
                                          state="disabled")
@@ -1501,7 +1498,7 @@ class _GcodeEditorMixin:
             head, textvariable=self.gce_help_fl_var, style="Hint.TLabel"),
             "live")
         hflavor.grid(row=0, column=1, sticky="w", padx=(8, 0))
-        ttk.Button(head, text="✕", width=3,
+        ttk.Button(head, text="Close",
                    command=lambda: self._gce_help_toggle(False)).grid(
             row=0, column=3, sticky="e", padx=(4, 0))
         self.gce_help_q = tk.StringVar(value="")
@@ -1580,7 +1577,7 @@ class _GcodeEditorMixin:
         tree.delete(*tree.get_children(""))
         for i, r in enumerate(rows):
             tree.insert("", "end", iid=str(i), text=r["topic"],
-                        values=(r["example"].split("\n")[0] or "—",))
+                        values=(r["example"].split("\n")[0],))
         if rows:
             tree.selection_set("0")
         self._gce_help_pick()
@@ -1689,10 +1686,8 @@ class _GcodeEditorMixin:
         # the designer's own settings, so the section shows for a file only
         conv = gui_widgets.Disclosure(
             props, "Generate settings", open=False,
-            tip="How Generate turns this opened file into fibers (there is "
-                "no separate conversion step): the fiber "
-                "diameter, the tube facets, the sag solver and the mesh "
-                "detail.")
+            tip="The fiber diameter, sag solver and mesh detail Generate "
+                "uses for this opened file.")
         conv.grid(row=9, column=0, sticky="ew")
         gform = ttk.Frame(conv.body)
         gform.grid(row=0, column=0, sticky="ew")
@@ -1718,33 +1713,30 @@ class _GcodeEditorMixin:
         head.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         title = ttk.Label(head, text="G-code", font="MewSection")
         self.gce_caret_var = tk.StringVar(value="")
-        # a fixed width in the one-row layout, so the row never grows under
-        # the buttons
+        # fills the room between the title and Close without asking for more,
+        # so the row does not grow under the button
         caret = gui_form.mark(ttk.Label(head, textvariable=self.gce_caret_var,
-                                        style="Hint.TLabel", width=20), "live")
-        look = ttk.Button(head, text="Look at", command=self._gce_look_at)
-        add_tip(look, "Zoom the picture onto the caret's line, or the "
-                      "selected lines, from where you are looking now.")
-        self._gce_look_btn = look
-        close = ttk.Button(head, text="✕", width=3,
+                                        style="Hint.TLabel", width=1), "live")
+        close = ttk.Button(head, text="Close",
                            command=lambda: self._gce_toggle_code(False))
         add_tip(close, "Hide the g-code text (G).")
         self._gce_code_close = close
-        # one row while it fits; a narrow box puts the caret and Look at on
-        # a second row, so the box can be as thin as its title and close
-        self._gce_head = head
-        self._gce_head_parts = (title, caret, look, close)
-        sp = gui_fonts.SP["m"]
-        self._gce_head_need = (title.winfo_reqwidth() + caret.winfo_reqwidth()
-                               + look.winfo_reqwidth()
-                               + close.winfo_reqwidth() + 3 * sp)
-        self._gce_head_wide = None
-        self._gce_head_reflow()
-        head.bind("<Configure>", self._gce_head_reflow, add="+")
+        title.grid(row=0, column=0, sticky="w")
+        caret.grid(row=0, column=1, sticky="ew", padx=(gui_fonts.SP["m"], 0))
+        close.grid(row=0, column=2, sticky="e")
+        head.columnconfigure(1, weight=1)
+        tools = ttk.Frame(mid)
+        tools.grid(row=1, column=0, sticky="w", pady=(0, 4))
+        look = ttk.Button(tools, text="Look at", command=self._gce_look_at)
+        add_tip(look, "Zoom the picture onto the caret's line, or the "
+                      "selected lines, from where you are looking now.")
+        look.grid(row=0, column=0, padx=(0, 6))
+        self._gce_look_btn = look
         self._gce_hide_header = tk.BooleanVar(value=False)
         self._gce_header_button = ttk.Button(
-            mid, text="Hide header", command=self._gce_toggle_header)
-        self._gce_header_button.grid(row=1, column=0, sticky="w")
+            tools, text="Hide header", command=self._gce_toggle_header)
+        self._gce_header_button.grid(row=0, column=1)
+        self._gce_head_parts = (title, close, tools)
         # the title row drags the box (not its buttons)
         self._gce_drag_bind("code", mid, head,
                             *[w for w in head.winfo_children()
@@ -1860,8 +1852,8 @@ class _GcodeEditorMixin:
         self._gce_pv_btn = ttk.Button(side, text="Update preview",
                                       command=self._gce_pv_kick_now)
         add_tip(self._gce_pv_btn,
-                "Rebuild the picture from the text now. A large text updates "
-                "only when you ask, so typing stays quick.")
+                "Rebuild the picture from the text. A large text is not "
+                "redrawn while you type.")
         if panel is not None:
             self._build_scaffold_preview_options(flow)
             # stopping the picture is the designer's switch, kept there
@@ -1913,12 +1905,10 @@ class _GcodeEditorMixin:
         self._gce_pv_schedule(now=True, force=True)
 
     def _gce_corner_refresh(self):
-        """The corner box: the picture's status when it has one, else the
-        one hint the page keeps on screen."""
+        """The corner box: the picture's status, hidden when it has none."""
         pv = getattr(self, "_gce_pv_panel", None)
         st = pv._status_var.get().strip() if pv is not None else ""
-        self.gce_corner_var.set(st or ("Press G for the g-code"
-                                       if not self._gce_code_shown else ""))
+        self.gce_corner_var.set(st[:1].upper() + st[1:])
         # the override follows the picture, whoever reduced it: its build,
         # or the panel drawing its tubes as lines
         if pv is not None:
@@ -2006,6 +1996,9 @@ class _GcodeEditorMixin:
                     self._gce_sized()["code"] = (fit, None)
             cw, ch = self._gce_sized().get("code", (cw, None))
             ch = avail if ch is None else ch
+            if getattr(self, "_gce_wc", None) is not None:
+                # Compare is two columns of the same text and their notes
+                cw = max(cw, min(2 * cw, int(W * 0.55)))
             cw = min(max(self._gce_code_min_width(), cw), max(1, W - 2 * m))
             ch = min(max(140, ch), max(1, avail))
             x, y = self._gce_drag_spot("code", W - m - cw, m, cw, ch, W, H)
@@ -2086,46 +2079,14 @@ class _GcodeEditorMixin:
             self._gce_intro.lift()
 
     # -- dragging and resizing the boxes over the picture ------------------- #
-    def _gce_head_reflow(self, _e=None):
-        """The box's title row: one row while the box is wide enough for
-        title, caret position, Look at and close; narrower, the caret and
-        Look at drop to a second row under the title and close."""
-        head = self._gce_head
-        w = head.winfo_width()
-        wide = w <= 1 or w >= self._gce_head_need
-        if wide == self._gce_head_wide:
-            return
-        self._gce_head_wide = wide
-        title, caret, look, close = self._gce_head_parts
-        sp = gui_fonts.SP["m"]
-        for part in self._gce_head_parts:
-            part.grid_forget()
-        for col in range(4):
-            head.columnconfigure(col, weight=0)
-        head.columnconfigure(3 if wide else 1, weight=1)
-        title.grid(row=0, column=0, sticky="w")
-        close.grid(row=0, column=3, sticky="e")
-        if wide:
-            caret.configure(width=20)
-            caret.grid(row=0, column=1, sticky="w", padx=(sp, 0))
-            look.grid(row=0, column=2, padx=(sp, 0))
-        else:
-            caret.configure(width=1)        # fills the room, clipped if short
-            look.grid(row=1, column=0, sticky="w", pady=(4, 0))
-            caret.grid(row=1, column=1, columnspan=3, sticky="ew",
-                       padx=(sp, 0), pady=(4, 0))
-        if getattr(self, "_gce_text_shown", False):
-            look.grid_remove()
-            close.grid_remove()
-
     def _gce_code_min_width(self):
-        """Narrowest the box goes: its title with the close button on one
-        row, Look at with a little of the caret position under it."""
+        """Narrowest the box goes: its title with a little of the caret
+        position and Close, or the buttons under them."""
         try:
-            title, _c, look, close = self._gce_head_parts
-            row0 = title.winfo_reqwidth() + close.winfo_reqwidth()                 + gui_fonts.SP["m"]
-            row1 = look.winfo_reqwidth() + 60
-            return max(row0, row1) + 14
+            title, close, tools = self._gce_head_parts
+            return max(title.winfo_reqwidth() + close.winfo_reqwidth()
+                       + gui_fonts.SP["m"] + 60,
+                       tools.winfo_reqwidth()) + 14
         except tk.TclError:
             return 220
 
@@ -2154,9 +2115,8 @@ class _GcodeEditorMixin:
         while the box keeps one place for them all."""
         if getattr(self, "_gce_form", None) is None:
             return None
-        # "Footprint · scaffold 2" is Footprint's size too
         title = getattr(self, "_gce_form_title", "") or ""
-        return ("form", title.split(" · ")[0])
+        return ("form", title)
 
     def _gce_sized(self):
         """The size the user dragged each box to, ``{key: (w, h)}`` (an `h`
@@ -2305,38 +2265,22 @@ class _GcodeEditorMixin:
             w.bind("<ButtonRelease-1>", stop, add="+")
 
     def _gce_drag_bind_form(self, host):
-        """The edit box's title row is the open panel's first grid row
-        (its title, built with the panel); bind it once per panel. The
-        rest of that row is the panel's own background, so a press there
-        drags only above the row's foot, and the cursor says so."""
+        """The open panel's title bar (`_gce_host_bar`) moves the edit box;
+        bind it once per panel."""
         if getattr(self, "_gce_drag_host", None) is host:
             return
         self._gce_drag_host = host
-        fb = self._gce_formbox
-        title = [w for w in host.grid_slaves(row=0)
-                 if isinstance(w, ttk.Label)]
-        self._gce_drag_bind("form", fb, *title)
-
-        def on_strip(e):
-            try:
-                return e.y < host.grid_bbox(0, 0)[3]
-            except (tk.TclError, IndexError):
-                return False
-
-        def hover(e):
-            want = "fleur" if on_strip(e) else ""
-            if str(host.cget("cursor")) != want:
-                host.configure(cursor=want)
-        self._gce_drag_bind("form", fb, host, strip=on_strip)
-        host.bind("<Motion>", hover, add="+")
+        bar = host._bar
+        self._gce_drag_bind("form", self._gce_formbox, bar, *(
+            w for w in bar.winfo_children() if isinstance(w, ttk.Label)))
 
     def _gce_undo(self):
         """The page's Undo: the buttons, the tree and the keys all come
         here (`gui_gcode_work` adds a design change that is waiting)."""
-        self._gce_step_said(self.gce.undo, "Undone.")
+        self._gce_step_said(self.gce.undo, "Undone")
 
     def _gce_redo(self):
-        self._gce_step_said(self.gce.redo, "Redone.")
+        self._gce_step_said(self.gce.redo, "Redone")
 
     def _gce_step_said(self, step, said):
         """Take one undo step, and when it took one, say so on the status
@@ -2379,7 +2323,7 @@ class _GcodeEditorMixin:
 
     def _gce_full_window(self, on):
         """The page takes the whole window: its tools join the top row, and
-        the preview's display strip joins the bottom row after Cancel, so
+        the preview's display strip joins the bottom row after Generate, so
         the picture gets the full height under the ribbon. The status line
         under the bar stays as every other page has it: this page's own
         messages (`_gce_status`) and Generate's progress and refusals are
@@ -2395,12 +2339,7 @@ class _GcodeEditorMixin:
             else self._nav_context.pack_forget()
         if disp is not None:
             if cad and bar is not None:
-                # after Cancel: the progress bar, while a run shows it, packs
-                # after Cancel too and so lands between the two
-                cancel = getattr(self, "cancel_btn", None)
-                disp.pack(in_=bar, side="left", padx=(8, 0),
-                          **({"after": cancel} if cancel is not None
-                             and cancel.master is bar else {}))
+                disp.pack(in_=bar, side="left", padx=(8, 0))
                 disp.lift()
                 if not getattr(self, "_gce_disp_bound", False):
                     bar.bind("<Configure>", self._gce_disp_fit, add="+")
@@ -2412,9 +2351,7 @@ class _GcodeEditorMixin:
     def _gce_disp_fit(self, _e=None):
         """Fit the display row to what the bottom row leaves it: the items
         that do not fit fold into its More link (`OneRow.fit`), so a narrow
-        window never cuts a toggle mid-word. The room is counted with the
-        progress bar on the row at its full length even while it is off, so
-        a run starting neither shortens the bar nor shuffles the toggles."""
+        window never cuts a toggle mid-word."""
         flow = getattr(self, "_gce_flow", None)
         bar = getattr(self, "_shell_bar", None)
         disp = getattr(self, "_gce_disp", None)
@@ -2430,9 +2367,6 @@ class _GcodeEditorMixin:
                 return
             # the bar's request less the row's: what everything else asks
             other = bar.winfo_reqwidth() - flow.winfo_reqwidth()
-            prog = getattr(self, "progress", None)
-            if prog is not None and prog.winfo_manager() != "pack":
-                other += prog.winfo_reqwidth() + 24     # its padx=12 each side
             flow.fit(have - other)
         except tk.TclError:
             return
@@ -2478,36 +2412,6 @@ class _GcodeEditorMixin:
             self._gce_check_design()
         self._gce_pv_refresh_if_stale()
         self._gce_refresh_controls()
-        self._gce_say_arrival()
-
-    #: Design's line on arrival, as Calibrate has its own: where to start
-    _GCE_ARRIVAL = ("Design: the tree on the left is your print. Press "
-                    "Parameters to set a scaffold's size, layers, layer "
-                    "angles and fiber spacing, or New scaffold to add one. "
-                    "Then press Generate.")
-
-    def _gce_say_arrival(self):
-        """Say where to start, in the status line, on arriving at Design
-        from another page or from Calibrate. Calibrate's own line is not
-        Design's: a stranger read "Calibrate is optional…" on this page."""
-        if getattr(self, "_cal_on", False):
-            return                      # Calibrate says its own
-        if self._gce_doc.get("source") == self._GCE_FILE:
-            return                      # an opened file is not a design
-        text = self._GCE_ARRIVAL
-        boot = getattr(self, "_boot_design_preset", None)
-        work = getattr(self, "gce_work_var", None)
-        if boot and work is not None \
-                and work.get().endswith("starting design"):
-            # the startup preset is on the page, untouched: say it is a
-            # place to start from, not the user's own work
-            text = ("Design: the print on the left is the starting design "
-                    "“%s”, to change into yours. " % boot.get("name", "")
-                    + text.split(". ", 1)[1])
-        try:
-            self.status.set(text)
-        except (AttributeError, tk.TclError):
-            pass
 
     def _load_gcode_text(self):
         """The shared refresh after a run or a viewer-tab visit. The page owns
@@ -2540,7 +2444,7 @@ class _GcodeEditorMixin:
     def _copy_gcode_text(self):
         self._copy_text(self.gce.get_text() if hasattr(self, "gce")
                         else self.gcode_text.get("1.0", "end-1c"))
-        self.status.set("G-code copied to clipboard.")
+        self.status.set("Copied the g-code")
 
     # ------------------------------------------------------------------ #
     # the linked source: regenerate from the designer
@@ -2653,7 +2557,7 @@ class _GcodeEditorMixin:
         self._gce_stop_regen()
         # the picture building now draws the text this one replaces
         self._gce_pv_void_now()
-        self.gce_link_var.set("This page's design · updating…")
+        self.gce_link_var.set("This page's design (updating…)")
         creationflags = 0x08000000 if IS_WINDOWS else 0
         try:
             proc = subprocess.Popen(
@@ -2912,9 +2816,7 @@ class _GcodeEditorMixin:
             self._gce_notice_hide()
         # the arrival line ("the print on the left is the starting design
         # ...") stayed under an opened file, naming a design not on the page
-        self._gce_status("Opened %s. Generate turns it into fibers for "
-                         "Simulation; Back to this design returns to your "
-                         "design." % os.path.basename(path))
+        self._gce_status("Opened %s" % os.path.basename(path))
         self._gce_set_link_label()
         self._gce_render_changes()
         self._gce_pv_schedule(now=True)
@@ -2941,17 +2843,17 @@ class _GcodeEditorMixin:
     def _gce_set_link_label(self):
         doc = self._gce_doc
         if doc["source"] == self._GCE_FILE:
-            self.gce_link_var.set("● File: "
+            self.gce_link_var.set("File: "
                                   + os.path.basename(doc["path"] or ""))
             self._gce_src_tool(self._gce_relink_btn, True)
             self._gce_convert.grid()
         else:
-            self.gce_link_var.set("● This page's design")
+            self.gce_link_var.set("This page's design")
             self._gce_src_tool(self._gce_relink_btn, False)
             self._gce_convert.grid_remove()
         n = self.gce.line_count() if self.gce.get_text() else 0
         self.gcode_text_status.set(
-            f"{n} lines · {self.gce_flavor.get()}" if n else "")
+            f"{n} lines, {self.gce_flavor.get()}" if n else "")
 
     def _gce_src_tool(self, btn, on):
         """Back to this design shows in the File group only while the text
@@ -2959,8 +2861,9 @@ class _GcodeEditorMixin:
         if bool(btn.winfo_manager()) == on:
             return
         if on:
+            from gui_gcode_cad import TOOL_PADY
             first = [w for w in btn.master.pack_slaves() if w is not btn]
-            btn.pack(side="left", padx=1, pady=(3, 0),
+            btn.pack(side="left", padx=1, pady=TOOL_PADY,
                      **({"before": first[0]} if first else {}))
         else:
             btn.pack_forget()
@@ -3021,7 +2924,7 @@ class _GcodeEditorMixin:
             state="normal" if self.gce.can_redo() else "disabled")
         n = self.gce.line_count() if has else 0
         self.gcode_text_status.set(
-            f"{n} lines · {self.gce_flavor.get()}" if n else "")
+            f"{n} lines, {self.gce_flavor.get()}" if n else "")
         if hasattr(self, "save_gcode_btn"):
             self._refresh_result_controls()
 
@@ -3191,7 +3094,7 @@ class _GcodeEditorMixin:
                 spec = None
             if spec is not None:
                 chips.append((f"Your printer line: {spec[0]}",
-                              f"after line {spec[1]} · set on the "
+                              f"after line {spec[1]}, set on the "
                               "Printer & collector page", None))
         return chips
 
@@ -3398,18 +3301,19 @@ class _GcodeEditorMixin:
     def _gce_export_preview_start(self):
         """Run the export solver without replacing the user's Generate result."""
         if getattr(self, "proc", None) is not None:
-            self._gce_pv_panel.set_status("Wait for Generate to finish first.")
+            self._gce_pv_panel.set_status("Not drawn: Generate is still running")
             return
         if getattr(self, "_gce_regen", None) is not None:
-            self._gce_pv_panel.set_status("Wait for the design to finish updating.")
+            self._gce_pv_panel.set_status("Not drawn: the design is still updating")
             return
         if getattr(self, "_gce_pv_full", None) is None:
-            self._gce_pv_panel.set_status("Wait for the live preview first.")
+            self._gce_pv_panel.set_status("Not drawn: the live preview is still building")
             return
         self._gce_export_preview_cancel()
         shown = self.gce.get_text()
         if not shown.strip():
-            self._gce_pv_panel.set_status("Nothing to draw yet. Press New scaffold, or open a g-code file, and it draws here.")
+            self._gce_pv_panel.set_status("Nothing to draw: no scaffold and "
+                                          "no g-code")
             return
         try:
             args, gcode, depo, options = self._gce_export_preview_args()
@@ -3455,8 +3359,9 @@ class _GcodeEditorMixin:
                     result = self._gce_depo_picture(depo, gcode, shown,
                                                     options, basis)
                 except Exception as exc:  # noqa: BLE001 -- cache missing or invalid
-                    code, tail = 1, [str(exc)]
-            events.put(("done", (code, " ".join(tail), result)))
+                    code, tail = 1, ["preview.py: error: %s" % (
+                        str(exc) or type(exc).__name__)]
+            events.put(("done", (code, tail, result)))
 
         threading.Thread(target=read_worker, daemon=True).start()
         if getattr(self, "_sub_draft", None) is None:
@@ -3661,15 +3566,16 @@ class _GcodeEditorMixin:
             return
         self._gce_eq_proc = None
         self._progress_idle()
-        code, log, result = done
+        code, said, result = done
         if code or shown != self.gce.get_text():
             self._gce_pv_panel.set_status(
-                "Export-quality preview failed: " + log if code else
-                "The design changed; showing the live preview.", error=bool(code))
+                "Export-quality preview failed: "
+                + self._failure_message(code, said) if code else
+                "Design changed: showing the live preview", error=bool(code))
             return
         self._gce_eq_previous = getattr(self, "_gce_pv_full", None)
         self._gce_pv_apply(result[0], result[1], None)
-        self.status.set("Export-quality preview ready")
+        self.status.set("Preview at export quality")
 
     def _gce_pv_on_map(self, _e=None):
         panel = self._gce_pv_panel
@@ -3694,7 +3600,7 @@ class _GcodeEditorMixin:
     #: an input of the picture besides its text and zero moved since it was
     #: drawn (a Physics value, a Calibrate Apply), or a redraw was asked for
     #: while the page was hidden. The text can be unchanged (a fusion φ), so
-    #: the key alone kept the old picture and its "not calibrated" line.
+    #: the key alone would keep the old picture.
     _gce_pv_missed = False
 
     def _gce_pv_stale(self):
@@ -3735,7 +3641,7 @@ class _GcodeEditorMixin:
         if not getattr(self, "_gce_pv_holding", False):
             self._gce_pv_holding = True
             self._gce_pv_status0 = panel._status_var.get()
-        panel.set_status("The picture updates when you press Done.")
+        panel.set_status("Picture not updated while editing")
 
     def _gce_pv_release(self, rebuild):
         """The form closed: rebuild the picture once, or (nothing to
@@ -3773,8 +3679,7 @@ class _GcodeEditorMixin:
             self._gce_pv_btn.pack(side="left", padx=(8, 0))
             self.root.after_idle(self._gce_disp_fit)
             self._gce_pv_panel.set_status(
-                "This text is large, so the picture updates when you press "
-                "Update preview.")
+                "Large file: picture not updated")
             self._gce_pv_after = self.root.after(
                 _RECORD_IDLE_MS, lambda: self._gce_pv_kick(draw=False))
             return
@@ -3830,8 +3735,7 @@ class _GcodeEditorMixin:
             # ~1 GB beside a worker solving the same tube is the two at once.
             # Held, and drawn when the run ends (`_gce_result_ready`).
             self._gce_pv_run_hold = True
-            panel.set_status("Generate is running: the picture is drawn "
-                             "when it finishes.")
+            panel.set_status("Not redrawn while Generate runs")
             return
         if self._gce_pv_waiting() and not force:
             # queued before the form opened
@@ -3842,7 +3746,7 @@ class _GcodeEditorMixin:
             draw = False
         shown = self.gce.get_text()
         if not shown.strip():
-            panel.set_status("Nothing to draw yet. Press New scaffold, or open a g-code file, and it draws here.")
+            panel.set_status("Nothing to draw: no scaffold and no g-code")
             return
         if not draw and self.gce.line_count() > _RECORD_ONLY_MAX_LINES:
             return
@@ -4122,6 +4026,8 @@ class _GcodeEditorMixin:
                         continue
             except BuildSuperseded:
                 continue        # the newer job's own picture replaces it
+            except MemoryError:
+                paths, meta, err = None, None, "out of memory"
             except Exception as exc:  # noqa: BLE001
                 paths, meta, err = None, None, str(exc)
             self._gce_pv_results.put((gen, paths, meta, err, adopt, draw))
@@ -4187,16 +4093,39 @@ class _GcodeEditorMixin:
         secs = time.monotonic() - began[1]
         if secs < self._GCE_PV_PROGRESS_S:
             return
+        self._gce_pv_drop_other()
         st = getattr(self, "_gce_pv_stage", None)
         words = st[1] if st is not None and st[0] == self._gce_pv_gen             else "waiting for the last picture"
         meta = self._gce_pv_state.get("meta") or {}
-        head = "toolpath only · " if meta.get("provisional") else ""
-        line = "%supdating… %s · %d s" % (head, words, int(secs))
+        head = "Toolpath only, " if meta.get("provisional") else ""
+        line = "%supdating… %s, %d s" % (head, words, int(secs))
         # compared with the last line written, never read back from Tk: a
         # Tk call here waits for the busy worker to hand over the GIL
         if getattr(self, "_gce_pv_progress_line", None) != (began, line):
             self._gce_pv_progress_line = (began, line)
             self._gce_pv_panel.set_status(line)
+
+    #: the print the picture on screen is of (`_gce_pv_print`)
+    _gce_pv_drawn = None
+
+    def _gce_pv_print(self):
+        """Hook: which print the page holds. Calibrate's differ from the
+        Design's, and share this one picture."""
+        return "design"
+
+    def _gce_pv_drop_other(self):
+        """Take the picture down when it is of another print. It may stay during
+        a quick build, but not a long one or after a failed one. The camera is
+        kept."""
+        if self._gce_pv_drawn in (None, self._gce_pv_print()):
+            return
+        self._gce_pv_drawn = None
+        # nothing for `_gce_pv_show` to put back (see `_gce_c_mode_changed`)
+        self._gce_pv_full = None
+        self._gce_pv_state.update(paths=None, meta=None, lines_pd=None,
+                                  tubes_pd=None, gcode_pd=None,
+                                  display_mode=None, status="")
+        self._gce_pv_panel.clear()
 
     def _gce_pv_apply(self, paths, meta, err):
         panel = self._gce_pv_panel
@@ -4204,13 +4133,17 @@ class _GcodeEditorMixin:
         if getattr(self, "_gce_pv_gap", False):
             return      # a build from before the tube stopped closing
         if err:
-            # the last good picture stays (spec 10.4)
+            # the last good picture of this print stays
+            self._gce_pv_drop_other()
             msg = ("nothing in this text deposits fiber"
-                   if "no deposition" in err else err)
-            panel.set_status(f"Not redrawn: {msg}.", error=True)
+                   if "no deposition" in err else
+                   "curved collectors are not shown on this page"
+                   if "five_axis" in err else err)
+            panel.set_status(f"Not redrawn: {msg.rstrip('.')}", error=True)
             return
         pts = np.concatenate(paths, axis=0)
         lo, hi = pts.min(axis=0), pts.max(axis=0)
+        self._gce_pv_drawn = self._gce_pv_print()
         state.update(paths=paths, meta=meta, lines_pd=None, tubes_pd=None,
                      gcode_pd=None, display_mode=None,
                      diag=float(np.linalg.norm(hi - lo)),
@@ -4221,9 +4154,10 @@ class _GcodeEditorMixin:
             self._gce_pv_reframe = False
             state.update(framed_diag=None, camera=None)
         tube = "radius" in meta
-        bits = [f"{meta.get('n_paths', len(paths))} fibers"]
+        n = meta.get("n_paths", len(paths))
+        bits = ["%s fiber%s" % (n, "" if n == 1 else "s")]
         if tube:
-            bits.append(f"mandrel Ø{2 * meta['radius']:.3f} mm")
+            bits.append(f"mandrel Ø{2 * meta['radius']:.4g} mm")
         if meta.get("physics"):
             shipped = getattr(self, "_physics_is_shipped", None)
             bits.append("lab physics (not calibrated)"
@@ -4237,7 +4171,7 @@ class _GcodeEditorMixin:
         elif meta.get("sag_refused"):
             # first, not last: at the end of a long line it was missed, and
             # it is the one bit that says the picture is not the landing
-            bits.insert(0, "NOT the real landing, drawn without sag: "
+            bits.insert(0, "Not the real landing, drawn without sag: "
                         f"{meta['sag_refused']}")
         import gui_preview
         reduced = gui_preview.display_thin_note(meta)
@@ -4249,12 +4183,12 @@ class _GcodeEditorMixin:
         # and Send are pressed, so a print off the plate is said here, first
         off = self._gce_off_plate(meta)
         if off:
-            bits.insert(0, "part of the print is off the plate (Setup: "
+            bits.insert(0, "Part of the print is off the plate (Setup: "
                         "Collector size, Position, G-code zero)")
-        state["status"] = " · ".join(bits)
+        state["status"] = ", ".join(bits)
         if meta.get("provisional"):
-            state["status"] = (f"toolpath only · {meta.get('layers')} layers"
-                               " · updating…")
+            state["status"] = (f"Toolpath only, {meta.get('layers')} layers, "
+                               "updating…")
         state["status_error"] = off
         self._gce_pv_full_btn_sync(gui_preview.preview_reduced(meta))
         # the bottom bar's boxes say what the picture shows
@@ -4583,9 +4517,9 @@ class _GcodeEditorMixin:
 
     def _gce_pv_subtitle(self):
         if self._gce_doc["source"] == self._GCE_FILE:
-            return "The whole file · commanded path, unless the physics " \
+            return "The whole file: commanded path, unless the physics " \
                    "and sag switches say otherwise."
-        return "The whole print, every scaffold · drawn from this text."
+        return "The whole print, drawn from this text."
 
     # the designer's display-toggle fan-out reaches this panel too
     def _pv_refresh_display(self):
@@ -4666,8 +4600,7 @@ class _GcodeEditorMixin:
                 and not self._gce_edited():
             # never filled in: the page has not been opened yet, or its first
             # fill is still running. Its text would be the designer's own
-            # Generate, so build that now. The first press from Setup used to
-            # open Design and build nothing
+            # Generate, so build that now.
             if doc["source"] is None:
                 doc["source"] = self._GCE_LINKED
                 self._gce_set_link_label()
@@ -4983,7 +4916,7 @@ class _GcodeEditorMixin:
         except OSError as exc:
             self._gce_notice_show(f"The file could not be saved: {exc}", [])
             return
-        self.status.set(f"Saved {os.path.basename(path)}.")
+        self.status.set(f"Saved {os.path.basename(path)}")
         if hasattr(self, "_gw_saved_gcode"):
             self._gw_saved_gcode()
 
@@ -4999,14 +4932,14 @@ class _GcodeEditorMixin:
         if mode != "gcode" or not hasattr(self, "gce"):
             return super()._summary_target(mode)
         doc = self._gce_doc
-        edited = " · hand-edited" if self._gce_edited() else ""
+        edited = ", hand-edited" if self._gce_edited() else ""
         if doc["source"] == self._GCE_FILE:
-            return ("G-code window · opened file",
+            return ("Design, opened file",
                     os.path.basename(doc["path"] or "") + edited)
         if doc["source"] == "detached":
-            return ("G-code window · detached copy",
+            return ("Design, detached copy",
                     "of this page's design" + edited)
-        return "G-code window", "This page's design" + edited
+        return "Design", "This page's design" + edited
 
     def _design_signature(self, mode):
         """What this page's Generate builds is the TEXT, so a result is

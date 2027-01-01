@@ -11,9 +11,8 @@ The rest are invariants needing no reference:
   * PER-POINT DIAMETER forward-accumulates, and PER-POINT SUPPORT rests a later
     layer on an earlier fibre's LOCAL diameter.
 
-The per-point support used to be a refinement that only a mid-fibre diameter edit
-could make visible, because the physics diameter was uniform WITHIN a fibre. It is
-not any more: the deposited diameter is mass conservation at the LANDING speed
+The per-point support matters because the deposited diameter is mass conservation
+at the LANDING speed
 (`mew_deposition.diameter_by_time`), so it varies along every fibre and the
 per-point and per-fibre-scalar seedings differ by ~0.5 d (10.9 um by layer 3 of
 `_grid`). `_batch_like` therefore seeds the way the march does. KNOWN GAP: the
@@ -143,9 +142,8 @@ def _batch_like(paths, ptimes, inc_diam, *, max_accel=None):
     pd = [d if d is not None else _D for d in inc_diam]
     # The index is PRESIZED off the NOMINAL diameter, exactly as the march does
     # (`mew_incremental._INDEX_PRESIZE_MULT * _max_nominal()`), not off the physics
-    # diameters that come back. Sizing it from `max(pd)` instead used to be
-    # indistinguishable -- every fibre carried the same commanded diameter -- but the
-    # deposited diameter now varies with the landing speed, so the two sizings pick
+    # diameters that come back: the deposited diameter varies with the landing
+    # speed, so sizing from `max(pd)` would pick
     # different hash cells and find different contacts. This reference mirrors the
     # march; it does not get to choose its own cell.
     max_diam = _INDEX_PRESIZE_MULT * _D
@@ -171,17 +169,14 @@ def _batch_like(paths, ptimes, inc_diam, *, max_accel=None):
             laid_paths=rp, laid_ptimes=rt)
         # Solve, then seed the lower index the way the march does: at the PER-POINT
         # radius where the deposited diameter varies along a fibre, at the scalar
-        # where it does not (`mew_incremental._support_radii`). That used to be a
-        # distinction without a difference -- the physics diameter was uniform within
-        # a fibre unless a mid-fibre edit made it vary -- but the deposited diameter
-        # is now mass conservation at the LANDING speed, so it varies along every
-        # fibre and the two seedings part company (10.9 um, ~0.5 d, by layer 3 of
+        # where it does not (`mew_incremental._support_radii`). The deposited
+        # diameter is mass conservation at the LANDING speed, so it varies along
+        # every fibre and the two seedings differ (10.9 um, ~0.5 d, by layer 3 of
         # this fixture).
         #
         # KNOWN GAP, not a test convenience: the LOCKED EXPORT still seeds through
         # `_SagState.add_layer`, which commits one scalar radius per layer, so the
-        # export and the march now disagree by that amount. The fix belongs in
-        # `apply_sag`'s commit and is owned elsewhere; this reference mirrors the
+        # export and the march disagree by that amount. This reference mirrors the
         # march, which is the physically correct one of the two.
         out_p, out_t, layer_polys, radius = state._solve_layer(
             rp, [pd[i] for i in members], rt)
@@ -236,7 +231,7 @@ def test_incremental_equals_batch_under_physical_sag():
     causality. Tight pores so the law is in its partial-sag regime; a guard checks
     it actually changed the geometry vs the built-in default (not a no-op).
 
-    Since 2026-12-02 the built-in `sag_depth` and the calibration's law share one
+    The built-in `sag_depth` and the calibration's law share one
     c (`engine/droop_law.py`), so at default calibration they droop alike. The
     installed law therefore carries a doubled `sag_coeff`: what is pinned is that
     the seam ROUTES the calibration's law, not that the two laws differ."""
@@ -390,13 +385,13 @@ def test_kinematics_march_self_consistent():
 
 
 def test_bottom_layer_underside_rests_on_bed_across_diameter_edit():
-    """The reported bug: adjusting the fibre diameter part-way through the FIRST layer
-    made the thinner, already-laid stretch float off the build plate while the thicker
-    future stretch sat on it. Root cause: the bottom layer rested its CENTRELINE on the
-    bed, so a point's underside (centre - radius) depended on its own diameter -- thin
-    and thick stretches of one fibre no longer shared an underside plane.
+    """Adjusting the fibre diameter part-way through the FIRST layer must leave both
+    the already-laid stretch and the future one sitting on the build plate. Resting
+    the CENTRELINE on the bed would make a point's underside (centre - radius) depend
+    on its own diameter, so thin and thick stretches of one fibre would not share an
+    underside plane.
 
-    Fix: the bed rest lifts each point's centreline by its own radius, so every
+    The bed rest lifts each point's centreline by its own radius, so every
     bottom-layer point's UNDERSIDE (centre - drawn radius) lands on the bed plane,
     however the diameter varies. Edit thin->thick mid-fibre and check both the
     already-laid (thin) and the post-edit (thick) undersides sit on the bed -- and that
@@ -559,14 +554,14 @@ def test_reset_collapses():
 def test_tip_is_the_in_progress_layer_and_sagged():
     """Mid-print the tip is the layer currently being laid, SAGGED against the
     frozen structure below -- shown at its resting Z (it DIPS into the pores rather
-    than floating flat at the commanded layer height: the bug this fixes) -- and
+    than floating flat at the commanded layer height) -- and
     byte-identical to the geometry that layer commits with, so it settles with no
     snap when complete. At the end there is no tip.
 
     NB: with the bed-underside rest the whole stack sits ~one radius above the
     commanded Z (the commanded plane is the fibre UNDERSIDE / the plate, not the
     centreline), so the tip's crossover peaks legitimately rise a little above the
-    commanded height; the sag signature that guards the original floating bug is the
+    commanded height; the sag signature that guards against a floating tip is the
     DIP into the pores below the commanded plane, which a flat floating tip never has."""
     paths, ptimes = _grid()
     tmax = _tmax(ptimes)
@@ -624,8 +619,8 @@ def test_per_point_diameter_forward_accumulates():
     """The drawn (per-point) diameter forward-accumulates WITHIN a fibre: a diameter
     edit (pressure) part-way through a fibre's deposition leaves the already-laid
     stretch at its original diameter and only thickens/thins the stretch laid after
-    the edit. This is the live-sim bug the per-point pass fixes -- the old per-fibre
-    AVERAGE repainted the whole fibre (including already-laid fibre) on every edit."""
+    the edit. RED: a per-fibre AVERAGE, which repaints the whole fibre
+    (including already-laid fibre) on every edit."""
     paths, ptimes = _grid()
     end = _tmax(ptimes) + 1.0
     fi = len(paths) - 1                       # a top-layer fibre (laid last)
@@ -685,8 +680,8 @@ def test_per_point_diameter_forward_accumulates():
 
 
 def test_fat_fibre_support_uncapped_no_clip():
-    """The robust fix for the live-sim fat-crossover bug. Drive the deposited fibre
-    well past the index pre-size (the old clamp ceiling) and lay a 2-layer cross:
+    """A fat crossover is not clipped. Drive the deposited fibre
+    well past the index pre-size and lay a 2-layer cross:
 
       * BOTH the drawn diameter (committed_ppd) AND the sag-support diameter
         (committed_fibers' diam) grow past the pre-size -- neither is capped (before,
@@ -725,7 +720,7 @@ def test_fat_fibre_support_uncapped_no_clip():
         "sag-support diameter was capped at the pre-size (the clipping bug)"
 
     # a top-layer fibre (laid last) crosses the bottom layer; its highest point is a
-    # crossover, which must rest ~one TRUE diameter up, NOT at the old pinned ~1.9x.
+    # crossover, which must rest ~one TRUE diameter up.
     top = cpaths[len(paths) - 1]
     zmax = float(np.max(top[:, 2]))
     assert zmax > cap + 1e-4, \
@@ -741,9 +736,9 @@ def test_mid_layer_edit_freezes_deposited_geometry():
     portion, then edit the diameter thin->thick AT the playhead and re-advance to the
     same playhead: every point laid before the edit -- committed AND the in-progress
     layer's revealed prefix -- is byte-identical, while a fibre laid after the edit
-    still thickens. (Before the freeze-front the in-progress layer re-sagged as a
-    whole, so the already-laid thin fibre floated ~30um the instant the thick fibre
-    began -- the bug the user hit.)"""
+    still thickens. (Without the freeze-front the in-progress layer re-sags as a
+    whole, so the already-laid thin fibre floats ~30um the instant the thick fibre
+    begins.)"""
     paths, ptimes = _grid(n_layers=4, n_lines=4)
     model = _model()
     hi_p, d = _P, 0.0
@@ -842,9 +837,9 @@ def test_static_diameter_mode_keeps_nominal():
 def test_lower_cap_keeps_exposed_deep_support():
     """The rest-height index's per-cell height cap keeps a deep fibre that is the
     ONLY structure at its XY -- a perimeter turnaround loop the upper layers
-    ballooned past (different cells) -- where the old global layer-count window
-    evicted it once a few newer layers were committed, so a later fibre dropped
-    straight through it. Regression for the trapezoid-perimeter intersections.
+    ballooned past (different cells). RED: a global layer-count window, which
+    evicts it once a few newer layers are committed, so a later fibre drops
+    straight through it.
 
     Mechanism check on `_SagState` directly (no march): one isolated deep fibre at
     y=0, then six higher layers all at OTHER y (sharing no cell with it). A 3-layer
@@ -963,8 +958,8 @@ def test_locked_seed_optional_and_count_guarded():
 def _real_locked(paths, ptimes):
     """A REAL (un-marked) locked seed: the batch sag geometry + nominal diameter, so a
     re-derived layer can be COMPARED to it (the marked seed's +0.5 Z offset would only
-    prove non-equality). The gate only checks the seed's presence, so the relay used to
-    build it is immaterial here."""
+    prove non-equality). The gate only checks the seed's presence, so the relay that
+    built it is immaterial here."""
     bsg, bst = _batch_like(paths, ptimes, [None] * len(paths))
     return (bsg, bst, [_D] * len(paths), None)
 

@@ -100,7 +100,7 @@ PREVIEW_DEBOUNCE_MS = 150
 # resolution). Note the trade-off: a multi-million-point tube can stall the offscreen
 # GPU upload for a few seconds on very large/fine scaffolds.
 #
-# PREVIEW_MAX_PTS survives ONLY as the default cap of the standalone
+# PREVIEW_MAX_PTS is ONLY the default cap of the standalone
 # decimate_paths() helper (feature-preserving thin: near-collinear runs strided,
 # CORNERS -- XY wave apexes / Z crossover cliffs -- always kept). The live
 # preview does not call it unless a caller explicitly passes max_pts.
@@ -297,7 +297,7 @@ def display_price(sides):
     """Bytes of memory one drawn centreline point costs at `sides` facets:
     the centreline and its arrays, the `lean_tubes` mesh, and what the first
     Render adds (the driver's and VTK's copies of the uploaded buffers).
-    Measured 2026-12-02 on 398k points of the 10-layer, 20 mm, 10 um scaffold
+    Measured on 398k points of the 10-layer, 20 mm, 10 um scaffold
     drawn as the G-code window draws it (four carried arrays, coloured by
     layer, the time-cut attribute; NVIDIA RTX 4060 laptop): 1665 B at 6
     sides, 2701 B at 12 (`_diagnostics/crossing_preview_20261201/
@@ -995,10 +995,9 @@ def decimate_paths(paths, cap=PREVIEW_MAX_PTS, tol=_CHORD_TOL_MM):
     Per-path Douglas-Peucker to a chord tolerance `tol`: the max chord error is
     bounded to `tol` on EVERY layer, so structural corners (wave apexes / crossover
     cliffs) always survive and the fidelity is FLAT across layers -- no per-layer
-    gradient. This fixes the "linear pattern renders blocky, worse on each higher
-    layer" bug at its root: the old thin kept corners + a curvature-BLIND stride, and
-    when the scaffold ran over `cap` the ceiling-stride then chorded the gentle arcs
-    unequally per layer (the sag stage inflates the upper layers' point counts). DP is
+    gradient. A curvature-BLIND stride instead chords the gentle arcs of a linear
+    pattern unequally per layer once the scaffold runs over `cap`
+    (the sag stage inflates the upper layers' point counts). DP is
     far more point-efficient than corner+stride, so a real scaffold lands well under
     `cap`; `cap` is only a hard backstop, enforced by a final blind stride for a
     pathological all-corner path DP cannot thin. Below `cap` total the paths pass
@@ -1023,9 +1022,7 @@ def decimate_paths(paths, cap=PREVIEW_MAX_PTS, tol=_CHORD_TOL_MM):
 #: the memory the computer HAS, and one that does not fit is drawn at reduced
 #: quality in one order -- the sag skipped first, then lines for tubes
 #: (`_fit_drawing`, `_paths_from_gcode_file`). "Draw full quality anyway"
-#: (`opts["full_quality"]`) lifts all of it. Until 2026-12-02 this section
-#: held four budgets of its own, each a share of the memory free at the
-#: moment (`_paths_from_gcode_file`'s history note).
+#: (`opts["full_quality"]`) lifts all of it.
 #:
 #: never thinned below this many points: the default 10 mm scaffold is 0.14M
 _DISPLAY_FLOOR_PTS = 150_000
@@ -1046,15 +1043,14 @@ PLATE_DRAPE_BYTES_PER_SAMPLE = 100
 
 #: The bottom bar's boxes the one rule turns off when it reduces a picture
 #: (`_PreviewMixin._pv_mirror_reduction`): the sag it skipped, the tubes it
-#: drew as lines. Asked for 2026-12-02: "forcing off tubes and sagging in the
-#: preview should uncheck the tubes and sagging boxes on the bottom bar".
+#: drew as lines.
 PV_FORCED_BOXES = {"sag": "pv_show_sag", "tubes": "pv_show_tubes"}
 
 
 #: the override's tooltip, on every preview page
-FULL_QUALITY_TIP = ("Build this picture at full quality, with its sag and "
-                    "every tube, however long it takes and however much "
-                    "memory it needs. Kept for the rest of this session.")
+FULL_QUALITY_TIP = ("Build this picture with its sag and every tube, however"
+                    " long it takes and however much memory it needs. Kept "
+                    "until you close the app.")
 
 
 def display_cap_pts(sides, held=0):
@@ -1083,15 +1079,14 @@ def _fit_drawing(paths, ptimes, sides, lod=True, full=False, held=0,
     within the finest bound the preview ever uses (`_DISPLAY_STEP_MM`, a
     fifth of a 10 um fiber: nothing a screen shows), when that fits. Never a
     coarser thin: that drew every sagged span as a straight chord, and a
-    30-layer scaffold as spaghetti (2026-12-01).
+    30-layer scaffold as spaghetti.
 
     `full` ("Draw full quality anyway"): the same order, under what this
     process can take before an allocation fails (`draw_budget.hard_bytes`)
     instead of the rule's share: every point as a tube when the machine can
     hold them, else the view-following picture, else the finest thin. Not
-    every point regardless: past the hard limit the tubes are never built,
-    and the page kept the old picture under the new one's status line
-    (2026-12-03, 9.5 M points, 25.7 GB under a 3.5 GB cap)."""
+    every point regardless: past the hard limit the tubes are never built, and
+    the page would keep the old picture under the new one's status line."""
     total = int(sum(len(p) for p in paths))
     price = display_price(sides)
     if full:
@@ -1242,10 +1237,8 @@ def _thin3_display_mask(p, tol):
 #: the first bound is MEASURED, not guessed from a fixed curve: a contiguous
 #: slice from the middle of every fiber, about this many points in all, is
 #: thinned at doubling bounds and the bound whose kept share just fits is
-#: read off between them (`_display_tol`). The fixed curve above was fitted
-#: to a drape sampled at 33 um; the drape samples at the fiber diameter now
-#: (2026-12-01), where the same bound keeps a far smaller share, and the
-#: curve chose 20 um for a 30-layer, 10 um scaffold that fits at 6 um.
+#: read off between them (`_display_tol`). A fixed curve does not fit every
+#: sampling: a 30-layer, 10 um scaffold fits at 6 um where one would say 20.
 _DISPLAY_PROBE_PTS = 150_000
 #: past `max_bound` the bound keeps widening, to this many times it, before
 #: the last resort of a stride: a stride samples a draped fiber blindly and
@@ -1879,12 +1872,6 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
     # then are tubes drawn as lines (`_fit_drawing`, `_fit_lines`). "Draw
     # full quality anyway" (`full`) lifts all of it. `reduced_by` says which
     # step was taken, and the page shows `draw_budget.REDUCED_NOTE`.
-    #
-    # Until 2026-12-02 the drape took the memory free less 512 MB, inside a
-    # fixed 16 M-sample cap no button lifted, past which it coarsened its
-    # raster cell to fit rather than refuse (a 20 x 20 mm, 100-layer, 10 um
-    # scaffold draped at two diameters, its crossings read less sharply);
-    # and the drawing took half the memory free, read when it was built.
     import draw_budget
     sagged = False
     sag_refused = None
@@ -2001,7 +1988,7 @@ def _paths_from_gcode_file(gcode_path, opts, arc_seg, mode, layers,
         bound = max(_DISPLAY_STEP_MM, 2.0 * float(fiber_diameter))
         if ptimes is not None and lod_on and n_raw > (
                 display_cap_pts(sides, held) or math.inf):
-            on_stage("drawing: choosing the detail")
+            on_stage("drawing")
         got = _fit_drawing(paths, ptimes, sides, lod=lod_on, full=full_tubes,
                            held=held, max_bound=bound)
         if got is None and sagged and not full_sag:
@@ -2110,13 +2097,8 @@ class _FlowItem:
 class _OptionFlow(ttk.Frame):
     """The preview's display toggles, laid out as a ROW that wraps.
 
-    Phase 2 made these a collapsed "Options" drawer -- a column of nine
-    checkboxes, each with a grey caption under it, behind a disclosure button.
-    Reported as reading like a dropdown where a row was wanted, and the reason
-    the drawer gave (296 px at the narrowest) is answered by wrapping rather
-    than by hiding: the row is one line where there is room for one, two where
-    there is not, and the captions fold into the info-dot text that was already
-    carrying the same words.
+    A row rather than a drawer: one line where there is room for one, two where
+    there is not, with each caption in its info dot.
 
     GRID, not `place`, because `place` takes a widget out of the parent's
     geometry negotiation and the header would stop reserving height for it.
@@ -2589,7 +2571,7 @@ class PreviewPanel(ttk.Frame):
         off-axis key gives the highlight that makes it read round. Ambient is
         deliberately NOT raised -- the kit adds DIRECTIONAL light, so the
         away-facing facet still falls dark and the pores stay open when zoomed
-        out, which is exactly what the old ambient 0.55 floor got wrong (see the
+        out, which a raised ambient floor gets wrong (see the
         material note in the tubes branch of _apply_display_mode).
 
         vtk_helpers imports vtk at module scope, so the import is LAZY here:
@@ -3114,7 +3096,7 @@ class PreviewPanel(ttk.Frame):
             if draw_budget.REDUCED_NOTE not in text:
                 text = draw_budget.REDUCED_NOTE
         else:
-            text += " · centerlines (tick 'Draw fibers as 3-D tubes' for tubes)"
+            text += ", drawn as centerlines"
         self.set_status(text, state.get("status_error", False))
         self._sync_full_button()
 
@@ -3497,15 +3479,14 @@ class PreviewPanel(ttk.Frame):
         return tube
 
     #: what the page says when a picture's tubes could not be built
-    TUBES_FAILED_NOTE = ("Not enough memory to draw this picture as 3-D "
+    TUBES_FAILED_NOTE = ("Not enough memory to draw this picture as 3D "
                          "tubes: drawn as lines")
 
     def _tubes_here(self, vtk, state):
         """Build `state`'s tubes on this thread: True, with `tubes_pd` and
         `lod_view` set; or False when they cannot be built (out of memory),
         with `tubes_failed` set and the page told, so the picture is drawn
-        as lines instead of the last one staying up under its status line
-        (2026-12-03: the error was lost in a Tk callback)."""
+        as lines instead of the last one staying up under its status line."""
         try:
             tube = self._tube_filter(vtk, state)
             tube.Update()
@@ -4452,9 +4433,9 @@ class _PreviewMixin:
         from gui_mandrel_preview import MandrelPreviewPanel
         holder = MandrelPreviewPanel(parent, self)
         panel = holder.widget
-        # the shell now hands us the scaffold page's ttk.PanedWindow so the user
-        # can drag the form|preview divider (issue: the fixed column clipped the
-        # form); fall back to the old fixed column if some caller still grids.
+        # the shell hands us the scaffold page's ttk.PanedWindow so the user
+        # can drag the form|preview divider; fall back to a fixed column if
+        # some caller still grids.
         if isinstance(parent, ttk.PanedWindow):
             parent.add(panel, weight=3)
         else:
@@ -4657,28 +4638,19 @@ class _PreviewMixin:
         # every collector. It reads first because someone reaching for it is
         # waiting on a rebuild, not styling one.
         toggle("Disable preview", self.pv_disabled,
-               "Stops the live preview from rebuilding, for every collector "
-               "and every scaffold.\n\n"
-               "A large design can take minutes to preview and slows the whole "
-               "window while it builds; with this ticked the app runs at the "
-               "speed of Generate alone. A build already running finishes in "
-               "the background and is thrown away.",
+               "Stop the live preview from rebuilding. A large design can "
+               "take minutes to draw and slows the window while it builds.",
                title="Disable preview")
 
-        toggle("3-D tubes", self.pv_show_tubes,
-               "Draw fibers as round 3-D tubes instead of flat center lines.\n\n"
-               "A true-scale fiber is sub-pixel when zoomed out, so even with "
-               "tubes on, the roundness may not be visible until you zoom in.",
-               title="3-D tubes")
+        toggle("3D tubes", self.pv_show_tubes,
+               "Draw fibers as round tubes instead of center lines. They are"
+               " drawn to scale, so the roundness shows only when you zoom "
+               "in.",
+               title="3D tubes")
 
         toggle("Studio light", self.pv_studio_light,
-               "Light the preview with a key/fill/back kit instead of the stock "
-               "single headlight.\n\n"
-               "The headlight sits on the camera, so it lights every fiber "
-               "head-on and the tube reads flat. The kit's off-axis key puts a "
-               "highlight along each strand, so neighboring strands stay "
-               "separate. Appearance only: it changes no geometry. The "
-               "simulation viewer has the same switch.",
+               "Light the picture from several sides, so neighboring fibers "
+               "stand apart. Appearance only.",
                title="Studio lighting")
 
         # The three law toggles -- Jet lag, Sagging, Fusion -- are PREVIEW-ONLY.
@@ -4686,20 +4658,16 @@ class _PreviewMixin:
         # that switch is what generation and export follow
         # (`_pv_lag_shown` / `_pv_sag_shown` / `_pv_fusion_shown`).
         toggle("Jet lag", self.pv_show_lag,
-               "Draw the fiber where the jet lands: it trails the nozzle and "
-               "rounds every corner. Preview only: it changes nothing that is "
-               "generated or exported.\n\n"
-               "Needs Jet lag on in its Physics-page card, which is what the "
-               "export follows.",
+               "Draw the fiber where the jet lands, trailing the nozzle and "
+               "rounding corners. Needs Jet lag on in Setup > Physics, which"
+               " is also what the export follows.",
                title="Jet lag")
 
         toggle("Sagging", self.pv_show_sag,
-               "Fast approximate sag: fibers rest on what is already laid and "
-               "sag between supports. It is close to the exact solve but not the "
-               "same. The STL viewer and the simulation show the fully solved "
-               "sag.\n\n"
-               "Preview only. Needs Sagging on in its Physics-page card, "
-               "which is what the export follows.",
+               "Let fibers rest on what is below and sag between supports. "
+               "This is a fast approximation; Simulation shows the full "
+               "solve. Needs Sagging on in Setup > Physics, which is also "
+               "what the export follows.",
                title="Approximate sag")
 
         # Fusion is the preview's OWN toggle (pv_show_fusion), not a mirror of the
@@ -4709,31 +4677,16 @@ class _PreviewMixin:
         # is what draws it: fusion is a rest-height change, so with sag off there is
         # nothing to lower (the drape passes the commanded path straight through).
         toggle("Fusion", self.pv_show_fusion,
-               "Where fibers cross, the upper one settles INTO the one below "
-               "instead of resting a full diameter on top, so stacked crossover "
-               "peaks come down while the pore sag between them is unchanged.\n\n"
-               "Needs \u2018Sagging\u2019 on. Fusion lowers rest heights, and "
-               "without sag there are no rest heights to lower.\n\n"
-               "A preview-display toggle, saved with this scaffold's preset. The "
-               "STL and simulation get fusion from the Fusion card on the "
-               "Physics page, and this draws only while that card's switch is "
-               "on too. The amount comes from that card\u2019s junction and "
-               "straight-span sinks either way.\n\n"
-               "\u03c6 is a fraction of ONE fiber diameter, so on a mm-scale scaffold "
-               "the effect is sub-pixel until you zoom in.",
+               "Let crossing fibers settle into each other by the amounts on"
+               " Fusion on the Physics page. Needs Sagging on here and "
+               "its switch there on, which is also what the export "
+               "follows.",
                title="Fusion")
 
         toggle("G-code path", self.pv_show_gcode,
-               "Draw the COMMANDED toolpath as a thin gold line over the fibers: "
-               "the moves in the g-code file, rapids (G0) included. It is the "
-               "same color the simulation viewer draws the head\u2019s path in.\n\n"
-               "The fibers are where the material ends up. This is where the "
-               "nozzle was told to go. The gap between them is what the physics "
-               "adds: jet lag behind the head, rounded corners, and the sag of "
-               "the approximate sag. With physics and sagging both off the two "
-               "coincide.\n\n"
-               "Off by default. A preview-display toggle, saved with this "
-               "scaffold's preset. It is never part of the exported STL.",
+               "Draw the path the nozzle is commanded along as a gold line, "
+               "travel moves included. The gap between it and the fibers is "
+               "jet lag and sag.",
                title="G-code path")
 
         # THE COLLECTOR, one box per collector and exactly one of them showing.
@@ -4741,26 +4694,16 @@ class _PreviewMixin:
         # that "4-axis only." / "5-axis only." captions would otherwise do.
         self._collector_register(
             toggle("Collector", self.pv_show_plate,
-                   "Draw the plate the scaffold is printed on. It is the "
-                   "3-axis collector, at the size and thickness set on the "
-                   "Printer & collector page\u2019s Collector card.\n\n"
-                   "OFF by default, unlike the other two collectors: the plate "
-                   "is much larger than a scaffold, so it fills the view behind "
-                   "one rather than framing it the way a mandrel or a dome does.\n\n"
-                   "The scaffold sits where its Start X/Y puts it on the "
-                   "plate.\n\n"
-                   "A preview-display toggle: the plate is never part of the "
-                   "exported STL.",
+                   "Draw the plate, at the size set in Collector. It is "
+                   "never part of the exported STL.",
                    title="Collector",
                    command=self._pv_on_show_plate), "plate")
 
         self._collector_register(
             toggle("Collector", self.pv_show_collector,
-                   "Draw the tube the fibers are wound onto. It is solid, so "
-                   "fibers on the far side are hidden behind it. Untick to see "
-                   "the whole winding at once.\n\n"
-                   "A preview-display toggle: the collector is never part of the "
-                   "exported STL either way.",
+                   "Draw the mandrel. It is solid, so turn it off to see the"
+                   " fibers on the far side. It is never part of the "
+                   "exported STL.",
                    title="Collector"), "mandrel")
 
         # The per-scaffold VIEWER COLOUR is not here. It is in the Geometry
@@ -5182,7 +5125,7 @@ class _PreviewMixin:
             tail = "no sag. Simulation shows the sagging."
         else:
             tail = "no sag. Simulation shows the physics and the sagging."
-        return f"Scaffold {i + 1} · {path_word} · {tail}"
+        return f"Scaffold {i + 1}: {path_word}, {tail}"
 
     def _pv_curved_active(self):
         """True while the 4- or 5-axis half owns the shared panel.
@@ -5579,12 +5522,9 @@ class _PreviewMixin:
         lag), built from the same rig calibration as `_pv_fusion_law`. None
         (the drape's geometric `sag_depth`) when the physics modules are absent.
 
-        Until 2026-12-01 the preview always drooped by the geometric law,
-        0.01 * span^2 / d, while the export drooped by MEWron 22G's
-        0.342 * span^2: 2.9x deeper at a 10 um fiber, so a 0.25 mm span hung
-        6.1 diameters below its crossings in the preview and 2.1 in the
-        export, and a 30-layer stack previewed as tall pyramids
-        (`_diagnostics/crossing_preview_20261201/`)."""
+        The geometric law, 0.01 * span^2 / d, droops 2.9x deeper than the
+        export's at a 10 um fiber, so previewing with it would show a 30-layer
+        stack as tall pyramids."""
         got = self._pv_law_model()
         if got is None:
             return None
@@ -5759,7 +5699,7 @@ class _PreviewMixin:
             state.update(paths=paths, meta=meta, lines_pd=None, tubes_pd=None,
                          gcode_pd=None, display_mode=None)
             state["diag"] = math.dist(*_frame_bbox(meta))
-            state["status"] = (f"toolpath only · {meta['layers']} layers · "
+            state["status"] = (f"Toolpath only, {meta['layers']} layers, "
                                "updating…")
             if (i == self._active_scaffold_index()
                     and not self._pv_curved_active()):
@@ -5777,13 +5717,13 @@ class _PreviewMixin:
             # then how it was drawn
             # reduced by the one rule (`draw_budget`): its one line, alone
             state["status"] = display_thin_note(meta) or (
-                (f"array {meta['array']}× · " if meta.get("array", 1) > 1
+                (f"array {meta['array']}×, " if meta.get("array", 1) > 1
                  else "")
-                + f"{meta['layers']} layers · {meta['n_pts']:,} points · "
-                + ("physics on · " if meta.get("physics") else "")
-                + ("approximate sag · " if meta.get("sag")
-                   else f"no sag: {meta['sag_refused']} · "
-                   if meta.get("sag_refused") else "sag off · ")
+                + f"{meta['layers']} layers, {meta['n_pts']:,} points, "
+                + ("physics on, " if meta.get("physics") else "")
+                + ("approximate sag, " if meta.get("sag")
+                   else f"no sag: {meta['sag_refused']}, "
+                   if meta.get("sag_refused") else "sag off, ")
                 + f"drawn in {meta['elapsed']:.2f} s")
         # The state is always updated, so switching collectors back shows this
         # result -- but the PANEL is shared with the 4-axis half since the tab

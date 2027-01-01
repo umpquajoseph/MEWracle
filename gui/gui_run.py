@@ -4,6 +4,8 @@ log, cancel, the Keep/Save/Delete output bookkeeping, and on-close cleanup.
 
 Part of the gcode_to_fibers_gui split; see gui_common.py."""
 from gui_common import *
+import time
+
 import gui_prefs
 import mew_gcode
 
@@ -19,16 +21,54 @@ GCODE_READY_MARKER = "[GCODE-READY]"
 PROGRESS_MARKER = "[PROGRESS]"
 
 
+# The Log keeps the whole session, up to this many lines.
+LOG_LINES = 20000
+
+
+def duration(seconds):
+    """A time as text: "6.1 s", "3 min 48 s", "2 h 05 min"."""
+    if seconds < 10:
+        return "%.1f s" % seconds
+    s = int(round(seconds))
+    if s < 60:
+        return "%d s" % s
+    if s < 3600:
+        return "%d min %02d s" % divmod(s, 60)
+    return "%d h %02d min" % divmod(int(round(s / 60.0)), 60)
+
+
 class _RunMixin:
-    def append_log(self, text):
+    def append_log(self, text, *tags):
         self.log.configure(state="normal")
-        # the modern Log page's empty-state line goes with the first real one
-        empty = self.log.tag_ranges("empty")
-        if empty:
-            self.log.delete(*empty)
-        self.log.insert("end", text)
-        self.log.see("end")
+        # a reader who has scrolled back keeps their place
+        follow = self.log.yview()[1] >= 0.999
+        self.log.insert("end", text, tags)
+        extra = int(self.log.index("end-1c").split(".")[0]) - LOG_LINES
+        if extra > 0:
+            self.log.delete("1.0", "%d.0" % (extra + 1))
+        if follow:
+            self.log.see("end")
         self.log.configure(state="disabled")
+
+    def _log_run(self, args):
+        """Head this run's part of the Log: a blank line, the time, and the
+        worker's command line without the interpreter and folders. Starts
+        `_run_lines`, the output a warning or failure is quoted from."""
+        self._run_lines = []
+        self._run_t0 = time.monotonic()
+        shown = [str(a) for a in args]
+        at = next((i for i, a in enumerate(shown)
+                   if a.lower().endswith(".py")), 0)
+        shown = [os.path.basename(a) if os.path.isabs(a) else a
+                 for a in shown[at:]]
+        cmd = " ".join('"%s"' % a if " " in a else a for a in shown)
+        try:
+            gap = "\n" if self.log.get("1.0", "end-1c").strip() else ""
+            self.append_log("%s%s  Generate\n" % (
+                gap, time.strftime("%H:%M:%S")), "event")
+            self.append_log(cmd + "\n", "worker")
+        except (AttributeError, tk.TclError):
+            pass        # a partial build in a headless test has no log
 
     def run(self):
         mode = self._active_mode()
@@ -87,11 +127,7 @@ class _RunMixin:
         # consumes one the user supplied, which we must never delete
         self.expected_gcode = (self.s_gcode_out.get().strip()
                                if mode == "scaffold" else None)
-        self.log.configure(state="normal")
-        self.log.delete("1.0", "end")
-        self.log.configure(state="disabled")
-        self.append_log("$ " + " ".join(f'"{a}"' if " " in a else a for a in args)
-                        + "\n\n")
+        self._log_run(args)
 
         self._keep_previous_result()
         creationflags = 0x08000000 if IS_WINDOWS else 0  # CREATE_NO_WINDOW
@@ -104,10 +140,10 @@ class _RunMixin:
             # a refusal, not a decision: the status line, as every other
             # refusal on the bar says it
             self._restore_previous_result()
-            self.append_log("Could not start: %s\n" % exc)
-            self.status.set("Not generated: the worker could not start (%s). "
-                            "Check that the app's files are all present, then "
-                            "press Generate again." % exc)
+            self.status.set("Not generated: could not start %s (%s)" % (
+                next((os.path.basename(str(a)) for a in args
+                      if str(a).lower().endswith(".py")), "the generator"),
+                exc))
             self.proc = None
             return
 
@@ -161,9 +197,9 @@ class _RunMixin:
 
     def _keep_previous_result(self):
         """A run writes to the same scratch names as the last one, so a
-        cancelled or failed run used to leave the user with no result at all
-        (the cancel scrub deleted the half-written g-code, which was the last
-        good one's file), or with a new g-code beside the old run's deposition
+        cancelled or failed run would leave the user with no result at all (the
+        cancel scrub deletes the half-written g-code), or with a new g-code
+        beside the old run's deposition
         cache. Move the last result aside first; `_on_finished` discards it
         on success and puts it back otherwise."""
         self._kept_result = []
@@ -258,7 +294,11 @@ class _RunMixin:
                     elif payload.startswith(PROGRESS_MARKER):
                         self._on_progress(payload[len(PROGRESS_MARKER):].strip())
                     else:
-                        self.append_log(payload)
+                        if payload.strip() and hasattr(self, "_run_lines"):
+                            self._run_lines.append(payload.strip())
+                        # the scratch folder's path says nothing to a reader
+                        self.append_log(payload.replace(
+                            self.session_dir + os.sep, ""), "worker")
                 elif kind == "done":
                     self._on_finished(payload)
         except queue.Empty:
@@ -278,9 +318,12 @@ class _RunMixin:
         except (AttributeError, tk.TclError):   # a partial build has no bar
             return
         self._progress_show(show)
+        if not show and re.search(r": \d+%$", self.status.get()):
+            # clears the last progress text of a job that was dropped or failed
+            self.status.set("Ready")
 
     def _progress_show(self, on):
-        """Put the bar on the row after Cancel, or take it off."""
+        """Put the bar beside Cancel, or take it off."""
         bar = getattr(self, "progress", None)
         if bar is None:
             return
@@ -288,11 +331,7 @@ class _RunMixin:
             if not on:
                 bar.pack_forget()
             elif bar.winfo_manager() != "pack":
-                cancel = getattr(self, "cancel_btn", None)
-                if cancel is not None and cancel.master is bar.master:
-                    bar.pack(side="left", padx=12, after=cancel)
-                else:
-                    bar.pack(side="left", padx=12)
+                bar.pack(side="left", padx=12)
         except tk.TclError:
             pass
 
@@ -327,7 +366,7 @@ class _RunMixin:
             return
         self._progress_show(True)
         label = label.strip()
-        self.status.set("%s — %d%%" % (label or "Generating", round(frac * 100)))
+        self.status.set("%s: %d%%" % (label or "Generating", round(frac * 100)))
 
     def _on_gcode_ready(self, path):
         """Worker signalled the g-code is written, before its slow STL build: point the
@@ -341,7 +380,6 @@ class _RunMixin:
             return
         self._gcode_ready_seen = True
         self.last_gcode = path
-        self.append_log("[g-code ready -- simulation available]\n")
         self._sync_result_buttons()
 
     def _on_finished(self, code):
@@ -362,7 +400,6 @@ class _RunMixin:
 
         if code == 0:
             self._discard_previous_result()
-            self.append_log("\n[finished successfully]\n")
             self.last_fiber_params = self.run_fiber_params
             # All outputs live in the scratch session folder and are removed wholesale
             # on close, so there is no per-file cleanup tracking to do.
@@ -384,28 +421,7 @@ class _RunMixin:
             # exact STL only when the file was actually built: a preview run (--no-mesh)
             # writes just the .depo cache, so the viewers render from the cache
             self.last_stl = stl if (stl and os.path.isfile(stl)) else None
-            # the result, and what to do with it next
-            self.status.set(
-                "Generated the g-code and its STL. Watch it print in "
-                "Simulation, or save them with the buttons at the right."
-                if self.last_stl else
-                "Generated the g-code. Watch it print in Simulation, or "
-                "press Save g-code as… to keep it.")
-            # A worker's "warning:" lines (a file printing below the plate, Z
-            # levels collapsed by a diameter in the wrong unit) went to the log
-            # only, which nobody reads after a run that succeeded. The first is
-            # put on the status line, which is where the eye goes next.
-            try:
-                warns = [ln.strip()[len("warning:"):].strip()
-                         for ln in self.log.get("1.0", "end").splitlines()
-                         if ln.strip().lower().startswith("warning:")]
-            except Exception:  # noqa: BLE001 -- the status is a courtesy
-                warns = []
-            if warns:
-                more = (" (and %d more in the log)" % (len(warns) - 1)
-                        if len(warns) > 1 else "")
-                self.status.set("Generated, with a warning: %s%s"
-                                % (warns[0][:1].upper() + warns[0][1:], more))
+            # said last, once the result is in place (`_generated_text`)
             self.last_depo = None
             self.last_plate = None
             if stl:
@@ -450,11 +466,7 @@ class _RunMixin:
                     self.nb.select(self._gcode_text_frame)
                 except Exception:  # noqa: BLE001
                     pass
-            # the modern shell says where to go next (gui_shell); the
-            # classic UI keeps its plain "Done."
-            nxt = getattr(self, "_generate_next_step", None)
-            if callable(nxt):
-                nxt()
+            self.status.set(self._generated_text())
         elif self.cancelled:
             # Cancelled run: scrub the partial files it produced so nothing lingers in
             # the viewer for the rest of the session. Never touch the g-code tab's input
@@ -468,21 +480,15 @@ class _RunMixin:
             # last_depo against disk. Mirrors the success branch.
             self._gcode_ready_seen = False
             self._sync_result_buttons()
-            self.status.set("Cancelled. " + (
-                "The last result is still loaded." if kept
-                else "Nothing was generated."))
-            self.append_log("\n[cancelled by user; partial files removed"
-                            + ("; the last result restored" if kept else "")
-                            + "]\n")
+            self.status.set("Generate cancelled, previous result kept"
+                            if kept else "Generate cancelled")
         else:
             kept = self._restore_previous_result()
             self._gcode_ready_seen = False
             self._sync_result_buttons()
-            self.append_log(f"\n[worker exited with code {code}]\n")
-            self._refuse("Generation failed. "
-                         + self._failure_message(code)
-                         + (" The last result is still loaded." if kept
-                            else ""), log=False)
+            self._refuse("Generate failed: " + self._failure_message(code)
+                         + (". Previous result kept" if kept else ""),
+                         log=False)
 
         # Print history: finalize the record started at Generate, off the now-settled
         # last_stl/last_gcode/last_depo. Guarded -> no-op without _HistoryMixin.
@@ -491,73 +497,48 @@ class _RunMixin:
                       else ("cancelled" if was_cancelled else "failed"))
             self._history_on_run_finish(status, code)
 
-    def _failure_message(self, code, gcode_ok=False):
-        """What the "Generation failed" dialog says. It used to be a guess.
+    def _generated_text(self):
+        """What the status bar says when a run has worked: how long it took,
+        or the worker's first warning."""
+        warns = [ln[len("warning:"):].strip()
+                 for ln in getattr(self, "_run_lines", [])
+                 if ln.lower().startswith("warning:")]
+        if warns:
+            return "Generated with %s: %s" % (
+                "a warning" if len(warns) == 1
+                else "%d warnings, the first" % len(warns), warns[0])
+        t0 = getattr(self, "_run_t0", None)
+        if t0 is None:
+            return "Generated"
+        return "Generated in " + duration(time.monotonic() - t0)
 
-        Every non-zero exit read "If it ran out of memory, try fewer faces or a
-        coarser sag resolution", and the failure a five-axis user actually hit
-        was exit 2 -- argparse refusing the argv, with the reason printed on the
-        log two lines above the dialog ("--surface needs a machine.json with
-        exactly two rotary joints; ... has 0"). The dialog showed the memory sentence;
-        nothing on screen said what was wrong.
+    def _failure_message(self, code, said=None):
+        """Why a run failed, in the worker's own words where it gave any.
+        `said`: another worker's last lines, instead of the run's.
 
-        So the dialog QUOTES the last thing the worker said, and the memory hint
-        is kept only where running out of memory is a real possibility. Exit 2
-        is argparse, and argparse does not run out of memory.
-
-        The log is read rather than the worker's stderr being buffered a second
-        time: `append_log` is the one place every line lands, from both streams,
-        for every target, so a second copy is a second thing to keep in step.
-        """
-        crashed = False
-        if gcode_ok:
-            # The five-axis chain: the g-code stage already wrote its file
-            # before handing off to the STL converter, whose exit code this
-            # is -- so "the worker exited with code N" would be true of the
-            # g-code too and misleadingly imply the whole run failed.
-            msg = (f"The g-code was written. The STL/mesh stage then exited "
-                   f"with code {code} and did not build one.\n")
-        elif code is not None and (code < 0 or code > 0x7FFFFFFF):
-            # a Windows exception status (0xC0000017 no memory, 0xC00000FD
-            # stack overflow...), which reads as noise in decimal
-            msg = ("The worker crashed (Windows status 0x%08X).\n"
-                   % (code & 0xFFFFFFFF))
-            crashed = True
-        else:
-            msg = f"The worker exited with code {code}.\n"
-        try:
-            lines = [ln.strip() for ln in
-                     self.log.get("1.0", "end").splitlines()]
-        except Exception:  # noqa: BLE001 -- a dialog must never be the failure
-            lines = []
-        # "$ ..." is the argv echo and "[...]" the harness' own brackets;
-        # neither is the worker telling you what went wrong.
-        said = [ln for ln in lines
-                if ln and not ln.startswith("$") and not ln.startswith("[")]
-        # Exit 2 with "<script>.py: error: <why>" is a worker REFUSING the
-        # input, in words written for the user. Shown as that refusal alone:
-        # the script name and the exit code are the log's business.
-        refusal = (re.match(r"^\S+\.py: error: (.+)$", said[-1])
-                   if (code == 2 and said and not gcode_ok) else None)
+        Exit 2 with "<script>.py: error: <why>" is a worker refusing the
+        input: only <why> is shown. Memory advice is given only when memory is
+        what ran out. A crash is called one, and its Windows status goes to
+        the Log."""
+        said = [ln for ln in (getattr(self, "_run_lines", [])
+                              if said is None else said) if ln]
+        last = said[-1][:400].rstrip(".") if said else ""
+        less = (". A coarser Sag resolution or fewer Tube facets (Settings, "
+                "Quality) needs less")
+        if code is not None and (code < 0 or code > 0x7FFFFFFF):
+            status = code & 0xFFFFFFFF
+            if status == 0xC0000017:
+                return "out of memory" + less
+            self.append_log("Generator stopped (Windows status 0x%08X)\n"
+                            % status)
+            return "the generator crashed. Details are in the Log"
+        if "MemoryError" in last or "Unable to allocate" in last:
+            return "out of memory" + less
+        refusal = re.match(r"^\S+\.py: error: (.+)$", last)
         if refusal:
-            why = refusal.group(1).strip()
-            why = why[:1].upper() + why[1:]
-            return ("This design cannot be generated:\n\n%s%s\n\nChange it "
-                    "and press Generate again. The log has the details."
-                    % (why[:600], "" if why.endswith(".") else "."))
-        # A crash gives no reason: its last line is progress chatter ("Parsing
-        # <scratch path> ... (mode: g1)"), which explains nothing.
-        if said and not crashed:
-            msg += "\nIt said:\n" + said[-1][:400] + "\n"
-        msg += "\nSee the log for the rest."
-        if code != 2 and not gcode_ok:
-            # named as Settings' Quality section names them, with the way
-            # there: a blind tester read "under Quality" and found no Quality
-            msg += ("\n\nIf it ran out of memory, close other programs and "
-                    "press Generate again, or choose a coarser Sag resolution "
-                    "or fewer Tube facets in Settings (the gear at the top "
-                    "right) › Quality, under STL & simulation.")
-        return msg
+            return refusal.group(1).strip()
+        return "%s (exit code %s)" % (last, code) if last \
+            else "exit code %s" % code
 
     # ------------------------------------------------------------------ #
     # the pre-flight: what a saved file will and will not do on a printer
@@ -584,7 +565,7 @@ class _RunMixin:
     def _preflight_gaps(self, text, flavor, designed=True):
         """{key: sentence} for what the g-code `text` about to leave the app
         leaves to the printer and this printer has not accepted: a process
-        setting it does not set, and an empty End block. Read off the text
+        setting it does not set, and an empty footer. Read off the text
         itself, so it describes the bytes that are saved. `designed`: the
         text is the generator's (an opened file's end is its own business).
         How far the axes move and where zero is are not here: they are facts
@@ -599,7 +580,7 @@ class _RunMixin:
             shown = {n: dict(sp[n], written=n not in missing)
                      for n in ("voltage", "pressure", "temperature")}
             out["process"] = mew_gcode.process_gap_text(
-                shown, flavor, where="Setup's G-code card")
+                shown, flavor, where="Setup's Printer & collector page")
         if designed and "end" not in accepted:
             end = getattr(self, "machine_gcode_end", None)
             omit = getattr(self, "machine_omit_blocks", None)
@@ -609,14 +590,14 @@ class _RunMixin:
             except tk.TclError:
                 empty = False
             if empty:
-                out["end"] = ("The End block on Setup's G-code card is "
-                              "empty, so nothing is switched off when the "
-                              "print ends.")
+                out["end"] = ("The G-code footer is empty (Setup, G-code header "
+                              "and footer), so nothing is switched off when "
+                              "the print ends.")
         return out, missing
 
     def _preflight_items(self, text, flavor, missing, end_empty):
         """The pre-flight's list: one short line per setting the file leaves
-        to the printer (`missing`), then the empty End block. The same facts
+        to the printer (`missing`), then the empty footer. The same facts
         `mew_gcode.process_gap_text` gives as a paragraph."""
         sp = mew_gcode.process_setpoints(text, flavor, self._feed_mode())
         fl = mew_gcode.get_flavor(flavor)
@@ -626,32 +607,27 @@ class _RunMixin:
         has_word = [n for n in missing if n != "temperature"
                     and sp[n]["word"]]
         if no_word:
-            items.append("%s: set on the printer before you start (%s has "
-                         "no command for %s)." % (
-                             " and ".join(sp[n]["label"] for n in no_word
-                                          ).capitalize(), fl.label,
-                             "it" if len(no_word) == 1 else "them"))
+            items.append("%s: %s has no command for %s" % (
+                " and ".join(sp[n]["label"] for n in no_word).capitalize(),
+                fl.label, "it" if len(no_word) == 1 else "them"))
         for n in has_word:
-            items.append("%s: not set. Add [[%s]] to the start block on "
-                         "Setup's G-code card." % (sp[n]["label"].capitalize(),
-                                                   sp[n]["tag"]))
+            items.append("%s: [[%s]] is not in the G-code header"
+                         % (sp[n]["label"].capitalize(), sp[n]["tag"]))
         if "temperature" in missing:
             if fl.heat_wait:
-                items.append("Temperature: set on the printer, or tick “Wait "
-                             "to print until target temperature is reached” "
-                             "on Setup's G-code card.")
+                items.append("Temperature: “Wait to print until target "
+                             "temperature is reached” is off")
             else:
-                items.append("Temperature: set on the printer (%s has no "
-                             "heat command)." % fl.label)
+                items.append("Temperature: %s has no heat command" % fl.label)
         if end_empty:
-            items.append("End of print: the End block is empty, so nothing "
-                         "is switched off when the print ends.")
+            items.append("Shutdown: the G-code footer is empty, so nothing is "
+                         "switched off after the print")
         return items
 
     def _preflight_ok(self, text, flavor=None, designed=True, send=False):
         """Before Save (or Send, `send`: the same bytes go to the printer),
         only when there is something to act on: a process
-        setting the file leaves to the printer, or an empty End block, that
+        setting the file leaves to the printer, or an empty footer, that
         this printer has not accepted. Says it, with the way to Setup's
         G-code card where those are set, and lets the researcher accept it
         for this printer so Save stops asking. True to go on and save. A
@@ -676,18 +652,15 @@ class _RunMixin:
                                           "end" in gaps)
         except Exception:  # noqa: BLE001 -- the long sentences still say it
             items = list(gaps.values())
-        # one short line per thing, read at a glance (a tester called the
-        # paragraph it replaced "a dense block")
-        body = ("This file leaves these to your printer:\n\n"
-                + "\n".join("•  " + s for s in items)
-                + "\n\nYour printer's own commands go on Setup's G-code card."
-                  "\n“Don't ask again” stops this for this printer.")
+        # one short line per thing, read at a glance
+        body = ("Not set by this file:\n\n"
+                + "\n".join("•  " + s for s in items))
         verb = "Send" if send else "Save"
         key = self._gw_dialog(
-            "Before you %s" % verb.lower(), body,
+            "%s g-code" % verb, body,
             [("save", "Send" if send else "Save…"),
              ("accept", "%s, don't ask again" % verb),
-             ("setup", "Open Setup's G-code card"), ("cancel", "Cancel")])
+             ("setup", "Open G-code setup"), ("cancel", "Cancel")])
         self._preflight_said = set(keys)
         if key == "setup":
             try:
@@ -749,8 +722,8 @@ class _RunMixin:
             self._gce_saved_dir = os.path.dirname(os.path.abspath(dest))
         if dest and why:
             self.status.set(
-                "Saved %s from your last Generate. %s Press Generate to save "
-                "the change too." % (os.path.basename(dest), why["text"]))
+                "Saved %s from the last Generate, without the latest "
+                "changes" % os.path.basename(dest))
         return dest
 
     def _readout_move_as_saved(self, line):
@@ -830,8 +803,7 @@ class _RunMixin:
         return proc is not None and proc.poll() is None
 
     def _tell_run_in_flight(self, what):
-        self._refuse(f"Not saved: the {what} is still being generated. Save "
-                     "a copy once the run finishes, or Cancel it.")
+        self._refuse(f"Not saved: the {what} is still being generated")
 
     def _refuse(self, text, log=True):
         """A refusal or a failed result, in the status line under the bottom
@@ -866,8 +838,7 @@ class _RunMixin:
         `forbid` is a path never written -- the g-code file the user opened,
         which the G-code page's own Save also refuses to overwrite."""
         if not (src and os.path.isfile(src)):
-            self._refuse("Nothing to save yet: press Generate first, then "
-                         "save a copy.")
+            self._refuse("Not saved: nothing has been generated")
             return None
         dest = filedialog.asksaveasfilename(
             **gui_prefs.save_dir_kw(),
@@ -877,8 +848,7 @@ class _RunMixin:
             return None
         if forbid and os.path.normcase(os.path.abspath(dest)) == \
                 os.path.normcase(os.path.abspath(forbid)):
-            self._refuse("Not saved: MEWracle never overwrites the file you "
-                         "opened. Save again under a new name.")
+            self._refuse("Not saved: that is the opened file. Choose another name")
             return None
         try:
             if transform is not None:
@@ -895,16 +865,26 @@ class _RunMixin:
             else:
                 shutil.copy2(src, dest)
         except OSError as exc:  # noqa: BLE001
-            self._refuse("Not saved: %s. Pick another folder and save "
-                         "again." % exc)
+            self._refuse("Not saved: %s" % exc)
             return None
-        self.status.set("Saved " + os.path.basename(dest) + ".")
+        self.status.set("Saved " + os.path.basename(dest))
         return dest
+
+    def _confirm(self, title, text, verb, keep="Cancel"):
+        """Ask before something that cannot be taken back: True to go on.
+        `verb` names the button that does it ("Delete"), `keep` the one that
+        does not."""
+        ask = getattr(self, "_gw_dialog", None)
+        live = getattr(self, "_gw_interactive", None)
+        if callable(ask) and callable(live) and live():
+            return ask(title, text, [("yes", verb), ("cancel", keep)],
+                       default=0, cancel="cancel") == "yes"
+        return messagebox.askyesno(title, text, parent=self.root)
 
     def on_close(self):
         if self.proc and self.proc.poll() is None:
-            if not messagebox.askyesno(
-                    "Quit", "A run is still in progress. Stop it and quit?"):
+            if not self._confirm("Quit", "A job is still running. Quitting "
+                                 "stops it.", "Quit"):
                 return
             try:
                 self.proc.terminate()

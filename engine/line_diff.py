@@ -11,7 +11,7 @@ against every place that line occurs in the other list. On a scaffold's
 g-code most lines recur once per layer of the same angle, and the search
 nearest the top covers nearly the whole file at every step down. The G-code
 page's click-a-fiber map of a 100-layer, 200,000-line scaffold took 37 s
-there (2026-12-02), and its picture waited for it.
+there, and its picture waited for it.
 
 HOW. A "run" is a stretch where a[i:i+k] == b[j:j+k] that cannot grow at
 either end. difflib's longest match inside any stretch a[alo:ahi] x

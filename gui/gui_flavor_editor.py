@@ -32,6 +32,7 @@ import flavor_presets as fp
 import gui_fonts
 import gui_widgets
 import mew_gcode
+import gui_tips
 from gui_tips import add_tip
 
 #: rows that pick from a fixed list, with the list
@@ -75,8 +76,6 @@ class FlavorEditor:
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(1, weight=1)
         outer.rowconfigure(1, weight=1)
-        ttk.Label(outer, text="G-code flavors", style="Title.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="w")
 
         # -- the list ---------------------------------------------------- #
         left = ttk.Frame(outer)
@@ -91,51 +90,41 @@ class FlavorEditor:
         self.tree.bind("<<TreeviewSelect>>", self._picked)
         b = ttk.Button(left, text="New", command=self.new)
         b.grid(row=1, column=0, sticky="ew", pady=(gui_fonts.SP["s"], 0))
-        add_tip(b, "Make a new flavor from scratch: plain G-code moves (G1, "
-                   "G0, G2/G3, G90/G91, G28, G21, G4) and no pause, heat, "
-                   "message, pressure or voltage commands until you type "
-                   "your controller's.")
+        add_tip(b, "Starts with plain moves (G1, G0, G2/G3, G90/G91, G28, "
+                   "G21, G4) and no process commands.")
         b = ttk.Button(left, text="Duplicate", command=self.duplicate)
         b.grid(row=1, column=1, sticky="ew", padx=(gui_fonts.SP["xs"], 0),
                pady=(gui_fonts.SP["s"], 0))
-        add_tip(b, "Make a copy of the selected flavor to change, keeping "
-                   "the original: \"Duplicate Aerotech and edit\".")
+        add_tip(b, "Copies the selected flavor under a new name.")
         self.rename_btn = ttk.Button(left, text="Rename",
                                      command=self.rename)
         self.rename_btn.grid(row=2, column=0, sticky="ew",
                              pady=(gui_fonts.SP["xs"], 0))
-        add_tip(self.rename_btn, "Rename the selected flavor of yours: type "
-                                 "the new name, then press Enter or Save. "
-                                 "Printer presets and g-code that used the "
+        add_tip(self.rename_btn, "Printer presets and g-code that use the "
                                  "old name follow it. A built-in keeps its "
                                  "name.")
         self.delete_btn = ttk.Button(left, text="Delete", command=self.delete)
         self.delete_btn.grid(row=2, column=1, sticky="ew",
                              padx=(gui_fonts.SP["xs"], 0),
                              pady=(gui_fonts.SP["xs"], 0))
-        add_tip(self.delete_btn, "Delete the selected flavor of yours. A "
-                                 "printer preset that used it still carries "
-                                 "a copy and brings it back when loaded. "
-                                 "On a built-in this is Reset to default: "
-                                 "it brings back the words MEWracle ships.")
+        add_tip(self.delete_btn, "A printer preset that used it keeps a copy"
+                                 " and brings it back when loaded. A built-"
+                                 "in is reset to the words MEWracle ships.")
         b = ttk.Button(left, text="Import\u2026", command=self.import_files)
         b.grid(row=3, column=0, sticky="ew", pady=(gui_fonts.SP["xs"], 0))
-        add_tip(b, "Add flavors from files another lab shared. A name you "
-                   "already have is kept as \"Name (2)\": an import never "
-                   "replaces one of yours.")
+        add_tip(b, "A name you already have is kept as \"Name (2)\".")
         self.export_btn = ttk.Button(left, text="Export\u2026",
                                      command=self.export)
         self.export_btn.grid(row=3, column=1, sticky="ew",
                              padx=(gui_fonts.SP["xs"], 0),
                              pady=(gui_fonts.SP["xs"], 0))
-        add_tip(self.export_btn, "Save the selected flavor as a file to "
-                                 "share with another printer or lab (a "
-                                 "built-in once you have changed it).")
+        add_tip(self.export_btn, "Saves the selected flavor as a file. A "
+                                 "built-in can be exported once it is "
+                                 "changed.")
         b = ttk.Button(left, text="Open folder", command=self.open_folder)
         b.grid(row=4, column=0, columnspan=2, sticky="ew",
                pady=(gui_fonts.SP["xs"], 0))
-        add_tip(b, "Show the folder your flavors are saved in, one file "
-                   "each.")
+        add_tip(b, "One file per flavor.")
 
         # -- the selected flavor's rows ----------------------------------- #
         right = ttk.Frame(outer)
@@ -155,14 +144,13 @@ class FlavorEditor:
         self._row(body, r, "label")
         r += 1
         for title, intro, names in mew_gcode.FLAVOR_GROUPS:
-            gui_widgets.section_header(body, title).grid(
-                row=r, column=0, columnspan=3, sticky="w",
-                pady=(gui_fonts.SP["l"], 0))
-            ttk.Label(body, text=intro, style="Hint.TLabel", wraplength=600,
-                      justify="left").grid(row=r + 1, column=0, columnspan=3,
-                                           sticky="w",
-                                           pady=(0, gui_fonts.SP["xs"]))
-            r += 2
+            head = ttk.Frame(body)
+            head.grid(row=r, column=0, columnspan=3, sticky="w",
+                      pady=(gui_fonts.SP["l"], gui_fonts.SP["xs"]))
+            gui_widgets.section_header(head, title).pack(side="left")
+            gui_tips.info_dot(head, intro, title=title).pack(
+                side="left", padx=(gui_fonts.SP["s"], 0))
+            r += 1
             for name in names:
                 self._row(body, r, name)
                 r += 1
@@ -174,11 +162,10 @@ class FlavorEditor:
         bar.columnconfigure(2, weight=1)
         self.save_btn = ttk.Button(bar, text="Save", command=self.save)
         self.save_btn.grid(row=0, column=0)
-        add_tip(self.save_btn, "Save your changes to this flavor (a new "
-                               "Name renames it).")
+        add_tip(self.save_btn, "Saves the flavor. A new Name renames it.")
         self.revert_btn = ttk.Button(bar, text="Revert", command=self.revert)
         self.revert_btn.grid(row=0, column=1, padx=(gui_fonts.SP["xs"], 0))
-        add_tip(self.revert_btn, "Drop the changes you have not saved.")
+        add_tip(self.revert_btn, "Discards the unsaved changes.")
         self.status_var = tk.StringVar(value="")
         ttk.Label(bar, textvariable=self.status_var, wraplength=420,
                   justify="left").grid(row=0, column=2, sticky="w",
@@ -261,8 +248,8 @@ class FlavorEditor:
         self.tree.delete(*self.tree.get_children())
         for f in fp.builtin_flavors():
             self.tree.insert("", "end", iid=f.name, text=f.label + (
-                "  · built in, edited" if fp.is_edited(f) else
-                "  · built in"), tags=("builtin",))
+                "  (built in, edited)" if fp.is_edited(f) else
+                "  (built in)"), tags=("builtin",))
         for f in fp.saved_flavors():
             self.tree.insert("", "end", iid=f.name, text=f.label)
         target = fp.by_label(keep) if keep else None
@@ -348,24 +335,17 @@ class FlavorEditor:
                 state="normal" if changed else "disabled")
             if changed:
                 self.banner_var.set(
-                    "%s ships with MEWracle; you have changed %d row%s "
-                    "(the shipped words are beside them). Your version is "
-                    "kept on this computer through restarts and updates. "
-                    "Reset to default brings back the shipped one."
+                    "%s, built in. %d row%s changed; the shipped words are "
+                    "beside them."
                     % (fl.label, len(changed),
                        "" if len(changed) == 1 else "s"))
             else:
                 self.banner_var.set(
-                    "%s ships with MEWracle. Change any row and Save: your "
-                    "version is kept on this computer through restarts and "
-                    "updates, and Reset to default always brings back the "
-                    "shipped one. Its name stays." % fl.label)
+                    "%s, built in" % fl.label)
         else:
             self.delete_btn.configure(text="Delete", state="normal")
             self.banner_var.set(
-                "Your flavor. Change any row, then Save. Every word here is "
-                "how MEWracle writes that command for your controller and "
-                "reads it back.")
+                "")
 
     # -- edits ---------------------------------------------------------- #
     def saved_values(self):
@@ -388,8 +368,8 @@ class FlavorEditor:
         self.revert_btn.configure(state="normal" if d else "disabled")
         self._close_armed = False
         if d:
-            self._say("Not saved yet.")
-        elif self.status_var.get() == "Not saved yet.":
+            self._say("Not saved")
+        elif self.status_var.get() == "Not saved":
             self._say("")
 
     def _say(self, text):
@@ -398,7 +378,7 @@ class FlavorEditor:
     def revert(self):
         if self.current:
             self._show(self.current)
-            self._say("Changes dropped.")
+            self._say("Reverted")
 
     def save(self):
         """Write the rows to the selected flavor (a built-in's as the lab's
@@ -453,7 +433,7 @@ class FlavorEditor:
                       "make one with a name of your own." % fl.label)
             return False
         self._focus_name()
-        self._say("Type the new name for %s, then press Enter or Save."
+        self._say("Enter or Save renames %s"
                   % fl.label)
         return True
 
@@ -470,8 +450,7 @@ class FlavorEditor:
             return None
         self.refresh(fl.label)
         self._focus_name()
-        self._say("Made %s: plain G-code moves, no process commands. Name "
-                  "it, type your controller's words, then Save." % fl.label)
+        self._say("Added %s" % fl.label)
         self.app._flavors_changed()
         return fl
 
@@ -488,7 +467,7 @@ class FlavorEditor:
             self._say("Not duplicated: %s" % exc)
             return None
         self.refresh(new.label)
-        self._say("Made %s. Change its rows, then Save." % new.label)
+        self._say("Added %s" % new.label)
         self.app._flavors_changed()
         return new
 
@@ -502,8 +481,8 @@ class FlavorEditor:
             return self.reset()
         if not self._delete_armed:
             self._delete_armed = True
-            self.delete_btn.configure(text="Delete: sure?")
-            self._say("Press Delete again to delete %s." % fl.label)
+            self.delete_btn.configure(text="Confirm delete")
+            self._say("%s will be deleted" % fl.label)
             return False
         label = fl.label
         try:
@@ -528,9 +507,8 @@ class FlavorEditor:
             return False
         if not self._delete_armed:
             self._delete_armed = True
-            self.delete_btn.configure(text="Reset: sure?")
-            self._say("Press Reset again to bring back %s as MEWracle ships "
-                      "it. Your changes to it are dropped." % fl.label)
+            self.delete_btn.configure(text="Confirm reset")
+            self._say("%s returns to the words MEWracle ships" % fl.label)
             return False
         try:
             fp.reset(self.directory, fl.name)

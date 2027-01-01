@@ -238,8 +238,7 @@ def _pos(client):
 def test_fake_obeys_commands():
     """The fake is a real simulator: idle it sits STILL, jog/home move it, a print
     advances, and pause/cancel/estop stop the motion. This is what makes the GUI's
-    controls visibly work against localhost (the bug the first cut had -- constant
-    motion that ignored every command)."""
+    controls visibly work against localhost."""
     with ml.FakeMoonraker() as fake:
         c = fake.client()
         p0 = _pos(c)
@@ -323,7 +322,7 @@ def test_multipart_round_trip():
     check("multipart field value", parts["print"]["value"] == b"true")
     check("multipart root field", parts["root"]["value"] == b"gcodes")
     # binary-safe: a payload whose own bytes END in CRLF (or a lone CR/LF) must
-    # round-trip intact -- the old .strip(b"\r\n") ate them (a data-dependent flake).
+    # round-trip intact -- .strip(b"\r\n") would eat them (a data-dependent flake).
     for tail in (b"\r\n", b"\n", b"\r", b"\r\n\r\n"):
         blob = b"G1 X10\r\nG1 Y10" + tail
         body2, ctype2 = ml._encode_multipart({"root": "gcodes"}, "file", "j.gcode", blob)
@@ -631,11 +630,9 @@ def test_every_failure_is_a_moonraker_error():
 def test_upload_waits_longer_than_a_status_query():
     """An upload is the one request whose reply can legitimately take longer
     than the 4 s status timeout: Moonraker answers only once the file is
-    written. The campaign's 50 MB upload to a server that answered 6 s after
-    reading it failed at 4.08 s with "timed out" -- the file had arrived.
-    `download_file` already waits 60 s for the same reason. Here the server
-    answers 5 s after the body, past the client's 4 s. RED on cc329c7:
-    "cannot reach ...: timed out" at 4.0 s."""
+    written. `download_file` waits 60 s for the same reason. Here the server
+    answers 5 s after the body, past the client's 4 s. RED:
+    "cannot reach ...: timed out" at 4.0 s, though the file has arrived."""
     import json
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

@@ -38,10 +38,9 @@ def test_a_malformed_machine_json_names_the_file():
     loaded. Found by a release-audit campaign on
     malformed machine.json files: an
     empty file, a top-level list, `parts` as a list, `rotary` as a list,
-    `standoff: null` and `tip: "0,0,0"` each died in a bare JSONDecodeError /
-    AttributeError / TypeError that named neither the file nor the key, and
-    `standoff: NaN` LOADED and placed every body at NaN.
-    RED on cc329c7: each case below raised the bare error or loaded."""
+    `standoff: null` and `tip: "0,0,0"` must not die in a bare JSONDecodeError /
+    AttributeError / TypeError that names neither the file nor the key, and
+    `standoff: NaN` must not place every body at NaN."""
     import json
     import os
     import tempfile
@@ -1152,7 +1151,7 @@ def test_five_axis_pair_parses_and_keeps_its_order():
     check("a pivot-less joint writes no pivot and no axis",
           plain.to_dict() == {"word": "A", "role": "bed",
                               "radius": 1.5, "length": 30.0})
-    # Terranova 2024's five-axis files use U and V, which ISO reserves for
+    # [S66]'s five-axis files use U and V, which ISO reserves for
     # secondary LINEAR axes -- there is no axis to infer, so one must be named.
     uv = mm.RotaryAxis(word="U", role="bed", axis="y")
     check("an unlisted word is legal when it names its axis",
@@ -1208,7 +1207,7 @@ def test_CONTROL_the_round_trip_can_fail():
     different orientation, so the normal must miss.
 
     The PIVOT control: the cradle axis is 8 mm below the table. Taking its pivot
-    as the origin -- what the model did before this slice, and what looks right
+    as the origin -- what looks right
     because it IS right on the axis -- must move the point off the nozzle."""
     p = _trunnion()
     pt, n = _dome_point_and_normal(10.0, 40.0, 123.0)
@@ -1365,7 +1364,7 @@ def test_a_pair_emits_no_mandrel_keys_and_one_joint_emits_all_of_them():
 def test_a_joint_can_read_something_other_than_zero_at_zero():
     """`zero_deg`, and why it is a field rather than the emitter's problem.
 
-    Terranova 2024's six supplied five-axis files all open on `U90` -- their
+    [S66]'s six supplied five-axis files all open on `U90` -- their
     tilt reads 90 where the table is flat -- and their words are U and V, which
     ISO reserves for secondary LINEAR axes. So the commanded number and the
     geometric angle are not the same number on a real machine of this kind.
@@ -1598,8 +1597,7 @@ def test_a_picked_home_is_carried_and_is_not_the_pivot():
     """`home` -- where the nozzle tip is at g-code (0, 0, 0), picked on the
     collector-carrying joint's own STL.
 
-    On the five-axis Machine page the homed position could not be calibrated
-    (2026-09-09), so for now the home is a point picked on the C axis. It rides `pivot`'s
+    The home is a point picked on the C axis. It rides `pivot`'s
     convention -- a point, in that joint's own STL frame -- rather than
     declaring a second one, and it is a SEPARATE fact from the pivot: the pivot
     says where the collector is bolted, the home says where the nozzle starts.
@@ -1680,7 +1678,9 @@ def test_the_home_pick_is_a_nozzle_tip_and_is_reduced_by_its_standoff():
 
 
 def test_the_collector_stands_on_its_picked_seat():
-    """`collector_origin` -- datum 1 of the two every printing mode needs.
+    """`collector_origin` -- datum 1 of the two every printing mode needs: where
+    the collector sits relative to whatever is holding it (bed for 3-axis, mandrel
+    mount for 4-axis, C axis for 5-axis).
 
     That datum is where the collector (the thing being printed on)
     sits relative to whatever holds it: the bed for 3 axis, the mandrel mount
@@ -1874,10 +1874,8 @@ def test_a_pair_is_not_seated_and_a_mandrel_still_is():
     pair's exported file already measures from the collector's own ORIGIN --
     which lies on the collector-carrying joint's axis, i.e. at the point picked
     on the spinning body. Seating one here would move the drawn collector off
-    the coordinates its own file is written in, by exactly a radius. (Slice 1
-    briefly did: it gave `place_scene` a `collector_seat=` argument taken from
-    the frame, and slice 4 removed it when the probe measured the two sides
-    disagreeing.) A mandrel's `-R0` is the other case and is unchanged."""
+    the coordinates its own file is written in, by exactly a radius. A
+    mandrel's `-R0` is the other case."""
     p = _table()
     sc = mm.place_scene(p, p.tip, np.zeros(3), rotary_deg=(0.0, 0.0))
     check("a pair reports no seat at all", "collector_seat" not in sc)
@@ -2011,8 +2009,8 @@ def test_a_dome_on_a_vertical_spindle_comes_up_under_the_nozzle():
 
     A dome bolted to a table that spins about Z. Its own frame is X-axial, so
     without the mount its apex normal points along the machine's X and no
-    reading brings it up -- the dome stands on its side, "perpendicular to the C
-    axis". The RED control is that same solve with the mount taken away, run
+    reading brings it up -- the dome stands on its side.
+    The RED control is that same solve with the mount taken away, run
     through this file's own rotation, and it must MISS.
     """
     p = mm.MachineProfile.from_dict(

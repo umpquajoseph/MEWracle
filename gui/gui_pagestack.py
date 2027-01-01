@@ -1,10 +1,9 @@
 """gui_pagestack.py -- the modern shell's page container: one area, every page
 mapped for the life of the app, a switch is one `lift()`.
 
-**What it replaces and why.** The shell used a hidden-tab `ttk.Notebook`. A
-notebook shows one page by UNMAPPING the old one and MAPPING the new one, and on
-Windows every Tk widget is a real HWND, so a switch un-mapped and re-mapped up
-to ~1200 of them. The cost was never the map itself. It was the tail that a
+**Why not a `ttk.Notebook`.** A notebook shows one page by UNMAPPING the old one
+and MAPPING the new one, and on Windows every Tk widget is a real HWND, so a
+switch re-maps up to ~1200 of them. The cost is not the map itself. It is the tail that a
 remap sets off, all of it delivered as `<Configure>` events AFTER the switching
 call has returned:
 
@@ -108,6 +107,7 @@ class PageStack(ttk.Frame):
         self.ready = None           # gui_curtain's: is the page done arriving
         self.bind("<Configure>", self._fit_current, add="+")
         self._guard_focus()
+        gui_curtain.add_stack(self)
 
     # -- keyboard traversal ---------------------------------------------- #
     _FOCUS_GUARD = r'''
@@ -134,10 +134,13 @@ class PageStack(ttk.Frame):
         docstring) and tell it which pages are covered now."""
         try:
             self.tk.eval(self._FOCUS_GUARD)
-            covered = [p for p in self._order if p != self._cur]
-            self.tk.call("set", "mew_covered_pages", covered)
+            self.tk.call("set", "mew_covered_pages", self.covered())
         except tk.TclError:
             pass                                # torn down
+
+    def covered(self):
+        """The pages under the one on top, as path strings."""
+        return [p for p in self._order if p != self._cur]
 
     # -- helpers ---------------------------------------------------------- #
     def _path(self, tab_id):

@@ -96,6 +96,7 @@ class _ThemeMixin:
             use_clam = True
         if use_clam:
             self._style_clam(style, pal)
+        style.configure("Hairline.TFrame", background=pal["border"])
         # both themes: ttk's row is a fixed 20 px, which clips the text once
         # the display scales it past 100%
         import gui_fonts
@@ -258,7 +259,7 @@ class _ThemeMixin:
     @staticmethod
     def _save_theme_pref(value):
         """Persist the dark-mode flag to gui_prefs.json (best-effort). MERGED
-        into the file: it used to rewrite the whole file as this one key."""
+        into the file, which holds other keys."""
         gui_prefs.update(dark_mode=bool(value))
 
 

@@ -18,8 +18,7 @@ RED proofs (in memory, each run with `--red`; every one must fail a case):
   edge_on        `hit_handle` without the edge-on guard: a top view's Z
                  arrow (a dot on screen) is grabbed in the ball's place.
   arrow_first    an arrow winning anywhere within PICK_PX (no core): the
-                 square crossed by an arrow reads as the arrow -- seen on
-                 the page 2026-10-30, the XY square's middle grabbed Z.
+                 square crossed by an arrow reads as the arrow.
 
     python tests/test_move_gimbal.py [--red]
 """

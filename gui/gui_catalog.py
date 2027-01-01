@@ -425,10 +425,10 @@ def designer_copy(key, pmap):
 
 def _cell_label(w, near):
     """A field in a table (Layer angles' rows, Wave's points) has only its
-    row's number beside it ("2:", "Pt 1:"): name it by its column's
-    heading too ("Angle°, row 2"). Any other field keeps `near`."""
+    row's number beside it ("2", "Point 1"): name it by its column's
+    heading too ("Angle (°), row 2"). Any other field keeps `near`."""
     row_only = sum(ch.isalpha() for ch in near) < 2 or \
-        re.match(r"^\w{0,3}\s*\d+:?$", near.strip())
+        re.match(r"^\w{0,5}\s*\d+:?$", near.strip())
     if not row_only:
         return near
     try:
@@ -753,7 +753,7 @@ class _CatalogMixin:
             if p is getattr(self, "_gce_form", None):
                 title = str(getattr(self, "_gce_form_title", "") or "")
                 return "%s › %s" % (page or "window",
-                                    title.split(" · ")[0] or "Edit")
+                                    title or "Edit")
             try:
                 placed = p.winfo_manager() == "place"
             except tk.TclError:
@@ -787,7 +787,7 @@ class _CatalogMixin:
                         "MewSection" in str(w.cget("font")):
                     text = _one_line(w.cget("text"))
                     if any(ch.isalpha() for ch in text):
-                        return text.split(" · ")[0]
+                        return text
             except tk.TclError:
                 continue
         return ""
@@ -803,7 +803,7 @@ class _CatalogMixin:
                 pass
         if w is getattr(self, "_sum_box", None) or getattr(
                 w, "master", None) is getattr(self, "_sum_box", None):
-            return "Design summary", "Top row", None
+            return "Last result", "Status bar", None
         for btn in (getattr(self, "_nav_btns", None) or {}).values():
             # a top-row button by its own words ("Design"), which press
             # takes back, not the page's name ("G-code window")

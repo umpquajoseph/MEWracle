@@ -33,10 +33,9 @@ The move never deletes a file and never overwrites one:
       - a modified `presets/defaults.json` gives each pointer it changed to the
         user's `defaults.json`, unless the user already set that pointer.
     Anything STAGED is left alone: someone using git on purpose is moving it.
-  * Frozen only, in the user folder, a file that is an unchanged copy of the shipped preset
-    of the same name (the frozen build's first launch used to copy the whole
-    shipped set into %LOCALAPPDATA%) moves into `_copies_of_shipped/`, so it no
-    longer hides the newer shipped version an update brings.
+  * Frozen only, in the user folder, a file that is an unchanged copy of the shipped
+    preset of the same name moves into `_copies_of_shipped/`, so it does not hide
+    the newer shipped version an update brings.
 
 Stdlib only, no Tk: update.bat runs `python engine/preset_store.py` before it
 pulls."""

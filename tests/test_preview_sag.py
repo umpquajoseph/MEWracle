@@ -9,8 +9,7 @@ Guards the engine's mechanism against hand-built geometry (bed rest, the
 rest-one-diameter crossing lift, the free-hanging tight-pore droop, deposition
 order, the multiplier pass-through, time resampling) and -- the load-bearing
 check -- its ENVELOPE against the exact `apply_sag` on real generated
-scaffolds at 90 and 60 degrees (mean RMS under ~half a fibre diameter, the
-validated bound from the 2026-07-02 prototype study)."""
+scaffolds at 90 and 60 degrees (mean RMS under ~half a fibre diameter)."""
 
 import os as _os, sys as _sys
 # The suites live in tests/; the program they test is one folder up.
@@ -149,8 +148,8 @@ def seam_head_does_not_ride_its_own_tail():
 def planar_self_crossing_rides_its_own_strand():
     """A flat fibre that crosses ITSELF -- a linking loop over its own lead-in,
     one turnaround loop over the next -- must ride its earlier strand one
-    diameter up, as the exact solver does; the drape used to pass it straight
-    through (`_crossing_self_pairs`). RED on 47b014f: the upper strand level
+    diameter up, as the exact solver does
+    (`_crossing_self_pairs`). RED: the upper strand level
     with the lower, 0.00 d apart.
 
     The second half checks a later fibre laid along the lower strand rides
@@ -220,10 +219,10 @@ def later_fibre_rides_a_shallow_self_crossing_as_a_cap():
 def fibre_beside_a_strand_rides_its_cap_not_its_cell():
     """A fibre laid BESIDE an earlier strand, its offset drifting from 0.2 d
     to 1.4 d, must rest on it as the exact solver does: `sqrt(d^2 - o^2)` up,
-    tapering to the bed as the offset reaches a diameter. The flat drape read
-    its floor as `H + d` off a one-diameter cell -- full rest anywhere in the
-    strand's cell, none one cell over -- so this fibre sat a full diameter up
-    wherever it shared the strand's cell and fell off a cliff where it left
+    tapering to the bed as the offset reaches a diameter. A floor read as
+    `H + d` off a one-diameter cell -- full rest anywhere in the
+    strand's cell, none one cell over -- sits this fibre a full diameter up
+    wherever it shares the strand's cell and drops it off a cliff where it leaves
     it: the wrinkled fibres of a 60-degree preview, whose same-direction
     layers drift apart that much into their loops.
     The comparator is `apply_sag` on
@@ -353,13 +352,10 @@ def curved_nonperiodic_frame_uses_the_metric_dilator():
     n = 40
     t = np.linspace(0.0, 1.0, n)
 
-    # THE FIXTURE IS WORLD XYZ, and it was chart columns until R1-2 of the
-    # arbitrary-collector task. `drape_sag` takes world points in the
+    # THE FIXTURE IS WORLD XYZ. `drape_sag` takes world points in the
     # collector's own frame for a non-developable frame and picks its own chart,
-    # so the same two fibres are stated by putting the chart points they always
-    # meant THROUGH the frame's forward map. That is strictly a better fixture:
-    # the old columns were never on the dome at all, they were two numbers and a
-    # height that happened to be read as if they were.
+    # so the two fibres are stated by putting their chart points THROUGH the
+    # frame's forward map.
     def on_dome(u, v, h):
         x, y, z = frame.to_world(u, v, h)
         return np.column_stack([np.broadcast_to(x, u.shape),
@@ -472,11 +468,10 @@ def mandrel_preview_keeps_interlayer_crossing_clearance_after_simplify():
 class _PeriodicFlat(mew_frame.DepositionFrame):
     """Periodic contact index without cylinder metric/chord terms.
 
-    A real `DepositionFrame` and not a duck-typed stand-in, since the five-axis
-    spec's section 5 makes the frame INTERFACE the contract: `is_curved()` is
-    inherited and answers True here on the period alone, which is exactly what
-    the hand-written `k1 or k2 or period_v is not None` used to answer. The
-    curvature-neutral control is unchanged -- k1 = k2 = 0 with the metric and
+    A real `DepositionFrame` and not a duck-typed stand-in, since the frame
+    INTERFACE is the contract: `is_curved()` is
+    inherited and answers True here on the period alone. The
+    curvature-neutral control is k1 = k2 = 0 with the metric and
     chord terms overridden away.
     """
     period_v = 10.0
@@ -565,12 +560,8 @@ def planar_preview_is_digest_identical_to_the_segment_floor():
     """Periodic support work must leave the planar engine exact: X, Y and Z
     all a BYTE comparison, by digest, against the pinned engine.
 
-    Re-pinned 2026-09-23. The flat floor became the exact contact cap
-    (`_segment_floor`, `fibre_beside_a_strand_rides_its_cap_not_its_cell`
-    says why), which moves planar output ON PURPOSE -- on this fixture 82
-    samples a fibre under 9a91938 became 81. The
-    pin before it was 9a91938 plus the bed datum, one radius in Z, which this
-    engine already carries; that history is in git."""
+    The pin moves only when planar output is meant to move, and the reason
+    belongs in the commit that moves it."""
     source = subprocess.check_output(["git", "show", _PLANAR_PIN], text=True)
     old = types.ModuleType("preview_sag_pinned")
     exec(compile(source, "pinned:preview_sag.py", "exec"), old.__dict__)

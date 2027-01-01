@@ -2,17 +2,16 @@
 """test_machine_link_yank.py -- the live-view YANK regression (no display needed
 for the first four tests; the last one opens a real ModernApp).
 
-The bug: `motion_report.live_position` is not a continuous physical quantity. A
+The trap: `motion_report.live_position` is not a continuous physical quantity. A
 `G28` makes Klipper `set_position` before each endstop-seeking move and again at the
 trigger, REDEFINING the coordinate frame, so the reported position steps to places
-the machine cannot be while nothing teleports. The live view mapped those steps
-straight onto the machine bodies and rendered them as travel.
+the machine cannot be while nothing teleports. A live view that maps those steps
+straight onto the machine bodies renders them as travel.
 
 Everything here is driven by the REAL 4 Hz capture off the lab rig --
 `_HOME_EVENTS` below is that capture, and `moonraker_link._FakeState` replays the
-same sequence, so the localhost rig reproduces the defect the old instant-G28 fake
-never could. Three earlier attempts at neighbouring features went offline-green /
-rig-broken, so every test here is written to FAIL on the unfixed code: the ungated
+same sequence, so the localhost rig reproduces the steps. Every test here is
+written to FAIL on ungated code: the ungated
 baselines are asserted too, and if they ever stop yanking the test says so rather
 than passing vacuously.
 

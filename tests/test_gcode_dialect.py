@@ -279,8 +279,8 @@ def test_a_combined_tube_gets_no_time_base():
     surface speed) is not, and its parse form must not say G75. Read under
     G75 each move is timed by its X travel alone (0.90 s where the surface
     path takes 1.72 s on the 4-axis default), and the physics relay laid every
-    wall ~12 um further round each circuit: walls that step instead of stack
-    (2026-10-28). RED before: the header went in on the flavor alone."""
+    wall ~12 um further round each circuit: walls that step instead of stack.
+    RED: the header going in on the flavor alone."""
     import gcode_to_fibers as g2f
     import mew_frame
     import tempfile

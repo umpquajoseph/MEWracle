@@ -8,8 +8,7 @@ Export and Presets cards on the CAD-style G-code page.
   * Quality -- the designer's Quality card (`_build_quality_tab`).
   * Export -- the designer's whole Export card (`_build_export_tab` plus the
     height rows of `_build_export_z_fields`), and one setting of this page's
-    own: "Strip comments on save". It replaces the old Output options menu,
-    whose four entries were rows of this same card.
+    own: "Strip comments on save".
   * Presets -- still a File-group ribbon tool, opening in the page's
     floating edit box: the designer's Presets card (`_build_one_presets_tab`), with
     a Design / Machine choice over it: kind "scaffold" or "machine", the
@@ -45,6 +44,7 @@ from gui_common import *
 import contextlib
 import types
 
+import gui_fonts
 import gui_form
 import gui_tips
 import gui_widgets
@@ -173,9 +173,7 @@ class _GcodePanelsMixin:
         t = self._gce_ptools = {}
         t["presets"] = tool(
             fil, "file", "presets", "Presets",
-            "Load or save a preset, by name: Design (every setting of the "
-            "design) or Printer (the Printer "
-            "page's presets, the collector's size among them).",
+            "Load or save a design or a printer by name.",
             command=lambda: self._gce_panel_open("presets"))
 
     # ------------------------------------------------------------------ #
@@ -184,22 +182,27 @@ class _GcodePanelsMixin:
     _GCE_PANEL_TITLES = {"quality": "Quality", "export": "Export",
                          "presets": "Presets", "colour": "Color"}
 
+    #: the panels whose title bar says Close, not Done: they show or list, or
+    #: their own buttons act (Load, Apply)
+    _GCE_LOOK_PANELS = ("presets", "instructions")
+
     def _gce_panel_open(self, key):
         if getattr(self, "_gce_panel_key", None) == key and \
                 getattr(self, "_gce_form", None) is not None:
             self._gce_host_close()          # the tool again closes it
             return
-        host, body = self._gce_host_open(self._GCE_PANEL_TITLES[key])
+        host, body = self._gce_host_open(self._GCE_PANEL_TITLES[key],
+                                         self._gce_panel_about(key))
         body.columnconfigure(0, weight=1)
         view = getattr(self, "_gce_panel_" + key)(body)
         if view is not None:
             view.settle()
             host.bind("<Destroy>", lambda e, v=view: v.release()
                       if e.widget is host else None, add="+")
-        btns = ttk.Frame(host)
-        btns.grid(row=3, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(btns, text="Done", command=self._gce_host_close).pack(
-            side="left")
+        # a panel that only lists or shows has nothing to be done with
+        look = key in self._GCE_LOOK_PANELS
+        self._gce_host_button("Close" if look else "Done",
+                              self._gce_host_close, commit=not look)
         self._gce_panel_key = key
         host.bind("<Destroy>", lambda e: self._gce_panel_closed(e, host),
                   add="+")
@@ -211,6 +214,10 @@ class _GcodePanelsMixin:
             return "break"
         for w in self._gce_walk(host):
             w.bind("<Escape>", _esc, add="+")
+
+    def _gce_panel_about(self, key):
+        """What panel `key` is about, beside its title; "" for none."""
+        return ""
 
     def _gce_panel_closed(self, e, host):
         if e.widget is not host:
@@ -267,25 +274,20 @@ class _GcodePanelsMixin:
                      wrap={"_build_quality_tab": lambda parent: None})
         view._build_export_tab(body, quality_into=body)
         EF = view._export_form
-        EF.section("Saving from this page")
+        EF.section("Save g-code as")
         EF.check(
             "Strip comments on save", self.gce_strip_comments,
-            "On: Save writes this text without its comments, "
-            "so the saved g-code carries only commands. The text on this "
-            "page keeps them.\n\n"
-            "Off: Save writes every comment as typed. For the app's own "
-            "design this starts from the Printer & collector page's Strip "
-            "comments setting. A g-code file you opened starts Off, so its "
-            "comments are kept unless you tick this.")
+            "Save this text without its comments; the text on this page "
+            "keeps them. A g-code file you opened keeps its comments unless "
+            "you tick this.")
         return view
 
     #: the Presets panel's two kinds: (store kind, segment label, blurb)
     _GCE_PRESET_KINDS = (
         ("scaffold", "Design",
-         "Load a preset into the design, or save the design as one."),
+         "Every setting of the design."),
         ("machine", "Printer",
-         "Load a printer preset, or save the printer as one: the collector's "
-         "size, the axes, the flavor. These are the Printer & collector page's presets."),
+         "The collector's size, the axes and the g-code syntax."),
     )
 
     def _gce_preset_kind(self):
@@ -323,7 +325,10 @@ class _GcodePanelsMixin:
         if kvar.get() not in [k for k, _l, _b in kinds]:
             kvar.set(kinds[0][0])
         kind = kvar.get()
-        blurb = dict((k, b) for k, _l, b in kinds)[kind]
+        import gui_preset_tiles as tiles
+        # the tiles say what a design preset is: only the printers' needs words
+        blurb = "" if kind == "scaffold" else \
+            dict((k, b) for k, _l, b in kinds)[kind]
         bar = gui_widgets.SegmentedBar(
             body, options=[(k, lab) for k, lab, _b in kinds], variable=kvar,
             command=self._gce_preset_kind_chosen)
@@ -337,7 +342,8 @@ class _GcodePanelsMixin:
         st = self._pstores[kind]
         designer = {k: st.get(k) for k in _TRACE_KEYS}
         mine = {}
-        scoped = ("_preset_load", "_preset_save_new", "_preset_update") \
+        loads = ("_preset_load", "_preset_load_asked")
+        scoped = loads + ("_preset_save_new", "_preset_update") \
             if kind == "scaffold" else ()
         app = self
 
@@ -349,7 +355,7 @@ class _GcodePanelsMixin:
                     scope = getattr(app, "_gce_preset_scope", None)
                     # a Save or Update only reads the page's design: the
                     # page and its picture stay as they are
-                    ctx = scope(load=name == "_preset_load") \
+                    ctx = scope(load=name in loads) \
                         if (scope is not None and name in scoped) \
                         else contextlib.nullcontext()
                     with ctx:
@@ -358,35 +364,65 @@ class _GcodePanelsMixin:
                     mine.update({k2: st.get(k2) for k2 in _TRACE_KEYS})
                     st.update(keep)
                     app._refresh_preset_table(kind)
+                    app._gce_preset_tiles_sync()
             return run
-        names = ("_preset_load", "_preset_save_new", "_preset_update",
+        names = loads + ("_preset_save_new", "_preset_update",
                  "_preset_rename", "_preset_delete", "_preset_import",
                  "_preset_export", "_preset_set_default", "_preset_reset")
+
+        def table(container, _kind):
+            container.columnconfigure(0, weight=1)
+            container.rowconfigure(0, weight=1)
+            t = tiles.DesignTiles(container, self,
+                                  lambda name: call(name)(kind)) \
+                if kind == "scaffold" else tiles.PrinterTable(container, self)
+            t.grid(row=0, column=0, sticky="nsew")
+            st["table"] = t
         view = _View(self, own=("_build_one_presets_tab",),
-                     wrap={n: call(n) for n in names})
+                     wrap=dict({n: call(n) for n in names},
+                               _build_preset_table=table))
         try:
             view._build_one_presets_tab(inner, kind, blurb)
         finally:
             mine.update({k: st.get(k) for k in _TRACE_KEYS})
             st.update(designer)
-        tree = mine.get("table")
-        if tree is not None:
-            # the panel floats over the picture: the first columns only (the
-            # designer's card scrolls through them all)
-            tree.configure(height=8,
-                           displaycolumns=list(tree["columns"])[:4])
-            # a wider box gives its width to the names
-            tree.column("#0", stretch=True)
-            load = call("_preset_load")
+        tree = mine["table"]
+        if kind == "scaffold":
+            self.root.after_idle(lambda: tree.winfo_exists()
+                                 and tree.canvas.focus_set())
+        else:
+            for seq, name in (("<Double-Button-1>", "_preset_load"),
+                              ("<Return>", "_preset_load"),
+                              ("<F2>", "_preset_rename"),
+                              ("<Delete>", "_preset_delete")):
+                def act(e, name=name):
+                    # a double click on the headings is not on a printer
+                    if tree.selection() and (
+                            e.keysym != "??" or tree.identify_row(e.y)):
+                        call(name)(kind)
+                    return "break"
+                tree.bind(seq, act)
+        tiles.lay_out(self, inner, tree)
 
-            def dbl(_e):
-                sel = tree.selection()
-                if sel and mine["row_index"].get(sel[0]) is not None:
-                    load()
-                return "break"
-            tree.unbind("<Double-Button-1>")
-            tree.bind("<Double-Button-1>", dbl)
+        def sync():
+            if tree.winfo_exists():
+                mine["row_index"], mine["parent_iid"] = tree.fill_presets(st)
+        self._gce_presets_sync = sync
         return view
+
+    def _gce_preset_tiles_sync(self):
+        """Bring the open Presets panel up to date after any preset change. Once
+        per event, and nothing while the panel is closed."""
+        if getattr(self, "_gce_panel_key", None) != "presets" \
+                or getattr(self, "_gce_presets_sync", None) is None \
+                or getattr(self, "_gce_presets_job", None) is not None:
+            return
+
+        def run():
+            self._gce_presets_job = None
+            if getattr(self, "_gce_panel_key", None) == "presets":
+                self._gce_presets_sync()
+        self._gce_presets_job = self.root.after_idle(run)
 
     # ------------------------------------------------------------------ #
     # Save: this file's comment-stripping override

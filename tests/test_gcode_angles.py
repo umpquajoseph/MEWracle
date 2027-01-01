@@ -12,7 +12,7 @@ page's widget-less vars.
 
 Cases: opening the form raises nothing (Tk's swallowed callback errors are
 caught); the table shows one row per angle of the seeded cycle; an edited
-Angle writes `angle_pattern`; "+ Add layer" and the row's X change the cycle
+Angle writes `angle_pattern`; "Add layer" and the row's − button change the cycle
 and the row label; a Stepover cell writes `angle_stepover_pattern`; the tree
 row's label follows the cycle.
 
@@ -117,7 +117,7 @@ def main():
     app._add_angle_row(view)
     pump(0.2)
     a, s = rows(app)
-    check("+ Add layer adds a row", len(a) == n + 1 and a[0] == "15", repr(a))
+    check("Add layer adds a row", len(a) == n + 1 and a[0] == "15", repr(a))
     check("added angle in the cycle",
           len(v["angle_pattern"].get().split(",")) == n + 1,
           v["angle_pattern"].get())
@@ -134,7 +134,7 @@ def main():
 
     # the tree row follows the cycle
     check("tree label follows",
-          app._gce_d_label(v, "angles").startswith("Layer angles · 15"),
+          app._gce_d_label(v, "angles").startswith("Layer angles: 15"),
           app._gce_d_label(v, "angles"))
     check("nothing raised while editing", not ERRS, repr(ERRS))
 

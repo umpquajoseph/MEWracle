@@ -99,7 +99,7 @@ def gen(link_loops="off", shape="rectangle", layers=4, g2g3=False,
 def gen_wave(link_loops="manual", layers=4, link_loop_dist=0.5,
              pattern="-0.3,0.2; -0.1,-0.2; 0.1,0.2; 0.3,-0.2", wavelength=0.8):
     """Same square as gen(), but every fibre is waved by a linear pattern -- the
-    case where the interlayer linking loop used to misfire."""
+    case where the interlayer linking loop can misfire."""
     return sg.generate_scaffold_gcode(
         10.0, 10.0, 1.0, 90.0, 0.2, layers, 600.0,
         start_x=5.0, start_y=5.0, arc_radius=1.5, link_loops=link_loops,
@@ -341,7 +341,7 @@ def test_linear_pattern_loops_symmetric():
 # longer coincide and their end LEGS wobble off the fibre axis. The loop headings
 # must come from the fibre axes + part centre, and the coincidence gate must
 # tolerate the wave offset -- else loops misfire (some corners get none, others
-# bulge wrong) exactly as reported.
+# bulge wrong).
 def test_pattern_interlayer_loops_fire_every_transition():
     """manual mode must place a loop at EVERY layer change of a waved square --
     not the intermittent, sometimes-inboard mess the wavy end-legs produced."""
@@ -359,8 +359,7 @@ def test_pattern_interlayer_loops_bulge_outboard():
 def test_pattern_interlayer_auto_fires_at_default_dist():
     """auto mode at the DEFAULT coincidence distance must still loop a waved
     square: the gate is widened by the wave's perpendicular reach, so the tips'
-    wave gap no longer suppresses the loop ('raise the distance' was the old
-    workaround)."""
+    wave gap does not suppress the loop."""
     loops = find_loops(parse_moves(gen_wave("auto", layers=6, link_loop_dist=0.5)))
     assert len(loops) == 5, \
         f"auto+default dist should loop every waved corner, got {len(loops)}"
@@ -409,7 +408,7 @@ def test_footprint_angle_flat_path_rotates():
 # --------------------------------------------------------------------------- #
 # footprint_angle must be a RIGID rotation: rotating the whole scaffold may not
 # desync consecutive layers' shared corners, or the linking loops silently drop
-# (the old path re-clipped the fibres against a ROTATED polygon and lost the
+# (re-clipping the fibres against a ROTATED polygon loses the
 # edge-parallel extreme pass, so the coincidence gate failed and a bare travel
 # fibre was dragged where a loop belongs). Regression for the Positioning-tab
 # rotate handle.
@@ -440,8 +439,8 @@ def _max_interlayer_travel(moves):
 
 def test_footprint_angle_keeps_every_linking_loop():
     """A rotated square must fire the SAME linking loops as the un-rotated one and
-    drag NO stray inter-layer travel. On the old (re-clip) path a 40 deg rotation
-    dropped 4 of the 5 loops and left ~1.4 mm travel fibres in their place."""
+    drag NO stray inter-layer travel. RED: re-clipping, which at 40 deg
+    drops 4 of the 5 loops and leaves ~1.4 mm travel fibres in their place."""
     layers = 6
     base = len(find_loops(parse_moves(_gen_fa(0.0, layers))))
     assert base == layers - 1, \
@@ -596,11 +595,9 @@ def test_per_layer_loop_radius_tracks_stepover():
 # --------------------------------------------------------------------------- #
 # Non-finite numbers never reach the g-code
 # --------------------------------------------------------------------------- #
-# RED on cc329c7: `--start-x nan` exited 0 and wrote `G1 Xnan Y10` on every
-# line; `--start-z nan`, `--exit-margin nan`, `--origin-offset nan 0 0` and
-# `--plate-top-z nan` did the same, and a --scaffolds-json `start_z: Infinity`
-# wrote `G0 Zinf` to disk before a traceback. A printer handed that file
-# either rejects it mid-job or moves to an undefined position.
+# `--start-x nan` must not exit 0 and write `G1 Xnan Y10` on every
+# line, nor any flag or --scaffolds-json key its own nan or Infinity. A printer
+# handed that file either rejects it mid-job or moves to an undefined position.
 _NONFINITE_FLAGS = (["--start-x", "nan"], ["--start-y", "nan"],
                     ["--start-z", "nan"], ["--exit-margin", "nan"],
                     ["--origin-offset", "nan", "0", "0"],
@@ -662,9 +659,9 @@ def test_scaffold_spec_rejects_nonfinite_numbers():
 
 
 def test_scaffolds_json_errors_name_the_scaffold_and_field():
-    """RED on cc329c7: a spec missing `stepover` failed with the bare message
-    `'stepover'`, and `"width": "6"` with `unsupported operand type(s) for +:
-    'int' and 'str'` -- Python's words, not the file's."""
+    """A spec missing `stepover`, or with `"width": "6"`, is refused in the
+    file's words and not in Python's (`'stepover'`, `unsupported operand type(s)
+    for +: 'int' and 'str'`)."""
     import json
     import os
     import tempfile
@@ -703,8 +700,8 @@ def test_stabilization_inherits_link_loops():
     starts at x = 30, the base at x = 0..10). Turning scaffold 1's loops on
     must change that section and lengthen it -- each loop is extra moves --
     while with no stabilization the same switch leaves the (empty) prefix
-    alone. RED before the fix: the base was emitted with link_loops at its
-    default, "off", whatever scaffold 1 asked for, so both sections matched."""
+    alone. RED: a base emitted with link_loops at its
+    default, "off", whatever scaffold 1 asks for, so both sections match."""
     base = dict(width=10.0, height=10.0, stepover=1.0, rotation=90.0,
                 fiber_diameter=0.02, layers=4, speed=600.0, start_angle=0.0,
                 arc_radius=None, arc_segments=8, start_x=30.0, start_y=0.0)

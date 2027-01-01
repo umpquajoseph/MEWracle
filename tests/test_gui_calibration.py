@@ -32,7 +32,7 @@ What is new, and what each new case was proven RED against:
   * `plate_follows_the_build_plate_page` -- changing the plate on the Build-plate
     page changes what this page lays on. RED with a page-local plate_w/plate_h.
   * `no_square_widget_survives` -- no widget on the page mentions the jet-lag
-    squares, and no sw.lag_* key persists. RED before the squares were hidden.
+    squares, and no sw.lag_* key persists. RED with the squares shown.
 
 Added when a first use of the page asked for five changes. Each
 of these was proven RED against the code as it stood, and the injection is
@@ -327,10 +327,8 @@ def apply_reaches_the_physics_page():
     page -- for every key any card writes, not just CTS -- and survive a page
     switch and the physics preset store.
 
-    The defect this pins (reported 2026-09-03): "I tried putting in measured CTS
-    in the calibration field and hit Apply to calibration but now the CTS entry
-    in the Physics section is empty and didn't get updated." Both halves of that
-    sentence are one cause. `_init_calibration_vars` rebuilt `self.cal_vars` on
+    The defect this pins: after Apply, the CTS entry on the Physics page was
+    empty and not updated. `_init_calibration_vars` rebuilt `self.cal_vars` on
     its SECOND caller, so the Physics page's entries -- built first, and holding
     only the Tcl variable's NAME -- pointed at variables tkinter had unset in
     `StringVar.__del__`. They rendered empty, and Apply wrote the replacement
@@ -338,12 +336,10 @@ def apply_reaches_the_physics_page():
 
     RED proof (measured, with the idempotence guard removed from
     `gui_calibration._init_calibration_vars`): this case fails at
-    `no Physics-page entry is bound to cal.cts_ref` -- the live var was
-    `PY_VAR418` while the Physics CTS entry was bound to `PY_VAR72`, and reading
-    that entry returned ''. 36 of the Physics page's 42 bound variables were
-    dead the same way. It is not enough to assert `cal_vars[key]` moved:
-    `every_card_mounts_and_applies` did exactly that and stayed green through
-    the whole defect, because it never looked at a widget."""
+    `no Physics-page entry is bound to cal.cts_ref`, and reading that entry
+    returns ''. It is not enough to assert `cal_vars[key]` moved:
+    `every_card_mounts_and_applies` does exactly that and stays green, because
+    it never looks at a widget."""
     app, root = _M["app"], _M["root"]
     # every cal.* key any of the seven cards writes
     written = ("cal.cts_ref", "cal.mat_viscosity_ref",
@@ -399,10 +395,9 @@ def lag_circle_card_recovers_a_planted_amplitude():
     radius from `commanded_radius`, the deposited one from `contact_radius` at
     the truth A, so the fit has exactly one right answer.
 
-    RED proof: this case could not be written before the card existed -- the fit
-    was reachable only as `python analysis/mew_circle_fit.py <csv>`. With the
+    RED proof: with the
     `cal.lag_amplitude_gap` write removed from `_apply_fit_circles` it fails on
-    the gap assertion, which is the defect that made the field write-only."""
+    the gap assertion: the field would be write-only."""
     app = _M["app"]
     gap, truth = 4.5, 1.35 * mew_circle_fit.A_DEFAULT
     for i, eps in enumerate((2.0, 3.0, 4.0, 6.0)):
@@ -422,7 +417,7 @@ def lag_circle_card_recovers_a_planted_amplitude():
     assert fit is not None, app._fit_circ_out.cget("text")
     assert abs(fit.A - truth) < 1e-6, f"recovered {fit.A}, planted {truth}"
     shown = app._fit_circ_out.cget("text")
-    assert "lag amplitude A" in shown, shown
+    assert "Lag amplitude A" in shown, shown
 
     app.cal_vars["cal.lag_amplitude"].set("1")
     app.cal_vars["cal.lag_amplitude_gap"].set("3.5")
@@ -557,9 +552,7 @@ def specimen_table_is_per_circle():
     RED proofs, both run: feeding `specimens=None` unconditionally in
     `_sw_snapshot_params` fails at `the edit did not build a table`; dropping
     the sticky override flag from `_sw_circ_read_rows` fails at `Add row
-    dropped the radius override: '2:2, 3:5, 4:2, 6:2, 7:2'` -- which is not a
-    hypothetical, it is the defect this case caught while it was being
-    written."""
+    dropped the radius override: '2:2, 3:5, 4:2, 6:2, 7:2'`."""
     import mew_sweeps
     app, root = _M["app"], _M["root"]
     app._cal_show_tab("lag3")
@@ -760,19 +753,17 @@ def gcode_overlay_toggles_without_touching_the_fibre():
     """"G-code path" draws the COMMANDED path on its own actor, and it can never
     hide the deposited fibre, which is always drawn.
 
-    RED proof (this is defect 1): before the fix `sw_show_gcode` was bound to the
-    fibre actor in `sync_visibility`, so turning the overlay off hid the FIBRE --
-    the first assert here fails -- and the inherited overlay was never fed
-    `gcode_paths`, so `_gc_actor` had nothing and the overlay assert fails too.
-    Re-binding `self._actor.SetVisibility(show_gcode)` reproduces both.
+    RED proof: with `sw_show_gcode` bound to the fibre actor in
+    `sync_visibility`, turning the overlay off hides the FIBRE and the first
+    assert here fails; with the overlay never fed `gcode_paths`, `_gc_actor` has
+    nothing and the overlay assert fails too.
 
-    SECOND RED PROOF, for the 2026-09-20 change that dropped the "Deposited"
-    checkbox (see `_sw_build_preview_options` for why it went): re-binding
+    SECOND RED PROOF: re-binding
     `self._actor.SetVisibility(bool(app.sw_show_depo.get()))` passes the overlay
-    asserts and fails the last one. `sw.show_depo` is still a persisted key, so a
-    calibration preset saved while the checkbox existed can load False into it --
-    and with no checkbox left there is no way to bring the fibre back. The fibre
-    actor is unconditional, and this case is what says so."""
+    asserts and fails the last one. `sw.show_depo` is a persisted key with no
+    checkbox, so an old calibration preset can load False into it with no way to
+    bring the fibre back. The fibre actor is unconditional, and this case is what
+    says so."""
     app = _M["app"]
     panel = app._sw_panel
     assert _pump(lambda: app._sw_state.get("paths") is not None)
@@ -816,7 +807,7 @@ def _check_path_actors(app, panel):
         "'G-code path' on must show the COMMANDED overlay"
 
     # The stale-preset case: sw.show_depo still persists, its checkbox does not.
-    # Driven the way a preset load drives it -- the var no longer carries a
+    # Driven the way a preset load drives it -- the var carries no
     # display trace, so a bare .set() reaches nothing; what a loaded preset DOES
     # reach is a rebuild, and every rebuild ends in sync_visibility.
     app.sw_show_depo.set(False)
@@ -856,7 +847,7 @@ def one_tab_at_a_time():
     survive a tab switch.
 
     RED proof: with `_cal_show_tab`'s `frame.grid_remove()` loop replaced by a
-    bare `frame.grid()` (the old stack-everything behaviour) this fails with
+    bare `frame.grid()` this fails with
     `7 cards mapped at once, wanted only viscosity`. Removing "cal_tab" from
     `_sw_vars_make` fails it at `sw.cal_tab must persist the selected tab`."""
     import calibration_procedures
@@ -921,9 +912,8 @@ def tab_picks_the_protocol_and_says_so():
     procs = calibration_procedures.PROCEDURES
     protos = {k: p.print_protocol for k, p in procs.items() if p.print_protocol}
     # viscosity ("visc") and activation energy ("diam") are SEPARATE protocols
-    # since 2026-09-05 -- see `the_two_diameter_tabs_are_separate_designs`.
-    # "tube" is the mandrel lag tab's since 2026-09-25, and "cts4" the
-    # mandrel CTS tab's since the same day.
+    # -- see `the_two_diameter_tabs_are_separate_designs`. "tube" is the
+    # mandrel lag tab's, and "cts4" the mandrel CTS tab's.
     assert set(protos.values()) == {"cts", "cts4", "circle", "diam", "visc",
                                     "sag", "tube"}, protos
 
@@ -985,8 +975,7 @@ def the_two_diameter_tabs_are_separate_designs():
     """Viscosity and activation energy run the same GENERATOR and never the same
     DESIGN. Editing one must not move the other.
 
-    They shared one protocol and one set of `sw.diam_*` variables until
-    2026-09-05. The runbook does derive both from one ladder whose hottest rung is
+    The runbook derives both from one ladder whose hottest rung is
     the anchor, but the two are recalibrated on different clocks -- viscosity
     weekly as the melt ages, activation energy once per polymer batch -- so the
     weekly run must not reprint or silently redesign a five-rung ladder.
@@ -997,10 +986,9 @@ def the_two_diameter_tabs_are_separate_designs():
     ladder.
 
     Each card's conditions line is a computed readout rather than a `sw.*`
-    variable, so it is stored per MOUNT in a list. That is what the shared version
-    got wrong -- a single attribute meant the second card's build orphaned the
-    first card's label and the Viscosity card rendered the line BLANK -- and the
-    list form is kept so remounting either protocol cannot bring it back.
+    variable, so it is stored per MOUNT in a list: a single attribute would let
+    the second card's build orphan the first card's label, and the Viscosity
+    card would render the line BLANK.
 
     RED PROOFS (observed): pointing the visc branch of `_sw_snapshot_params` back
     at `diam_temps` fails at `AssertionError('the viscosity plate followed the Ea
@@ -1091,10 +1079,9 @@ def every_protocol_tab_actually_generates():
 
 
 def the_sag_slide_stacks_by_deposition_order():
-    """Reported: with 3-D tubes on, only the first layer of the sag print
-    renders. Every layer was there, on the plate: the picture drew the text as
-    shown, whose layer Z is dropped and whose travels are spelled G1, so 157
-    fibers came out as one flat one. Comparator: the engine's own wall height
+    """With 3-D tubes on, the sag print's picture shows every layer. The text as
+    shown drops the layer Z and spells travels G1, so a picture drawn from it
+    lays 157 fibers out as one flat one. Comparator: the engine's own wall height
     and move count (`generate_sag`), which this page's code did not write.
 
     Z is out of the picture's text whichever way the Machine page's box sits:
@@ -1290,10 +1277,9 @@ def _spelling(app, g1, conv, nlz):
 
 
 def _no_machine_frame(app):
-    """Clear Setup's start and end blocks and the heat wait for a case about
-    the slide's own bytes, and return what puts them back. Every saved
-    slide carries the printer's frame (`_sw_user_gcode`), which would make
-    a byte check test the header instead of the slide."""
+    """Clear Setup's header and footer and the heat wait, which every saved
+    slide carries (`_sw_user_gcode`), for a case about the slide's own bytes.
+    Returns what puts them back."""
     wait = getattr(app, "s_wait_for_temp", None)
     was = (app.machine_gcode_start.get(), app.machine_gcode_end.get(),
            wait.get() if wait is not None else False)
@@ -1424,7 +1410,8 @@ def a_slide_is_edited_like_a_design():
     assert after != before and "F900" in after and "F900" not in before, \
         "the edit reaches the slide's text"
     folder = tempfile.mkdtemp()
-    written = app._sw_export_gcode(folder, "cal", False)
+    # under the name the page's header gives it, so the two can be equal
+    written = app._sw_export_gcode(folder, app._sw_default_name(), False)
     with open(os.path.join(folder, written[0]), newline="") as fh:
         saved = fh.read()
     assert saved.replace("\r\n", "\n") == after.replace("\r\n", "\n"), \
@@ -1505,7 +1492,15 @@ def generate_sets_last_gcode():
     assert launched, "Generate never launched a build"
     assert os.path.isfile(launched["gco"]), "the slide g-code was not staged"
     with open(launched["gco"]) as fh:
-        assert fh.read() == app._sw_result.gcode_texts[0]
+        staged = fh.read()
+    if app._cal_print_on():
+        # the whole print as the picture lays it out, shifts included
+        assert staged == app._cal_lay.text
+    else:
+        assert staged == app._sw_result.gcode_texts[0], "\n".join(
+            [p + "  |  " + q for p, q in zip(
+                staged.splitlines(), app._sw_result.gcode_texts[0].splitlines())
+             if p != q][:5])
     app._sw_generate_done(True, launched["gco"], launched["out"])
     assert app.last_gcode == launched["gco"]
 
@@ -1521,13 +1516,12 @@ def a_mandrel_print_plays_on_the_4axis_machine():
     on the DEFAULT 4-AXIS MACHINE preset, whatever the Machine page holds; a
     flat print plays on the Machine page; and neither moves a Machine field.
 
-    Reported: generating the lag tube loaded the default 3-axis printer. The
-    page boots 3-axis and only the Collector toggle swaps the machine, which
+    The page boots 3-axis and only the Collector toggle swaps the machine, which
     the Calibration page never touches.
 
     The tube's ROD is that machine's too, fixed while the ladder grows.
 
-    RED proof (observed 2026-09-25): `_player_args` calling `_machine_args`
+    RED proof: `_player_args` calling `_machine_args`
     directly again fails at `the tube played on the Machine page's bed`;
     placing on the live Machine page fails at `the tube's rod is not the
     4-axis default's`."""
@@ -1574,7 +1568,7 @@ def a_mandrel_print_plays_on_the_4axis_machine():
         prof = played("cts4")
         assert prof["parts"]["bed"] == "mount4.stl", prof["parts"]
         # the rod stays the machine's whatever the ladder, and the ladder
-        # shrinks onto it (reported: the rod grew 26 -> 182 mm with the range)
+        # shrinks onto it
         for start, stop in (("600", "540"), ("900", "120")):
             app.sw_vars["cts4_start"].set(start)
             app.sw_vars["cts4_stop"].set(stop)
@@ -1585,7 +1579,6 @@ def a_mandrel_print_plays_on_the_4axis_machine():
             assert rod[0] - 1e-6 <= bbox[0] and bbox[2] <= rod[1] + 1e-6,                 (start, stop, bbox, rod)
         assert snap() == page, "placing the ladder moved a Machine field"
         # a shrink onto the rod is the expected outcome, never a warning
-        # (reported: "i hate the red text at the bottom")
         app._sw_render_warnings(app._sw_result)
         assert "shrunk" not in app._sw_warn_var.get(), app._sw_warn_var.get()
         prof = played("cts")
@@ -1619,8 +1612,8 @@ def a_mandrel_print_plays_on_the_4axis_machine():
 class _StubProc:
     """A Popen stand-in whose `stdout` is an iterator the reader thread walks.
 
-    `_sw_launch_build` reads the pipe line by line now (it used to
-    `communicate()` and discard), so the stub has to BE a pipe. `block` keeps the
+    `_sw_launch_build` reads the pipe line by line, so the stub has to BE a
+    pipe. `block` keeps the
     iterator hanging until `terminate()` is called, which is how the cancel case
     holds a build open."""
 
@@ -1689,15 +1682,14 @@ def a_fit_never_applies_garbage_or_a_stale_value():
       * pressure 0 wrote a viscosity anchor of 0, which then broke every later
         fit with a division by zero, and a temperature at absolute zero raised
         out of the Ea card instead of saying so;
-      * an Ea fitted from rows where the fibre got THINNER as the melt got
-        hotter came out negative and was applied.
-    RED proof: every assertion below failed on cc329c7 (the campaign's output
-    is the record); each is the operator-visible symptom, not an internal."""
+      * an Ea fitted from rows where the fibre gets THINNER as the melt gets
+        hotter coming out negative and being applied."""
     import mew_calibration as mc
     app = _M["app"]
     defaults = mc.default_profile()
     saved = {k: app.cal_vars[k].get() for k in defaults if k in app.cal_vars}
-    RED, GREEN = "#a33", "#1f6b2e"
+    import gui_widgets
+    RED, GREEN = gui_widgets.palette()["st_err"], ""
     bad = []            # every symptom, not just the first -- the RED run lists them
 
     def expect(ok, msg):
@@ -1769,8 +1761,9 @@ def a_fit_never_applies_garbage_or_a_stale_value():
         app._fit_sag_rows[0][0].set("nan")
         app._fit_sag_rows[1][0].set("inf")
         app._compute_fit_sag()
-        coeff = app._fit_sag_out.cget("text")
-        expect("nan" not in coeff.lower(), f"sag fitted through NaN: {coeff!r}")
+        # the refusal quotes the bad entry, so its text holds the word "nan"
+        expect(app._fit_sag_result is None and fg(app._fit_sag_out) == RED,
+               "sag fitted through NaN: %r" % app._fit_sag_out.cget("text"))
         reset()
         app._fit_fus_diam.set("nan")
         app._fit_fus["junction"]["rows"][0][0].set("5")
@@ -1833,10 +1826,11 @@ def a_fit_never_applies_garbage_or_a_stale_value():
         reset()
         _fill_sag_ladder(coeff=0.35)
         app._compute_fit_sag()
-        _fill_sag_ladder(coeff=0.70)
+        # (0.70 would sag the 2 mm span 2.4 mm, which the card refuses)
+        _fill_sag_ladder(coeff=0.50)
         app._apply_fit_sag()
         c = float(app.cal_vars["cal.sag_coeff"].get())
-        expect(abs(c - 0.70) < 1e-3, f"sag Apply wrote a stale c = {c}")
+        expect(abs(c - 0.50) < 1e-3, f"sag Apply wrote a stale c = {c}")
         assert not bad, "\n    " + "\n    ".join(bad)
     finally:
         for k, v in saved.items():
@@ -1847,8 +1841,7 @@ def a_fit_never_applies_garbage_or_a_stale_value():
 
 def a_nan_field_never_raises_out_of_a_readout():
     """Typing "nan" into a field the page's live readouts read raises nothing
-    out of a Tk callback. Reported by the GUI slice of the 2026-09-24
-    release audit (`gen_garbage.py`): `sim.standoff` or
+    out of a Tk callback: `sim.standoff` or
     `sw.circ_amp_prior` = nan raised mew_circle_fit's "circle radius and gap
     must both be > 0 mm" out of the lag-circle Conditions line, and
     `sw.sag_layers` = nan raised "cannot convert float NaN to integer" out of
@@ -1946,7 +1939,7 @@ def the_fusion_card_fits_junction_and_wall_separately():
         app._fit_fus_add_row("wall", ("7", h(7, 0.2)))
         press("Compute")
         text = app._fit_fus_out.cget("text")
-        assert "Junction" in text and "Wall" in text, text
+        assert "Junction" in text and "Straight-span" in text, text
 
         # the junction button writes the junction phi and leaves the wall alone
         press("Apply junction sink")

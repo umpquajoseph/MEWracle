@@ -55,7 +55,7 @@ It speaks both eras of MCP:
 
   * legacy (2024-11-05 to 2025-11-25): an `initialize` handshake picks the
     version for the process;
-  * modern (2026-07-28): no handshake; each request names its version in
+  * modern: no handshake; each request names its version in
     `_meta`, `server/discover` says what this server supports, and every
     result carries `resultType` and the server's identity.
 

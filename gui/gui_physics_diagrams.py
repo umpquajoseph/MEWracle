@@ -19,12 +19,16 @@ every picture starts at the same x. Every picture is a row of identical panels,
 and every card is drawn at ONE scale: the display's own (the Tk `1i` length
 over 96), times what fits the widest picture (FULL_WIDTH, three panels) into the
 room. So a panel is the same size on a one-panel card as on a three-panel one.
-When that room holds less than MIN_SHARE of FULL_WIDTH, the picture moves under
-the fields and takes the body's full width.
+When the room holds less than MIN_SHARE of FULL_WIDTH, the three-panel pictures
+move under the fields; a narrower one stays beside them while its own width
+still has MIN_SHARE.
 
 No size feedback. The picture reads the BODY's width and column 0's width,
 neither of which depends on the picture: column 0 carries no weight and holds
 only the fields, so a resized picture cannot resize what it was measured from.
+That needs a page whose scrollbar keeps its width while hidden
+(`VScrollFrame(gutter=True)`), or the bar and the picture resize each other
+until the app freezes.
 
 A missing PNG (a stripped checkout) leaves the card without a picture rather
 than failing to build it.
@@ -48,7 +52,8 @@ GAP = 32                    # logical px between the fields and the picture
 # FULL_WIDTH is the widest, MAX_PANELS (3) panels of 360 with 20 between.
 # Every card is drawn at the scale that fits FULL_WIDTH into its room, so a
 # one-panel card's panel is exactly the size of a three-panel card's.
-FULL_WIDTH = 3 * 360 + 2 * 20
+PANEL_WIDTHS = tuple(n * 360 + (n - 1) * 20 for n in (3, 2, 1))
+FULL_WIDTH = PANEL_WIDTHS[0]
 # The fields column is this wide on every card (wider only where a card's own
 # fields need it), so every picture starts at the same x.
 FIELDS_WIDTH = 470
@@ -146,11 +151,16 @@ class PhysicsFigure(tk.Label):
             return
         if body_w <= 1:
             return
-        full = self._px(FULL_WIDTH)
         room = body_w - col0 - self._px(GAP)
-        beside = room >= full * MIN_SHARE
+        full, beside = self._px(FULL_WIDTH), False
+        for logical in PANEL_WIDTHS:
+            if src.width / AUTHORED_SCALE <= logical \
+                    and room >= self._px(logical) * MIN_SHARE:
+                full, beside = self._px(logical), True
+                break
         self._place(beside)
         # one scale for every card: what fits the WIDEST picture in the room
+        # (or, in a narrow window, the widest that still goes beside the fields)
         fit = min(1.0, (room if beside else body_w) / full)
         width = int(round(src.width / AUTHORED_SCALE * self._scale() * fit))
         if width < 40:

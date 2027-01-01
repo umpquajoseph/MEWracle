@@ -11,9 +11,10 @@ it spreads through the editor and changes halves.
   * UNSAVED WORK. `_gw_key` is a fingerprint of the page's work (its design
     vars, its document, its text; an opened file's text). `_gw_base` is that
     fingerprint at the last save, load or open. Unsaved means they differ, so
-    opening the page or a regeneration that changes nothing never counts. The
-    tree's title bar says it (`gce_work_var`: the preset the page is tied to, and
-    whether there are unsaved changes).
+    opening the page or a regeneration that changes nothing never counts.
+    Until a loaded design's text is made, only its settings are compared
+    (`_gw_await_load`). The tree's title bar says it (`gce_work_var`: the
+    preset the page is tied to, and whether there are unsaved changes).
   * CTRL+S saves the page's DESIGN preset (kind "scaffold": it carries
     `gce.document`, the edits, and a copy of the Physics page it prints
     with, `_preset_data_for_kind`), inside the page's own design scope
@@ -70,6 +71,7 @@ import moonraker_link as ml
 import gui_fonts
 import gui_units
 from gui_tips import add_tip
+from gui_gcode_changes import _same_text
 from gui_gcode_twodesigns import _is_value
 
 
@@ -110,7 +112,9 @@ class _GcodeWorkMixin:
         self._gw_ready = True
         self._gw_base = None            # the key at the last save/load/open
         self._gw_tie = None             # {"name": ...} the preset tied to
-        self._gw_rebase_wait = False
+        self._gw_rebase_wait = False    # a load the page has not taken yet:
+        self._gw_load = None            # its design settings as loaded,
+        self._gw_load_doc = None        # and its g-code edits once they land
         self._gw_clip = None
         self._gw_post = None
         self._gw_pending = None         # a Generate pressed, not landed
@@ -215,25 +219,105 @@ class _GcodeWorkMixin:
     def _gw_dirty(self, fresh=False):
         """Real changes against the last save, load or open. `fresh`
         records typing nobody has recorded yet first."""
-        if getattr(self, "_gw_base", None) is None or not hasattr(
-                self, "gce"):
+        if not hasattr(self, "gce"):
             return False
         self._gw_fresh_landed()
-        if self._gw_rebase_wait and self._gw_settled():
-            # a preset load has landed: its result is the saved state
-            self._gw_rebase_wait = False
-            self._gw_rebase()
+        if self._gw_rebase_wait:
+            self._gw_load_edited()      # before typing is recorded into it
         if fresh:
             try:
                 self._gce_record_edits()
             except Exception:  # noqa: BLE001
                 pass
+        if self._gw_rebase_wait:
+            return self._gw_load_edited()
+        if getattr(self, "_gw_base", None) is None:
+            return False
         return self._gw_key() != self._gw_base
 
+    # a loaded design, until the page has taken it ------------------------- #
+    def _gw_design_vars(self):
+        """The page's design settings, without the text they make."""
+        try:
+            st = self._gce_d_state()
+        except Exception:  # noqa: BLE001
+            return None
+        return {"top": st.get("top"), "scaf": st.get("scaf")}
+
+    def _gw_await_load(self):
+        """The page now holds a saved design whose text is still to come: it is
+        made only while Design is shown. Until then the fingerprint, which
+        reads the text, would call the new design edited."""
+        self._gw_rebase_wait = True
+        self._gw_load_doc = None
+        # the Presets panel hands the page its design as its scope ends
+        # (`_gce_preset_scope`); `_gw_load_landed` takes it then
+        self._gw_load = None if getattr(self, "_gce_in_preset_scope", False) \
+            else self._gw_design_vars()
+
+    def _gw_load_landed(self):
+        if self._gw_rebase_wait and self._gw_load is None \
+                and not getattr(self, "_gce_in_preset_scope", False):
+            self._gw_load = self._gw_design_vars()
+
+    def _gw_load_edited(self):
+        """While a load is awaited: has the design been changed since? If not,
+        it becomes the saved state once its text is in; if so, it stays
+        edited."""
+        edited = self._gw_load is not None \
+            and self._gw_design_vars() != self._gw_load
+        # only Design makes this text: not a hidden page, nor Calibrate's print
+        if not self._gw_settled() or not self._gce_page_shown() \
+                or getattr(self, "_cal_stash", None) is not None:
+            return edited
+        doc = self._gce_doc_state()
+        if self._gw_load_doc is None:
+            self._gw_load_doc = doc
+        base = self._gce_doc.get("base")
+        if edited or doc != self._gw_load_doc or (
+                base is not None
+                and not _same_text(self.gce.get_text(), base)):
+            return True
+        self._gw_rebase()
+        return False
+
+    def _gce_take_design(self, raw, sig):
+        super()._gce_take_design(raw, sig)
+        # note the loaded design's own g-code edits as they land: a later one
+        # is the user's
+        if self._gw_rebase_wait and self._gw_load_doc is None \
+                and self._gw_settled():
+            self._gw_load_doc = self._gce_doc_state()
+
+    def _zero_moved(self):
+        """The printer's zero moved, and the design's Start X/Y with it. A
+        preset keeps the place on the plate (`_zero_design_saved`), so a saved
+        design is still saved."""
+        clean = getattr(self, "_gw_ready", False) and not self._gw_is_file() \
+            and (self._gw_rebase_wait or self._gw_base is not None) \
+            and not self._gw_dirty()
+        before = self._gw_design_vars() if clean else None
+        super()._zero_moved()
+        if clean and self._gw_design_vars() != before:
+            self._gw_await_load()
+
+    def _gw_saved(self):
+        """The design was just written to its preset. Text still to come is part
+        of what was saved."""
+        if self._gw_is_file() or (self._gw_settled()
+                                  and self._gce_page_shown()):
+            self._gw_rebase()
+        else:
+            self._gw_await_load()
+            self._gw_auto_key = None
+            self._gw_label_refresh()
+
     def _gw_rebase(self):
+        self._gw_rebase_wait = False
         self._gw_base = self._gw_key()
         self._gw_auto_key = None
         self._gw_label_refresh()
+        self._gce_preset_tiles_sync()   # which design is "Loaded"
 
     def _gw_label_refresh(self):
         var = getattr(self, "gce_work_var", None)
@@ -244,20 +328,20 @@ class _GcodeWorkMixin:
             self._gw_tie = None     # deleted or renamed away: no wrong tie
         dirty = self._gw_dirty()
         if self._gw_is_file():
-            text = "● File edited, unsaved (Ctrl+S)" if dirty else ""
+            text = "File edited, unsaved" if dirty else ""
         else:
             name = (self._gw_tie or {}).get("name")
             if dirty:
-                text = ("● “%s” · unsaved (Ctrl+S)" % name) if name                     else "● Unsaved (Ctrl+S)"
+                text = ("%s, unsaved" % name) if name                     else "Unsaved"
             else:
-                text = ("“%s” · saved" % name) if name else ""
+                text = name if name else ""
         # the design a launch opens on is the startup preset, not the
         # user's work: say so until the first change, a save or an open
         if dirty or tie or self._gw_is_file():
             self._gw_fresh = False
         boot = getattr(self, "_boot_design_preset", None)
         if not text and boot and getattr(self, "_gw_fresh", True):
-            text = "“%s” · starting design" % boot.get("name", "")
+            text = "%s, starting design" % boot.get("name", "")
         if var.get() != text:
             var.set(text)
 
@@ -305,7 +389,9 @@ class _GcodeWorkMixin:
             top.destroy()
         btns = []
         for i, (k, lab) in enumerate(buttons):
-            b = ttk.Button(row, text=lab, command=lambda k=k: done(k))
+            b = ttk.Button(row, text=lab, command=lambda k=k: done(k),
+                           **({"style": "Default.TButton"} if i == default
+                              else {}))
             b.pack(side="left", padx=(6, 0))
             btns.append(b)
         top.bind("<Escape>", lambda _e: done(cancel))
@@ -334,24 +420,17 @@ class _GcodeWorkMixin:
         quitting asks one question, not two."""
         also = ""
         if physics:
-            also = ("\n\nThe Physics page also has values the next start "
-                    "will not load:\n\n%s\n\nSave keeps them as the "
-                    "physics preset “%s”, which then loads at startup."
+            also = ("\n\nPhysics settings not saved:\n\n%s\n\nSave keeps "
+                    "them in physics preset “%s”, loaded at startup."
                     % (self._cal_bullets(physics), self._gw_kept_name()))
         if self._gw_is_file():
-            line = ("The file you opened has edits that are not saved. "
-                    "Save them as g-code first?%s" % also)
+            line = "Save the changes to the opened g-code file?%s" % also
         else:
             name = (self._gw_tie or {}).get("name")
-            line = ("This page's design and g-code changes are not saved%s."
-                    " Save them as a preset first?%s"
-                    % ((" to “%s”" % name) if name else "", also))
+            line = "Save the changes to %s?%s" % (
+                ("“%s”" % name) if name else "this design", also)
         return self._gw_dialog(
-            "Unsaved work",
-            # the quit dialog needs no closing line; the others say what the
-            # answer is about to replace
-            line if what == "quit" else "%s\n\nYou are about to %s." % (
-                line, what),
+            what[:1].upper() + what[1:], line,
             [("save", "Save"), ("discard", "Don't save"),
              ("cancel", "Cancel")], default=0, cancel="cancel")
 
@@ -360,6 +439,8 @@ class _GcodeWorkMixin:
         nothing unsaved, or the answer to the prompt allows it."""
         if not self._gw_interactive() or not self._gw_dirty(fresh=True):
             return True
+        if getattr(self, "_recent_quiet", False):
+            what = "start a new design"     # New loads a preset to start from
         ans = self._gw_ask_unsaved(what)
         if ans == "save":
             return bool(self._gw_save())
@@ -450,13 +531,11 @@ class _GcodeWorkMixin:
         if idx is not None:
             name = st["presets"][idx]["name"]
             ro = self._gw_readonly(st["presets"][idx])
-            text = ("Save this page's design as “%s” again, or as a new "
-                    "preset?" % name)
-            buttons = [("overwrite", "Overwrite “%s”" % name),
+            text = "Replace preset “%s” with this design?" % name
+            buttons = [("overwrite", "Replace"),
                        ("new", "Save as new…"), ("cancel", "Cancel")]
             if ro:
-                text = ("“%s” is read-only, so it cannot be overwritten. "
-                        "Save this page's design as a new preset?" % name)
+                text = "Preset “%s” is read-only." % name
                 buttons = [("new", "Save as new…"), ("cancel", "Cancel")]
             ans = self._gw_dialog("Save design", text, buttons, default=0,
                                   cancel="cancel")
@@ -478,9 +557,7 @@ class _GcodeWorkMixin:
         st = self._gw_store()
         while True:
             ans = self._gw_dialog(
-                "Save design as a preset",
-                "A name for this design. It is saved with its g-code "
-                "changes, and Ctrl+S will offer to update it from then on.",
+                "Save design as a preset", "Preset name",
                 [("ok", "Save"), ("cancel", "Cancel")], default=0,
                 cancel="cancel", entry=initial)
             key, name = ans if isinstance(ans, tuple) else (ans, "")
@@ -502,10 +579,9 @@ class _GcodeWorkMixin:
                 initial = name + " copy"
                 continue
             ok = self._gw_dialog(
-                "Overwrite preset",
-                "A preset named “%s” already exists. Replace it with this "
-                "design?" % name,
-                [("yes", "Overwrite"), ("no", "Pick another name")],
+                "Save design as a preset",
+                "“%s” already exists." % name,
+                [("yes", "Replace"), ("no", "Choose another name")],
                 default=1, cancel="no")
             if ok == "yes":
                 return self._gw_write_preset(clash)
@@ -530,7 +606,7 @@ class _GcodeWorkMixin:
                              "Saved design preset “%s”.%s"
                              % (preset["name"], kept))
         self._gw_tie = {"name": preset["name"]}
-        self._gw_rebase()
+        self._gw_saved()
         self._gw_clear_autosave()
         self._gw_say("Saved the design as preset “%s”.%s"
                      % (preset["name"], kept),
@@ -551,10 +627,11 @@ class _GcodeWorkMixin:
             idx = self._selected_preset_index(kind)
             name = self._pstores[kind]["presets"][idx]["name"]
             r = super()._preset_load(kind)
-            if r is False:      # cancelled at the physics question
+            if r is False:      # cancelled at the physics or printer question
                 return r
+            self._gw_coll_prev = None   # the design's collector, not a click
             self._gw_tie = {"name": name}
-            self._gw_rebase_wait = True
+            self._gw_await_load()
             self._gw_clear_autosave()
             # a loaded preset is a new design, not a tweak: its first
             # picture frames it (`PreviewPanel` keeps the camera unless the
@@ -578,7 +655,10 @@ class _GcodeWorkMixin:
         def seen(*_a):
             v = coll.get()
             if v != self._gw_coll_now:
-                self._gw_coll_prev, self._gw_coll_now = self._gw_coll_now, v
+                # a preset or a reproduced run setting it is no click
+                self._gw_coll_prev = None if getattr(
+                    self, "_loading_preset", False) else self._gw_coll_now
+                self._gw_coll_now = v
         coll.trace_add("write", seen)
 
     def _collector_mode_chosen(self):
@@ -587,30 +667,46 @@ class _GcodeWorkMixin:
         the way loading a preset does: it asks first, and the page is then
         that design's (its name in the title bar, framed, nothing unsaved).
         The plate's "Demo: Two tubes" read "unsaved" over the mandrel's
-        default design, so Ctrl+S offered to save it under the demo's name."""
+        default design, so Ctrl+S offered to save it under the demo's name.
+
+        The radio has already written the new collector, so it is put back
+        while the question is open: Cancel then changes nothing, and Save
+        writes the design with its own collector."""
         if not hasattr(self, "gce"):
             return super()._collector_mode_chosen()
         mode = self.s_collector.get()
+        prev = getattr(self, "_gw_coll_prev", None)
+        self._gw_coll_prev = None
         st = getattr(self, "_pstores", {}).get("scaffold")
         name = None
         if st and self._is_per_axis(st):
             name = st["defaults"].get(mode)
             if name and self._gw_preset_index(name) is None:
                 name = None
-        if name is None:
-            return super()._collector_mode_chosen()     # the design stays
-        prev = getattr(self, "_gw_coll_prev", None)
-        if prev not in (None, mode) and \
-                not self._gw_confirm_replace("switch the collector"):
-            self.s_collector.set(prev)      # the click is taken back
-            # the switch blanked the picture for the other collector
-            self._gce_pv_schedule(now=True)
-            return None
+        if self._gw_interactive() and (
+                self._preset_printer_edits(mode)
+                or (name is not None and self._gw_dirty(fresh=True))):
+            moved = prev not in (None, mode)
+            if moved:
+                self.s_collector.set(prev)
+            go = self._preset_printer_ok(mode) and (
+                name is None
+                or self._gw_confirm_replace("switch the collector"))
+            if go and moved:
+                self.s_collector.set(mode)
+            self._gw_coll_prev = None
+            if not go:
+                # the click blanked the picture for the other collector
+                self._gce_pv_schedule(now=True)
+                return None
         r = super()._collector_mode_chosen()
+        self._gw_coll_prev = None
+        if name is None:
+            return r                                    # the design stays
         idx = self._gw_preset_index(name)
         if idx is not None:
             self._gw_tie = {"name": st["presets"][idx]["name"]}
-            self._gw_rebase_wait = True
+            self._gw_await_load()
             self._gw_clear_autosave()
             self._gce_pv_reframe = True
         # Undo does not cross the switch: its steps restore one collector's
@@ -642,11 +738,11 @@ class _GcodeWorkMixin:
             self._gce_sync_persist()
         return super()._preset_save_new(kind)
 
-    def _preset_update(self, kind):
+    def _preset_update(self, kind, **kw):
         if self._gw_panel_ready(kind):
             self._gce_record_edits()
             self._gce_sync_persist()
-        return super()._preset_update(kind)
+        return super()._preset_update(kind, **kw)
 
     def _commit_presets(self, kind, idx, msg=None, *a, **k):
         r = super()._commit_presets(kind, idx, msg, *a, **k)
@@ -657,7 +753,7 @@ class _GcodeWorkMixin:
                 return r
             # the page's work is now this preset: tied, and nothing unsaved
             self._gw_tie = {"name": name}
-            self._gw_rebase()
+            self._gw_saved()
             self._gw_clear_autosave()
         return r
 
@@ -681,7 +777,10 @@ class _GcodeWorkMixin:
             title="Open a g-code file",
             filetypes=[("G-code", "*.gcode *.gco *.g *.nc *.txt"),
                        ("All files", "*.*")])
-        if not path or not self._gw_confirm_replace("open another file"):
+        if not path:
+            return
+        self._gw_close_panels()
+        if not self._gw_confirm_replace("open another file"):
             return
         self.in_var.set(path)
         if self._gw_open_prepared(path):
@@ -734,7 +833,18 @@ class _GcodeWorkMixin:
         self.root.after(50, poll)
         return True
 
+    def _gw_close_panels(self):
+        """Done on whatever tool panel is open, before a file replaces the
+        design: the panel would go on changing the design hidden behind it.
+        Called before the unsaved question, so a value still being typed is
+        part of what it asks about."""
+        if getattr(self, "_gce_fs", None) is not None \
+                or getattr(self, "_gce_form", None) is not None \
+                or self._gce_params_shown():
+            self._gt_close_boxes()
+
     def _gce_load_file(self, path):
+        self._gw_close_panels()
         if not getattr(self, "_gw_confirmed", False) \
                 and not self._gw_confirm_replace("open another file"):
             return
@@ -829,8 +939,8 @@ class _GcodeWorkMixin:
         could not be written."""
         if self._cal_keep_applied():
             return True
-        self._gw_say("The Physics page could not be saved as a preset, "
-                     "so nothing was closed.", kind="work")
+        self._gw_say("Not closed: the physics settings could not be "
+                     "saved", kind="work")
         return False
 
     def _gw_keep_physics(self):
@@ -842,12 +952,11 @@ class _GcodeWorkMixin:
         if not rows:
             return True
         ans = self._gw_dialog(
-            "Physics page not kept",
-            "The Physics page has values the next start will not load:\n\n"
-            "%s\n\nKeep them? They are saved as the physics preset “%s”, "
-            "which then loads at startup."
+            "Quit",
+            "Physics settings not saved:\n\n%s\n\nSave keeps them in "
+            "physics preset “%s”, loaded at startup."
             % (self._cal_bullets(rows), self._gw_kept_name()),
-            [("keep", "Keep"), ("discard", "Don't keep"),
+            [("keep", "Save"), ("discard", "Don't save"),
              ("cancel", "Cancel")], default=0, cancel="cancel")
         if ans == "keep":
             return self._gw_keep_physics_now()
@@ -868,9 +977,9 @@ class _GcodeWorkMixin:
         if choice == "design":
             self._apply_preset_for_kind(
                 "calibration", preset["data"][self.DESIGN_PHYSICS_KEY])
-            self.status.set("Startup design “%s”:%s %s" % (
-                preset["name"], getattr(self, "_boot_zero_note", ""),
-                self._cal_design_note(preset["data"], choice)))
+            self.status.set("Loaded design “%s”%s%s" % (
+                preset["name"], self._cal_design_note(preset["data"], choice),
+                getattr(self, "_boot_zero_note", "")))
 
     # ------------------------------------------------------------------ #
     # the tick: state, autosave, stats
@@ -892,11 +1001,9 @@ class _GcodeWorkMixin:
         try:
             if hasattr(self, "gce") and self._gw_waited in (0, 6):
                 self._gw_waited = 0
-                if (self._gw_base is None or self._gw_rebase_wait) \
+                if self._gw_base is None and not self._gw_rebase_wait \
                         and self._gw_settled() and self._gce_page_shown():
-                    self._gw_rebase_wait = False
-                    if self._gw_base != "restored":
-                        self._gw_rebase()
+                    self._gw_rebase()
                 self._gw_key_memo = []
                 try:
                     self._gw_label_refresh()
@@ -946,8 +1053,8 @@ class _GcodeWorkMixin:
 
     def _gw_auto_physics(self):
         """The Physics page, when the next start would not load all of it,
-        else None. Reported: a crash lost Physics edits even when Restore
-        brought the design back, because the autosave held the design only."""
+        else None: the autosave holds the design only, so a crash would lose
+        Physics edits even when Restore brings the design back."""
         unkept = getattr(self, "_cal_unkept", None)
         if not callable(unkept) or not unkept():
             return None
@@ -1047,10 +1154,10 @@ class _GcodeWorkMixin:
             what, when = self._gw_describe(data)
             ans = self._gw_dialog(
                 "Recover unsaved work",
-                "MEWracle did not close cleanly last time. It kept %s, "
-                "saved on %s.\n\nRestore it?" % (what, when),
+                "MEWracle did not close normally. Recovered from %s:\n\n%s"
+                % (when, what[:1].upper() + what[1:]),
                 [("restore", "Restore"), ("discard", "Discard"),
-                 ("later", "Ask me next time")], default=0, cancel="later")
+                 ("later", "Later")], default=0, cancel="later")
             if ans == "restore":
                 self._boot_design_preset = None   # replaced by the work
                 self._gw_restore(data)
@@ -1069,8 +1176,7 @@ class _GcodeWorkMixin:
         phys = data.pop("physics", None)
         if isinstance(phys, dict):
             self._apply_preset_for_kind("calibration", phys)
-            self.status.set("Restored the Physics page (%s)."
-                            % self._cal_cts_phrase())
+            self.status.set("Restored the physics settings (%s)" % self._cal_cts_phrase())
         if data.get("source") is None and "design" not in data:
             self._gw_auto_key = None
             return
@@ -1137,8 +1243,7 @@ class _GcodeWorkMixin:
             what = "your design (%d scaffold%s)" % (n, "" if n == 1 else "s")
         try:
             self.status.set(
-                "Restored %s. It is not saved yet: press Generate to make "
-                "its g-code, then Save g-code as." % what)
+                "Restored %s" % what)
         except (AttributeError, tk.TclError):
             pass
 
@@ -1286,7 +1391,7 @@ class _GcodeWorkMixin:
         else:
             bits.append("volume varies with each scaffold's fiber "
                         "diameter")
-        return "Print: " + " · ".join(bits)
+        return "Print: " + ", ".join(bits)
 
     # ------------------------------------------------------------------ #
     # out of date: for the Machine link
@@ -1416,19 +1521,16 @@ class _GcodeWorkMixin:
                    or getattr(self, "_gce_regen", None) is not None)
         if now["page"] != res["key"]["page"] or (
                 waiting and res["kind"] == "page"):
-            # "an opened file" only when it is ANOTHER file: an edit of the
-            # very file Generate built was told it was a different one
+            # "an opened file" only when it is ANOTHER file, not the very file
+            # Generate built
             other = self._gw_is_file() and self._gw_doc_path() != res.get("doc")
             return dict(kind="page", text=(
-                "The G-code page now shows an opened file, not what you "
-                "pressed Generate on." if other else
-                "The G-code page has changed since you pressed "
-                "Generate, so this file is older than what the page "
-                "shows."))
+                "Design now shows a different file from the one this result "
+                "was made from." if other else
+                "The g-code has changed since this result was made."))
         if now["design"] is not None and res["key"]["design"] is not None                 and now["design"] != res["key"]["design"]:
             return dict(kind="designer", text=(
-                "The Scaffold designer has changed since you pressed "
-                "Generate, so this file is older than the design."))
+                "The design has changed since this result was made."))
         return None
 
     def _gw_stale_note(self):
@@ -1559,11 +1661,11 @@ class _GcodeWorkMixin:
             self._gw_offer_start = None
             name = item[1]
             heat = self._ml_heat_note(getattr(self, "_gw_send_text", None))
-            if messagebox.askyesno(
-                    "Send and start",
-                    "Sent %s to %s. Start printing it now?%s"
+            if self._confirm(
+                    "Start print",
+                    "%s is on %s.%s"
                     % (name, self.ml_host.get().strip(),
-                       ("\n\n" + heat) if heat else "")):
+                       ("\n\n" + heat) if heat else ""), "Start print"):
                 self._gw_started_name = name
                 client = self._ml_client
                 if client is None:
@@ -1579,10 +1681,8 @@ class _GcodeWorkMixin:
                 threading.Thread(target=work, daemon=True,
                                  name="MLstart").start()
             else:
-                self._gw_say("Sent %s to the printer. It has not started: "
-                             "start it under G-code files on the Printer "
-                             "link page." % name, to_link, kind="send",
-                             ms=10000,
+                self._gw_say("Sent %s to the printer, not started" % name,
+                             to_link, kind="send", ms=10000,
                              hide_key="printer-sent-not-started")
 
     # ------------------------------------------------------------------ #
@@ -1672,7 +1772,7 @@ class _GcodeWorkMixin:
                 return False
         if op == "copy":
             self._gw_clip = clip
-            self._gw_say("Copied %s. Ctrl+V pastes it." % clip["label"],
+            self._gw_say("Copied %s." % clip["label"],
                          kind="clip", ms=4000, hide_key="copied")
             return True
         return self._gw_paste(clip)         # duplicate: the clipboard stays
@@ -1696,8 +1796,8 @@ class _GcodeWorkMixin:
             self.gce_s_count.set(str(n + 1))
             self._gw_post = dict(kind="scaffold", n=n,
                                  until=time.time() + 90)
-            self._gw_say("Pasted a copy of %s as scaffold %d. Move opens "
-                         "when it is drawn." % (clip["label"], n + 1),
+            self._gw_say("Pasted a copy of %s as scaffold %d"
+                         % (clip["label"], n + 1),
                          kind="clip", ms=6000, hide_key="pasted-scaffold")
             return True
         return self._gw_paste_lines(clip)
@@ -1748,7 +1848,7 @@ class _GcodeWorkMixin:
             starts = None
         n = sum(1 for nf in self._gce_tree_info.values()
                 if nf.get("kind") == "group")
-        piece = eng.Piece(source="snippet", name="scaffold %d · copy"
+        piece = eng.Piece(source="snippet", name="scaffold %d copy"
                           % (n + 1), text=snippet, flavor=m.flavor,
                           layer_starts=starts or None)
         before = self._gce_snap()
@@ -1760,7 +1860,7 @@ class _GcodeWorkMixin:
         self._gce_changed(before)
         self._gw_post = dict(kind="piece", until=time.time() + 30)
         self.root.after_idle(self._gw_post_run)
-        self._gw_say("Pasted %s as a frozen copy. Move opens on it." %
+        self._gw_say("Pasted %s as a frozen copy." %
                      clip["label"], kind="clip", ms=6000,
                      hide_key="pasted-lines")
         return True
@@ -1808,10 +1908,8 @@ class _GcodeWorkMixin:
         self._gw_state_init()
         self._gce_file_btn = tool(
             fil, "file", "save", "File",
-            "Save this page's design and its g-code changes as a preset "
-            "(Ctrl+S; a file you opened saves as g-code), open a g-code file "
-            "from anywhere (Ctrl+O), or send this g-code to the printer the "
-            "Printer link is connected to.", menu=self._gce_file_menu)
+            "Save the design (Ctrl+S), open a g-code file (Ctrl+O), or send "
+            "this g-code to the printer.", menu=self._gce_file_menu)
 
     def _gce_file_menu(self):
         m = tk.Menu(self._gce_file_btn, tearoff=0)

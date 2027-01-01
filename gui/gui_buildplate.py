@@ -5,8 +5,8 @@ CLI-arg builders those fields feed.
 
 A GLOBAL setup tab (one machine, one bed), shown FIRST in the scaffold notebook,
 because the plate datum and the machine envelope frame everything a scaffold is
-generated into. The rectangular plate IS the old print slide, generalised to a round
-wafer and to an arbitrary centre.
+generated into. The plate is a rectangle or a round
+wafer, at any centre.
 
 Coordinate model:
   * Machine bounds size (Lx, Ly, Lz); home selectable min|max per axis. The envelope
@@ -125,7 +125,7 @@ _ROTARY_GROUP_TITLE = {
 
 # The axis a joint turns about, spelled out. A/B/C imply x/y/z on their own
 # (`machine_model.ROTARY_WORDS`), but a five-axis table's words are the rig's --
-# Terranova's are U and V, which ISO 6983 reserves for secondary LINEAR axes --
+# [S66]'s are U and V, which ISO 6983 reserves for secondary LINEAR axes --
 # so a pair names its axes explicitly and the emitter reads them off the joints.
 _ROTARY_AXES = ("x", "y", "z")
 
@@ -255,7 +255,7 @@ class _BuildPlateMixin:
             return
 
 
-        # default plate reproduces the old slide footprint: a 3in x 2in (76.2 x
+        # default plate: a 3in x 2in (76.2 x
         # 50.8 mm) rectangle, 1 mm thick. Its footprint is anchored at (0, 0) (for a
         # circle, the corner of its diameter-sized bounding square). Where it sits
         # ON THE PRINTER is the bed offset (`slide_offset_x/y`), and where g-code
@@ -348,7 +348,7 @@ class _BuildPlateMixin:
                 self, "_refresh_gcode_display_on_toggle", lambda: None)())
         self.machine_gcode_start = tk.StringVar(value=mew_gcode.DEFAULT_START_BLOCK)
         self.machine_gcode_end = tk.StringVar(value="")
-        # "Leave out the start and end blocks": a file with neither block,
+        # "Leave out the G-code header and footer": a file with neither block,
         # for a rig that sets itself up by hand or a run spliced into another
         # program. Off (the default) writes them as always. The blocks stay
         # as typed; only the written file goes without (`_machine_blocks`).
@@ -424,9 +424,9 @@ class _BuildPlateMixin:
         # (x=head, y=gantry, z=bed) to keep old presets' machine.*_stl keys valid.
         # EVERY toggle on this page is TRACED, not merely given a `command=`: a
         # `command` / `<<ComboboxSelected>>` callback speaks for a CLICK and says
-        # nothing when a value is SET, and a preset only ever sets, so a preset left
-        # the control showing the loaded value and the widgets it governs settled for
-        # the old one. `gui_presets._apply_all_toggles` is the answer to this class.
+        # nothing when a value is SET, and a preset only ever sets, so the widgets
+        # it governs would stay settled for the old value.
+        # `gui_presets._apply_all_toggles` is the answer to this class.
         self.machine_show = tk.BooleanVar(value=False)
         self.machine_show.trace_add(
             "write", lambda *_a: self._sync_machine_hide_enable())
@@ -600,7 +600,7 @@ class _BuildPlateMixin:
             ("Bottom-left", "Bottom-right", "Top-left", "Top-right",
              "Center", "Custom"),
             "Which corner of that face, or its center, is zero. Custom: "
-            "click the point on the plate in 3-D, such as a mark or the edge "
+            "click the point on the plate in 3D, such as a mark or the edge "
             "of a clip." + tail, width="num")
         self._zero_custom_tail(corner, "plate", tail)
         # THE ROTARY DATUM. A round rod has no corners, so the plate's face + corner
@@ -608,9 +608,9 @@ class _BuildPlateMixin:
         # tick, so a 3-axis user sees that 4-axis has its own zero.
         # ROW 2, directly under the plate's face/corner: both answer "which
         # point of the collector is zero", with row 3 held for the five-axis pick
-        # (see this method's docstring). Gridding a new control on a row another
-        # already holds is what ee6c9c7 fixed; do not repeat it.
-        rod_tip = ("Where you zero the nozzle for a TUBE print, on the mandrel. "
+        # (see this method's docstring). Never grid a new control on a row
+        # another already holds.
+        rod_tip = ("Where you zero the nozzle for a tube print, on the mandrel. "
                    "Along the axis: an end of the mandrel, or its mid-length. "
                    "Radially: the mandrel's top surface or its axis, one radius "
                    "lower. There is no sideways choice. A tube program emits "
@@ -621,7 +621,7 @@ class _BuildPlateMixin:
                         _ROTARY_ORIGIN_AXIAL_LABELS,
                         rod_tip.replace(
                             "or its mid-length.", "or its mid-length, or "
-                            "Custom: click the point on the mandrel in 3-D, "
+                            "Custom: click the point on the mandrel in 3D, "
                             "such as a mark or a clip.", 1))
         self._zero_custom_tail(along, "mandrel", tail)
         Q.combo("Radially", self.rotary_origin_radial,
@@ -750,7 +750,7 @@ class _BuildPlateMixin:
         (a preset can carry the choice without the point), else None."""
         if self._zero_is_custom(kind) and self._zero_custom_point(kind) is None:
             return ("G-code zero is Custom, but no point is picked on the %s. "
-                    "Use Pick in 3D… beside it on Setup's Collector card "
+                    "Use Pick in 3D… beside it in Setup's Collector section "
                     "(Printer & collector), or choose %s." % (
                         kind, "an end" if kind == "mandrel" else "a corner"))
         return None
@@ -770,7 +770,7 @@ class _BuildPlateMixin:
                 float(var.get())
             except ValueError:
                 return ("Printer position at zero: %s must be a number (mm). "
-                        "It is on Setup's Collector card (Printer & "
+                        "It is in Setup's Collector section (Printer & "
                         "collector)." % L)
         for L, var in zip(self._origin_rotary_letters(),
                           (self.origin_machine_r1, self.origin_machine_r2)):
@@ -780,7 +780,7 @@ class _BuildPlateMixin:
                     float(raw)
                 except ValueError:
                     return ("Printer position at zero: %s must be a number "
-                            "(deg), or blank. It is on Setup's Collector card "
+                            "(deg), or blank. It is in Setup's Collector section "
                             "(Printer & collector)." % L)
         return None
 
@@ -801,7 +801,7 @@ class _BuildPlateMixin:
             "RepRapFirmware (Duet), Marlin, GRBL or Aerotech. Klipper is "
             "selected until you choose. Edit flavors… changes any of them "
             "(Reset to default brings a built-in back) or makes your own "
-            "with New or Duplicate. A g-code document in the G-code window starts in this "
+            "with New or Duplicate. A design starts in this "
             "flavor and can be switched there.")
         row = F.combo("G-code flavor", self.gcode_flavor,
                       self._flavor_labels(), flavor_tip)
@@ -815,7 +815,7 @@ class _BuildPlateMixin:
                 self.gcode_flavor.get(), self.gcode_flavor.set,
                 "Use on this printer"),
             "See every flavor, change how one spells each command, make a "
-            "new one or rename your own. The G-code page's Syntax menu opens "
+            "new one or rename your own. The Design page's Syntax menu opens "
             "the same editor.")
         if include_feed:
             self._build_feed_time_field(F)
@@ -830,21 +830,17 @@ class _BuildPlateMixin:
                 "Aerotech: F is the linear rate and E the rotary rate, both "
                 "worked out from your surface speed in this unit.")
 
-    def _build_machine_gcode_fields(self, parent):
-        """Machine's language, framing blocks, and coordinate settings."""
+    def _build_machine_gcode_fields(self, parent, blocks, scripts):
+        """Setup's three g-code sections: the language and its spelling in
+        `parent`, the header and footer beside what they will say in
+        `blocks`, and the scripts that run on every print in `scripts`."""
         F = gui_form.Form(parent, stretch=True)
-        # which of the many rows below matter: a newcomer with a home-built
-        # printer met the whole list with no way to tell (vireo, item 3)
-        F.intro("Most printers need two things here: G-code flavor, the "
-                "firmware your printer runs (a home-built printer is most "
-                "often Klipper or Marlin), and Start and end of print, the "
-                "commands your printer runs before and after every print. "
-                "Leave the other rows as they are unless your controller "
-                "asks for something else.", wrap=560)
         flavor = self._build_gcode_flavor_field(F, include_feed=False)
+        # most printers need only the flavor
+        F.section("Options", first=False)
         F.check("Strip comments", self.machine_strip_comments,
                 "Remove comments when saving for a controller that cannot read them. "
-                "Commands in the start and end blocks still run.")
+                "Commands in the G-code header and footer still run.")
         F.check("Mark each layer in the file", self.machine_layer_markers,
                 "Write a ;LAYER:n comment where each layer starts, so the "
                 "file opens with its layers in MEWracle on any computer and "
@@ -864,10 +860,11 @@ class _BuildPlateMixin:
         # the page whose preset saves them
         F.section("Height in the exported g-code", first=False)
         self._build_export_z_fields(parent, self.pad, F=F)
-        F.section("Start and end of print", first=False)
-        F.check("Leave out the start and end blocks", self.machine_omit_blocks,
-                "Write the print without the start block (the header) and "
-                "the end block. The moves, the layer marks, the automatic "
+        parent = blocks
+        F = gui_form.Form(parent, stretch=True)
+        F.check("Leave out the G-code header and footer", self.machine_omit_blocks,
+                "Write the print without the G-code header and the "
+                "G-code footer. The moves, the layer marks, the automatic "
                 "commands and the exit move are still written.")
         tip = ("One command per line. Write [[name]] where a value from this "
                "print goes: [[pressure]], [[spacing]], [[nozzle_height]], "
@@ -881,35 +878,48 @@ class _BuildPlateMixin:
                "and [[z]] belong to scripts, not to this block.")
         if hasattr(self, "_build_header_notes_row"):
             self._build_header_notes_row(F)
-        for label, var in (("Start of print (the header)", self.machine_gcode_start),
-                           ("End of print", self.machine_gcode_end)):
-            heading = ttk.Frame(parent)
+        # typed text on the left, the file's text on the right, line for line
+        pair = ttk.Frame(parent)
+        pair.columnconfigure((0, 1), weight=1, uniform="blocks")
+        F.slot(None, pair, sticky="ew")
+        gap = (0, gui_fonts.SP["l"])
+        for r, (label, var) in enumerate((
+                ("G-code header", self.machine_gcode_start),
+                ("G-code footer", self.machine_gcode_end))):
+            heading = ttk.Frame(pair)
             gui_form.mark(ttk.Label(heading, text=label, style="Section.TLabel"),
                           "section").pack(side="left")
-            help_button = gui_form.mark(ttk.Button(
+            # one list of names, for both blocks
+            help_button = r == 0 and gui_form.mark(ttk.Button(
                 heading, text="Placeholders\u2026", command=lambda: messagebox.showinfo(
                     "G-code placeholders", self._placeholder_help_text(),
                     parent=self.root)), "button")
-            help_button.pack(side="left", padx=(gui_fonts.SP["m"], 0))
-            F.slot(None, heading, tip, sticky="ew")
-            editor = ttk.Frame(parent)
+            if help_button:
+                help_button.pack(side="right")
+            gui_tips.add_tip(heading, tip)
+            heading.grid(row=3 * r, column=0, sticky="ew", padx=gap,
+                         pady=(gui_fonts.SP["m"], gui_fonts.SP["s"]))
+            editor = ttk.Frame(pair)
             editor.columnconfigure(0, weight=1)
             editor.rowconfigure(0, weight=1)
-            text = tk.Text(editor, width=50, wrap="none", undo=True,
+            text = tk.Text(editor, width=30, wrap="none", undo=True,
                            height=(len(mew_gcode.DEFAULT_START_BLOCK.splitlines())
-                                   if label.startswith("Start") else 5))
+                                   if var is self.machine_gcode_start else 5))
             gui_form.exempt(text, "editable multiline printer g-code block")
             text.insert("1.0", var.get())
             text.grid(row=0, column=0, sticky="nsew")
             scroll = ttk.Scrollbar(editor, orient="vertical", command=text.yview)
             scroll.grid(row=0, column=1, sticky="ns")
             text.configure(yscrollcommand=scroll.set)
-            F.slot(None, editor, tip, sticky="ew")
-            if label.startswith("Start"):
+            gui_tips.add_tip(text, tip)
+            editor.grid(row=3 * r + 1, column=0, sticky="nsew", padx=gap)
+            if var is self.machine_gcode_start:
                 self._machine_start_text = text
-                warning = F.live(None, text=(
-                    "Comments in this block are removed when you save; commands still run."),
-                    wrap=560).field
+                warning = gui_form.mark(ttk.Label(
+                    pair, style="Hint.TLabel", wraplength=420, justify="left",
+                    text="Strip comments is on: the comment lines here are "
+                         "not saved."), "live")
+                warning.grid(row=2, column=0, sticky="w", padx=gap)
                 def sync_warning(*_a, widget=warning):
                     if self.machine_strip_comments.get():
                         widget.grid()
@@ -933,43 +943,52 @@ class _BuildPlateMixin:
             text.edit_modified(False)
             text.bind("<<Modified>>", changed, add="+")
             var.trace_add("write", refresh)
-        self._build_header_preview(parent, F)
+        self._build_header_preview(pair, F)
         if hasattr(self, "_build_automatic_section"):
-            self._build_automatic_section(parent, F)
+            self._build_automatic_section(
+                scripts, gui_form.Form(scripts, stretch=True))
         return flavor.field
 
     # -- the header's live proof: what it will say, and what will not fill ---- #
     @staticmethod
     def _placeholder_help_text():
-        lines = ["Write [[name]] in the start or end block, or in a script; it "
+        lines = ["Write [[name]] in the G-code header or footer, or in a script; it "
                  "is filled in when the g-code is written.", "",
-                 "In the blocks and in scripts:"]
-        lines += ["  [[%s]]  \u2014  %s" % kd for kd in mew_gcode.BLOCK_PLACEHOLDERS]
+                 "In the header, the footer and scripts:"]
+        lines += ["  [[%s]]: %s" % kd for kd in mew_gcode.BLOCK_PLACEHOLDERS]
         lines += ["", "In scripts only (the value at the layer or move the "
-                      "script runs on; the blocks are written before any move):"]
-        lines += ["  [[%s]]  \u2014  %s" % kd for kd in mew_gcode.RULE_PLACEHOLDERS]
+                      "script runs on; the header and footer are written before any move):"]
+        lines += ["  [[%s]]: %s" % kd for kd in mew_gcode.RULE_PLACEHOLDERS]
         return "\n".join(lines)
 
-    def _build_header_preview(self, parent, F):
-        """Under the blocks: the header exactly as it will read with this
-        design's values, and a red line for any [[name]] that will not fill."""
-        F.section("What the header will say", first=False)
-        pv = ttk.Frame(parent)
+    def _build_header_preview(self, pair, F):
+        """Beside the header box (`pair`'s second column), the header with this
+        design's values filled in. Under both, on Form `F`, a warning for any
+        [[name]] that will not fill, and what the file leaves to the printer."""
+        heading = gui_form.mark(ttk.Label(
+            pair, text="As this print's file will read",
+            style="Section.TLabel"), "section")
+        heading.grid(row=0, column=1, sticky="w",
+                     pady=(gui_fonts.SP["m"], gui_fonts.SP["s"]))
+        pv = ttk.Frame(pair)
         pv.columnconfigure(0, weight=1)
-        shown = tk.Text(pv, width=50, height=len(mew_gcode.DEFAULT_START_BLOCK.splitlines()),
+        shown = tk.Text(pv, width=30, height=len(mew_gcode.DEFAULT_START_BLOCK.splitlines()),
                         wrap="none", state="disabled", relief="flat")
         gui_form.exempt(shown, "read-only header preview")
         shown.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(pv, orient="vertical", command=shown.yview)
         sb.grid(row=0, column=1, sticky="ns")
         shown.configure(yscrollcommand=sb.set)
-        F.slot(None, pv, "The start block with this print's values filled in, "
-                         "as the g-code will begin. A line whose value is "
-                         "blank says (not set); a setpoint line your flavor "
-                         "does not have is left out.", sticky="ew")
+        pv.grid(row=1, column=1, sticky="nsew")
+        gui_tips.add_tip(shown, (
+            "The G-code header with this print's values filled in, as the "
+            "file will begin. A line whose value is blank says (not set); a "
+            "setpoint line your flavor does not have is left out."))
         bad = tk.StringVar(value="")
-        warn = F.live(None, textvariable=bad, wrap=560, warn=True).field
-        warn.configure(foreground="#c0392b")
+        bad_row = F.live(None, textvariable=bad, wrap=640, warn=True)
+        # the printer's job, not an error: a plain line, not a warning
+        left = tk.StringVar(value="")
+        left_row = F.live(None, textvariable=left, wrap=640)
         self._build_preflight_box(F)
         self._header_preview_widget = shown
         self._header_preview_problems = bad
@@ -1015,12 +1034,12 @@ class _BuildPlateMixin:
             shown.delete("1.0", "end")
             shown.insert("1.0", body)
             shown.configure(state="disabled")
-            said = (list(self._header_problems())
-                    if hasattr(self, "_header_problems") else [])
+            bad.set(" ".join(self._header_problems())
+                    if hasattr(self, "_header_problems") else "")
             gaps = getattr(self, "_header_process_gaps", None)
-            if callable(gaps):
-                said.append(gaps())
-            bad.set(" ".join(s for s in said if s))
+            left.set(gaps() if callable(gaps) else "")
+            for row, var in ((bad_row, bad), (left_row, left)):
+                row.show(bool(var.get()))
 
         def soon(*_a):
             if self._header_preview_after is None:
@@ -1040,7 +1059,7 @@ class _BuildPlateMixin:
 
     def _machine_blocks(self):
         """(start, end): the two blocks as a written file carries them, both
-        empty while "Leave out the start and end blocks" is ticked."""
+        empty while "Leave out the G-code header and footer" is ticked."""
         if self.machine_omit_blocks.get():
             return "", ""
         return self.machine_gcode_start.get(), self.machine_gcode_end.get()
@@ -1167,7 +1186,7 @@ class _BuildPlateMixin:
                 "speed": each("speed"), "nozzle": nozzle_text,
                 "polymer": val("sim_polymer"),
                 "notes": val("gcode_header_notes"), "version": version,
-                # the start block's [[temperature_command]] follows the
+                # the header's [[temperature_command]] follows the
                 # heat-wait box (`mew_gcode.machine_placeholder_context`)
                 "heat_wait": "1" if wait_on() else ""}
 
@@ -1182,7 +1201,7 @@ class _BuildPlateMixin:
         keys = ("voltage", "pressure", "temperature", "end")
         words = {"voltage": "the voltage",
                  "pressure": "the pressure or filament feed",
-                 "temperature": "the temperature", "end": "an empty End block"}
+                 "temperature": "the temperature", "end": "an empty G-code footer"}
 
         def from_saved(*_a):
             have = [k for k in keys
@@ -1213,8 +1232,8 @@ class _BuildPlateMixin:
         F.check("Ask before Save when the file leaves something to the "
                 "printer", ask,
                 "Ticked: Save g-code as… stops to say when the file does not "
-                "set the voltage, pressure or temperature, or the End block "
-                "is empty, with the way here to add them. Untick when this "
+                "set the voltage, pressure or temperature, or the G-code "
+                "footer is empty, with the way here to add them. Untick when this "
                 "printer's are set by hand and you know it. Saved with the "
                 "printer.")
         F.live(None, textvariable=note, wrap=560)
@@ -1261,7 +1280,7 @@ class _BuildPlateMixin:
             make()
         names = ("add_elevation_z", "s_collector", "rotary_origin_axial",
                  "rotary_origin_radial", "origin_anchor", "origin_face",
-                 "origin_custom", "rotary_origin_custom",
+                 "origin_custom", "rotary_origin_custom", "rotary_home",
                  "m_diameter", "sim_standoff")
         for name in names:
             v = getattr(self, name, None)
@@ -1342,9 +1361,14 @@ class _BuildPlateMixin:
 
     def _gcode_zero_text(self):
         """One sentence: where the saved g-code's zero is on the collector,
-        and what Z0 means for the nozzle, with the gap added or not. The
-        header carries it, the Setup card shows it under "Add ... gap to Z",
-        and Save's pre-flight says it."""
+        and what Z0 means for the nozzle, with the gap added or not. Setup
+        shows it under "Add ... gap to Z". A curved collector has no plate
+        corner: its zero is the picked point (`_build_rotary_home_row`)."""
+        if self.s_collector.get() == "surface":
+            if self._parse_pivot(self.rotary_home.get()) is not None:
+                return "X0 Y0 Z0 is the point picked under Collector."
+            return ("X0 Y0 Z0 is the collector's own origin until G-code zero "
+                    "is picked under Collector.")
         gap = self._elevation_value()
         added = bool(self.add_elevation_z.get())
         surface_z = None
@@ -1371,7 +1395,7 @@ class _BuildPlateMixin:
         else:
             anchor = self.origin_anchor.get().strip().lower()
             face = self.origin_face.get().strip().lower() or "top"
-            xpart = ("X0 Y0 is the plate's centre" if anchor == "center"
+            xpart = ("X0 Y0 is the plate's center" if anchor == "center"
                      else "X0 Y0 is the plate's %s corner" % (anchor or "bottom-left"))
             where = "the plate's %s face" % face
             if anchor == "custom":
@@ -1566,12 +1590,12 @@ class _BuildPlateMixin:
         self._build_zero_readout(F)
         self._no_layer_z_box = F.check(
             "Don't adjust height per layer", self.no_layer_z,
-            "On (default): the exported g-code names its height ONCE, at the "
+            "On (default): the exported g-code names its height once, at the "
             "start, and never again. The collector is never told to move "
             "and the printer owns the standoff. Off: layer height equals fiber "
             "diameter, so layer i carries a Z word one fiber-diameter above "
             "layer i-1.\n\n"
-            "It changes the EXPORTED SPELLING only: the g-code text view and "
+            "It changes the exported spelling only: the g-code text view and "
             "Save-g-code-as. The simulation, the STL and the preview still "
             "solve the full stacked ladder, because at one commanded Z the "
             "fibers still sag and stack, and that is the physical result "
@@ -1586,7 +1610,7 @@ class _BuildPlateMixin:
         self._no_scaffold_row = F.check(
             "Don't adjust height per scaffold", self.no_scaffold_z,
             "Off (default): a stack of scaffolds still names each scaffold's "
-            "own start Z once, so the exported g-code steps between the PARTS "
+            "own start Z once, so the exported g-code steps between the parts "
             "even though it never steps between layers. On: the whole program "
             "keeps the one Z word it opened with.\n\n"
             "The stabilization print inherits "
@@ -1608,7 +1632,7 @@ class _BuildPlateMixin:
                "\"After line\" counts lines of the saved file: 0 puts it at the "
                "very top, 2 puts it after the second line. With \"Wait to print "
                "until target temperature is reached\" on and no "
-               "[[temperature_command]] in the start block, line 1 is that M109, "
+               "[[temperature_command]] in the G-code header, line 1 is that M109, "
                "so after line 1 runs your command once the nozzle is hot. A "
                "number past the end puts it last.\n\n"
                "Leave it empty for none. It is written exactly as typed. "
@@ -1669,7 +1693,7 @@ class _BuildPlateMixin:
         into a frame of their own (rows 0-2, each named for its part). None
         keeps the classic layout, one range row under each file.
 
-        Handles for the Instructions checklist: `_machine_stl_entries[role]` is
+        Handles for the checklist: `_machine_stl_entries[role]` is
         each STL's entry and `_machine_kin_combo` the kinematics dropdown."""
         F = gui_form.Form(mm, stretch=True)
         # master toggle + the per-part "hide" row that belongs to it. Master off
@@ -1769,18 +1793,18 @@ class _BuildPlateMixin:
         # contact points: nozzle-tip override (blank = auto) + bed-top Z nudge
         cp = ttk.Frame(cal)
         cp.grid(row=0, column=0, columnspan=3, sticky="w")
-        ttk.Label(cp, text="Nozzle (mm, blank = auto):").grid(
+        ttk.Label(cp, text="Nozzle (mm, blank = auto)").grid(
             row=0, column=0, sticky="e", **pad)
-        _field(cp, "X:", self.machine_tip_x, 0, 1, pad, width=6)
-        _field(cp, "Y:", self.machine_tip_y, 0, 3, pad, width=6)
-        _field(cp, "Z:", self.machine_tip_z, 0, 5, pad, width=6)
+        _field(cp, "X", self.machine_tip_x, 0, 1, pad, width=6)
+        _field(cp, "Y", self.machine_tip_y, 0, 3, pad, width=6)
+        _field(cp, "Z", self.machine_tip_z, 0, 5, pad, width=6)
         # ...and the same picker the datum row uses, pointed at the PRINTHEAD.
         # `find_tip` takes the centroid of the head STL's lowest points, which is right
         # for a bare nozzle and wrong the moment a fan shroud, duct or probe hangs
         # lower.
         ttk.Button(cp, text="Pick in 3D…", command=self._calibrate_tip).grid(
             row=0, column=7, sticky="w", **pad)
-        nudge_entry = _field(cp, "Bed height fine-tune (mm):",
+        nudge_entry = _field(cp, "Bed height fine-tune (mm)",
                              self.machine_bed_nudge, 1, 0, pad, width=6)
         gui_tips.add_tip(nudge_entry,
                          "A manual up/down shift of the bed surface in the view "
@@ -1793,7 +1817,7 @@ class _BuildPlateMixin:
         bd_lbl = ttk.Frame(bd)
         bd_lbl.grid(row=0, column=0, sticky="e", **pad)
         self._bed_datum_label = ttk.Label(
-            bd_lbl, text="Bed datum (bed STL frame, blank = auto):")
+            bd_lbl, text="Bed datum (bed STL frame, blank = auto)")
         self._bed_datum_label.pack(side="left")
         gui_tips.glossary_dot(bd_lbl, "datum").pack(side="left", padx=(4, 0))
         # THREE NUMBERS, TWO MEANINGS. On a flat collector they are the print surface's
@@ -1804,9 +1828,9 @@ class _BuildPlateMixin:
         # `_field`, which returns the entry: it is the LABELS that get renamed.)
         self._bed_datum_field_labels = []
         for col, (text, var) in enumerate(
-                (("Top Z:", self.bed_datum_z),
-                 ("Bed-STL corner X:", self.bed_corner_x),
-                 ("Bed-STL corner Y:", self.bed_corner_y))):
+                (("Top Z", self.bed_datum_z),
+                 ("Bed-STL corner X", self.bed_corner_x),
+                 ("Bed-STL corner Y", self.bed_corner_y))):
             lbl = ttk.Label(bd, text=text)
             lbl.grid(row=0, column=1 + 2 * col, sticky="e", **pad)
             ttk.Entry(bd, textvariable=var, width=7).grid(
@@ -1884,11 +1908,11 @@ class _BuildPlateMixin:
         gui_tips.info_dot(
             on_row,
             "Tick this when the printer has a 4th (rotary) axis fitted. It "
-            "describes the STAGE, not the mandrel: the mandrel's diameter and "
+            "describes the stage, not the mandrel: the mandrel's diameter and "
             "length are part of the print and are set on the Scaffold "
             "designer's 4-axis mode, because the same stage takes any mandrel. "
             "The axis' X/Y comes from the slide offset above, the same datum "
-            "a flat collector uses, so only its HEIGHT is asked for here. "
+            "a flat collector uses, so only its height is asked for here. "
             "With the stage off, the plate above is the collector and "
             "nothing on this page changes.",
             title="Rotary collector").pack(side="left", padx=(6, 0))
@@ -1904,7 +1928,7 @@ class _BuildPlateMixin:
         # `rotary.kind` and every preset that carries it are unchanged.
         self._rotary_kind_row = kr = ttk.Frame(rg)
         kr.grid(row=1, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(kr, text="Collector table:").grid(row=0, column=0, sticky="e",
+        ttk.Label(kr, text="Collector table").grid(row=0, column=0, sticky="e",
                                                     **pad)
         for c, label in enumerate(_ROTARY_KIND_LABELS):
             ttk.Radiobutton(kr, text=label, value=label,
@@ -1915,20 +1939,19 @@ class _BuildPlateMixin:
         body.columnconfigure(0, weight=1)
         gui_tips.info_dot(
             kr,
-            "A mandrel is ONE rotary joint and a five-axis collector table is "
-            "TWO, and they are alternatives: a printer preset carries at most "
+            "A mandrel is one rotary joint and a five-axis collector table is "
+            "two, and they are alternatives: a printer preset carries at most "
             "two joints, a tube print needs exactly one and a curved-surface "
             "print exactly two. Pick the table here and the second joint's row "
             "appears below.\n\nThe curved-collector (5-axis) mode on the "
             "Scaffold designer cannot generate without a table declared here. "
-            "That is what it means when Generate reports that the printer "
+            "Generate then reports that the printer "
             "profile has fewer than two rotary joints.",
             title="Mandrel or collector table").grid(
             row=0, column=1 + len(_ROTARY_KIND_LABELS), sticky="w", padx=(6, 0))
 
         # ONE ROW PER SECTION, each builder gridding its own frame at the row it
-        # is handed. Gridding a new control on a row another already holds is
-        # the defect ee6c9c7 fixed once in this group already.
+        # is handed: never grid a new control on a row another already holds.
         self._build_rotary_mount_fields(body, 0, pad)
         self._build_rotary_joint_word_rows(body, 1, pad)
         self._build_rotary_joint_stl_rows(body, 2, pad)
@@ -1977,9 +2000,9 @@ class _BuildPlateMixin:
         pw.grid(row=row, column=0, columnspan=3, sticky="w")
         joints_help = None
         for j, (label, wvar, avar) in enumerate((
-                ("Joint 1, spins the collector:", self.rotary1_word,
+                ("Joint 1, spins the collector", self.rotary1_word,
                  self.rotary1_axis),
-                ("Joint 2, tilts it from below:", self.rotary2_word,
+                ("Joint 2, tilts it from below", self.rotary2_word,
                  self.rotary2_axis)), start=1):
             r = j - 1
             ttk.Label(pw, text=label).grid(row=r, column=0, sticky="e", **pad)
@@ -1998,22 +2021,20 @@ class _BuildPlateMixin:
                                                    **pad)
         gui_tips.info_dot(
             joints_help,
-            "COLLECTOR-FIRST: joint 1 is the one carrying the collector and "
+            "Collector-first: joint 1 is the one carrying the collector and "
             "joint 2 is the one under it. That is the order the g-code writer "
-            "assumes.\n\nA word is a property of YOUR printer, "
+            "assumes.\n\nA word is a property of your printer, "
             "not a standard: ISO 6983 names A/B/C for rotations about X/Y/Z "
             "and reserves U/V/W for secondary LINEAR axes, so a five-axis "
             "table's words have to be named here together with the axis each "
-            "one turns about. Nothing in the g-code writer hardcodes them.\n\nThe "
+            "one turns about.\n\nThe "
             "defaults are the words in Terranova 2024's six published "
-            "five-axis files, which are the only real ones there are. Change "
-            "them to match your printer.\n\nEach joint's BODY STL is the part "
+            "five-axis files. Change them to match your printer.\n\nEach joint's body STL is the part "
             "that turns. On a C-over-A table, that is the C plate and the A cradle. "
             "Load it, then its axis's Pick in 3D… button opens the same picker the mandrel "
             "axis uses, aimed at that body: press P on the joint's bore and "
             "creep the axis line onto its center with the arrows. That pick is "
-            "the ONLY source of the rotation center; there is nowhere to type "
-            "one, on purpose.\n\nThe body UNDER the table goes in the Bed STL "
+            "the only source of the rotation center.\n\nThe body under the table goes in the Bed STL "
             "slot, as a bed.",
             title="The two joints").grid(row=0, column=4, sticky="w",
                                          padx=(6, 0))
@@ -2031,8 +2052,8 @@ class _BuildPlateMixin:
         ps.columnconfigure(1, weight=1)
         for j, svar in ((1, self.rotary1_stl), (2, self.rotary2_stl)):
             r = j - 1
-            ttk.Label(ps, text=("Joint 1 body STL (spins):" if j == 1
-                                else "Joint 2 body STL (tilts):")).grid(
+            ttk.Label(ps, text=("Joint 1 body STL (spins)" if j == 1
+                                else "Joint 2 body STL (tilts)")).grid(
                 row=r, column=0, sticky="e", **pad)
             ttk.Entry(ps, textvariable=svar).grid(row=r, column=1,
                                                   sticky="ew", **pad)
@@ -2046,7 +2067,7 @@ class _BuildPlateMixin:
         "Where the collector stands: the point its bottom edge rests on, "
         "picked on joint 1's body.\n\nThe picker draws the collector standing "
         "on the marker, at the shape and size the Scaffold designer's 5-axis "
-        "mode is set to, so you are aiming a part at a mounting face.\n\n"
+        "mode is set to.\n\n"
         "This is not joint 1's axis. That pick is a point on the axis of "
         "rotation; this is the point the part stands on, and on any collector "
         "that is not a flat disc they are different points.\n\nUntil it is "
@@ -2067,7 +2088,7 @@ class _BuildPlateMixin:
         # opening an empty
         # window (`_calibrate_rotary_joint`).
         for j in (1, 2):
-            ttk.Label(pc, text="Joint %d axis:" % j).grid(
+            ttk.Label(pc, text="Joint %d axis" % j).grid(
                 row=j - 1, column=0, sticky="e", **pad)
             ttk.Button(pc, text="Pick in 3D…",
                        command=lambda n=j: self._calibrate_rotary_joint(n)).grid(
@@ -2088,7 +2109,17 @@ class _BuildPlateMixin:
             # free-typed numbers with no picker is what cost
             # `rotary.axis_height` its existence.
             self._rotary_seat_note = F.live(None, text="").field
+        else:
+            self._pick_readout("seat", r)
         return r.field
+
+    def _pick_readout(self, key, row):
+        """The point picked, or its status, after `row`'s Pick button. `key` is
+        its checklist item (`gui_pages._render_setup_statuses` writes it)."""
+        lbl = gui_form.mark(ttk.Label(row.host(), text="", style="Hint.TLabel"),
+                            "live")
+        row.add_widget(lbl, kind="live")
+        self.__dict__.setdefault("_pick_readouts", {})[key] = lbl
 
     def _build_rotary_joint_rows(self, parent, row, pad):
         """THE FIVE-AXIS TABLE, one block per joint: its body STL, its g-code
@@ -2148,10 +2179,10 @@ class _BuildPlateMixin:
         rl, F = gui_form.framed(parent, row)
         why = (
             "Every five-axis file Generate writes is held inside the rotary "
-            "limits, on the clock the controller will actually run it with: no "
+            "limits, on the clock the controller will run it with: no "
             "move in the file asks either joint for more.\n\n"
             "Staying perpendicular to a curved collector costs rotary "
-            "acceleration that grows with the SQUARE of the print speed, so a "
+            "acceleration that grows with the square of the print speed, so a "
             "turnaround at 800 mm/min can ask for thousands of deg/s², "
             "and a collector that whips like that breaks the jet. Where "
             "the surface asks for more than these allow, Generate first slows "
@@ -2162,7 +2193,7 @@ class _BuildPlateMixin:
                       "has been measured on either joint, so these ship at 0. "
                       "Fill one in when you know it and save the printer "
                       "preset.")
-        accel = ("\n\n720 deg/s² is the printer's recorded limit for the SPIN "
+        accel = ("\n\n720 deg/s² is the printer's recorded limit for the spin "
                  "(C) axis; the same figure is used for the tilt (A) axis, "
                  "where nothing has been measured.")
         F.section("Rotary limits", first=False)
@@ -2186,7 +2217,7 @@ class _BuildPlateMixin:
     def _build_rotary_home_row(self, parent, row, pad, note=True):
         """G-CODE ZERO on a five-axis table -- INTERIM: where the nozzle tip is
         at G0 X0 Y0 Z0, picked on joint 1's body. `note=False` is the modern
-        card: no read-out (the Instructions checklist carries the status)."""
+        card: one short read-out beside the button (`_pick_readout`)."""
         self._rotary_home_row, F = gui_form.framed(parent, row)
         tip = ("Where the nozzle is at X0 Y0 Z0 in your g-code. Zero your "
                "printer here before printing. This is not the position your "
@@ -2209,16 +2240,15 @@ class _BuildPlateMixin:
         self._rotary_home_note = None
         if note:
             self._rotary_home_note = F.live(None, text="").field
+        else:
+            self._pick_readout("zero_pick", r)
         return self._rotary_home_row
 
     def _build_rotary_axis_note(self, parent, row, pad):
         """WHERE THE AXIS IS -- a read-out, not a knob. Both rotary kinds."""
-        # An "Axis height above the holder's top face" field lived here and was
-        # a guess on top of `find_bed_top_face`, which looks for a flat plane a
-        # U-bracket holder has not got: right on the holder it was tuned for and
-        # wrong on any other. A plausible number in this slot is what let a STALE
-        # datum inherited from a previously loaded bed STL sit in the shipped
-        # preset unnoticed. So the single source is the datum, and the
+        # NO "Axis height above the holder's top face" field: it would be a guess
+        # on top of `find_bed_top_face`, which looks for a flat plane a U-bracket
+        # holder has not got. The single source is the picked datum, and the
         # un-calibrated case is SAID rather than filled in.
         hr = ttk.Frame(parent)
         hr.grid(row=row, column=0, columnspan=3, sticky="w")
@@ -2240,10 +2270,9 @@ class _BuildPlateMixin:
             "write", lambda *_a: self._sync_pair_scale_warning())
         gui_tips.info_dot(
             hr,
-            "AN AXIS OF ROTATION HAS EXACTLY ONE SOURCE HERE: a pick in the "
-            "3D picker window, on the body that turns. There is nowhere to "
-            "type one, on purpose: three free-typed numbers with no calibrator "
-            "cannot be checked.\n\nMANDREL: the mandrel-axis datum row, picked on the "
+            "An axis of rotation has exactly one source here: a pick in the "
+            "3D picker window, on the body that turns. Typed numbers could "
+            "not be checked against the model.\n\nMANDREL: the mandrel-axis datum row, picked on the "
             "holder. That window is also where the mandrel is POSITIONED. It "
             "draws the mandrel at your diameter on the holder and lets you nudge "
             "it onto the seat, so you can see where the mandrel ends up "
@@ -2254,12 +2283,13 @@ class _BuildPlateMixin:
                                             padx=(6, 0))
         return hr
 
-    def _build_rotary_rod_row(self, parent, row, pad):
+    def _build_rotary_rod_row(self, parent, row, pad, diameter=True):
         """THE ROD. Its length and where its near end sits along the axis -- the
         rotary answer to the plate's size + Corner X/Y, and the reason a tube can
-        be zeroed on a rod END rather than on its own first fiber. Mandrel only."""
+        be zeroed on a rod END rather than on its own first fiber. Mandrel only.
+        `diameter` False leaves out the diameter row, for a panel that has it."""
         self._rotary_rod_row, F = gui_form.framed(parent, row)
-        tip = ("The MANDREL, as a physical object, measured in the print's own "
+        tip = ("The mandrel, as a physical object, measured in the print's own "
                "frame (the holder's mandrel-axis datum puts that frame on the "
                "printer). The 4-axis designer then decides where along it to "
                "print, and G-code zero is a point on this mandrel.")
@@ -2270,7 +2300,7 @@ class _BuildPlateMixin:
         make = getattr(self, "_mandrel_vars_make", None)
         if make is not None:
             make()
-        if hasattr(self, "m_diameter"):
+        if diameter and hasattr(self, "m_diameter"):
             F.entry("Mandrel diameter", self.m_diameter,
                     "The mandrel's outside diameter. The same number as "
                     "Design > Collector: change it in either place. It is "
@@ -2289,19 +2319,19 @@ class _BuildPlateMixin:
         self._rotary_holder_hint = hint = ttk.Frame(parent)
         hint.grid(row=row, column=0, columnspan=3, sticky="w", **pad)
         ttk.Label(hint, foreground="#777",
-                  text="The HOLDER goes in the Bed STL slot, and its datum is "
+                  text="The holder goes in the Bed STL slot, and its datum is "
                        "the mandrel axis.").pack(
             side="left")
         gui_tips.info_dot(
             hint,
             "A 4-axis printer has no plate, so the body that carries the "
-            "print IS the mandrel holder: load it into the Bed STL slot and it "
+            "print is the mandrel holder: load it into the Bed STL slot and it "
             "rides the collector chain like any bed. Then the bed-datum row "
             "stops meaning a top face and a corner and starts meaning the "
-            "MANDREL AXIS in that STL's own frame. Use Pick in 3D… to place it. That "
+            "mandrel axis in that STL's own frame. Use Pick in 3D… to place it. That "
             "one point places the mandrel completely: its X/Y put the axis under "
             "the printhead and its Z sets the nozzle gap. The mandrel's diameter is "
-            "in the Collector card above, and in Design > Collector.",
+            "in the Collector section, and in Design > Collector.",
             title="Where the mandrel is").pack(side="left", padx=(6, 0))
         return hint
 
@@ -2321,16 +2351,16 @@ class _BuildPlateMixin:
     #: both claiming to carry the collector, which is exactly the redundancy
     #: this page has been bitten by. One body, one slot, one meaning.
     _COLLECTOR_WORDS = {
-        "_bed_stl_label": ("Bed STL:",
-                           "Mandrel holder STL:",
-                           "Bed STL:"),
-        "_bed_datum_label": ("Bed top face (blank = auto):",
-                             "Mandrel axis (on the holder):",
-                             "Bed top face (blank = auto):"),
+        "_bed_stl_label": ("Bed STL",
+                           "Mandrel holder STL",
+                           "Bed STL"),
+        "_bed_datum_label": ("Bed top face (blank = auto)",
+                             "Mandrel axis (on the holder)",
+                             "Bed top face (blank = auto)"),
         # the pair column is never shown: a table has no bed offset
-        "_slide_offset_label": ("Position on the bed:",
-                                "Offset from the axis datum:",
-                                "Position on the bed:"),
+        "_slide_offset_label": ("Position on the bed",
+                                "Offset from the axis datum",
+                                "Position on the bed"),
     }
 
     #: The collector offset's tooltip, in the same three columns: what it is
@@ -2338,15 +2368,15 @@ class _BuildPlateMixin:
     #: shown (a table has no offset row).
     _SLIDE_OFFSET_TIPS = (
         "Where the plate sits on the printer: its bottom-left corner, measured "
-        "from the corner picked on the bed's top face (Calibrate → Bed top "
-        "face). It places the collector under your printer model in the 3D "
+        "from the corner picked on the bed's top face (Bed top "
+        "face, under Alignment). It places the collector under your printer model in the 3D "
         "simulation, so it does nothing until a printhead STL is loaded "
-        "(Printer model card). The exported g-code is measured from G-code "
+        "(Printer model). The exported g-code is measured from G-code "
         "zero, which rides the collector.",
-        "Where the mandrel sits, measured from its axis datum (Calibrate → "
-        "Mandrel axis). It places the collector under your printer model in "
+        "Where the mandrel sits, measured from its axis datum (Mandrel "
+        "axis, under Alignment). It places the collector under your printer model in "
         "the 3D simulation, so it does nothing until a printhead STL is "
-        "loaded (Printer model card). The exported g-code is measured from "
+        "loaded (Printer model). The exported g-code is measured from "
         "G-code zero, which rides the collector.",
         "A five-axis table has no offset: the collector's XY is joint 1's "
         "picked axis.")
@@ -2355,16 +2385,18 @@ class _BuildPlateMixin:
     #: slot IS changes with the collector, so its hover text does too.
     _BED_STL_TIPS = (
         "Optional. The body that carries the print.",
-        "A 4-axis printer has no plate, so the body that carries the print IS "
+        "A 4-axis printer has no plate, so the body that carries the print is "
         "the mandrel holder: load it here and it rides the collector chain like "
-        "any bed. Its datum on the Calibrate card is then the MANDREL AXIS in "
+        "any bed. Its datum in Alignment is then the mandrel axis in "
         "this STL's own frame, and that one point places the mandrel. The mandrel's "
         "diameter is on the 4-axis designer.",
-        "The body UNDER the collector table: a real bed with a top face and a "
+        "The body under the collector table: a real bed with a top face and a "
         "corner. The two rotary joints have their own STL slots.")
-    _BED_DATUM_WORDS = (("Top Z (mm):", "Axis Z (mm):", "Top Z (mm):"),
-                        ("Corner X (mm):", "Axis X (mm):", "Corner X (mm):"),
-                        ("Corner Y (mm):", "Axis Y (mm):", "Corner Y (mm):"))
+
+    #: the classic tab's three datum labels; Setup's row says it once
+    _BED_DATUM_WORDS = (("Top Z (mm)", "Axis Z (mm)", "Top Z (mm)"),
+                        ("Corner X (mm)", "Axis X (mm)", "Corner X (mm)"),
+                        ("Corner Y (mm)", "Axis Y (mm)", "Corner Y (mm)"))
 
     def _sync_collector_words(self):
         """Rename the bed slot and its datum when a rotary stage is installed.
@@ -2420,7 +2452,7 @@ class _BuildPlateMixin:
                 foreground="#2e7d32")
         else:
             note.configure(
-                text="Mandrel axis NOT located. Use Pick in 3D… on the holder. "
+                text="Mandrel axis not located. Use Pick in 3D… on the holder. "
                      "Until then the mandrel is drawn on the holder's top face.",
                 foreground="#b23b00")
 
@@ -2493,14 +2525,14 @@ class _BuildPlateMixin:
             # mandrel_holder_never_moves`, and `gcode_player`'s run log says the
             # same sentence per joint so the page and the log cannot drift.
             note.configure(
-                text="Rotation center NOT picked for %s. Load that body's STL "
-                     "on the Printer model card and pick its axis. Until then that joint does not "
+                text="Rotation center not picked for %s. Load that body's STL "
+                     "in Printer model and pick its axis. Until then that joint does not "
                      "turn at all, and neither does anything mounted on it."
                      % ", ".join(missing),
                 foreground="#b23b00")
         else:
             note.configure(
-                text="  ·  ".join(lines) + "   (picked on each body, in that "
+                text=", ".join(lines) + "   (picked on each body, in that "
                                            "body's own STL frame)",
                 foreground="#2e7d32")
         self._sync_pair_scale_warning()
@@ -2516,7 +2548,7 @@ class _BuildPlateMixin:
 
         Two states, and the unpicked one names the CONSEQUENCE rather than just
         reporting a blank -- the same rule the uncalibrated-axis note follows.
-        The consequence is the defect this field was added for: with no seat,
+        With no seat,
         the collector's own origin is put on the axis point, and on a dome that
         origin is the centre of curvature, so the part hangs above the table by
         however far its bottom edge sits up its own axis."""
@@ -2526,8 +2558,8 @@ class _BuildPlateMixin:
         got = self._parse_pivot(self.rotary_seat.get())
         if got is None:
             note.configure(
-                text="NOT picked. The collector falls back to joint 1's own "
-                     "axis point, which is a point on the axis of ROTATION "
+                text="Not picked. The collector falls back to joint 1's own "
+                     "axis point, which is a point on the axis of rotation "
                      "rather than the face it stands on, so a curved collector "
                      "floats above the body. Pick in 3D… to seat it.",
                 foreground="#b23b00")
@@ -2559,7 +2591,7 @@ class _BuildPlateMixin:
         got = self._parse_pivot(self.rotary_home.get())
         if got is None:
             note.configure(
-                text="NOT picked. The nozzle starts on the collector's own "
+                text="Not picked. The nozzle starts on the collector's own "
                      "origin, which on a curved collector is a point inside "
                      "the part. Pick in 3D… to place it, and pick the collector "
                      "seat first so the picker can draw what you are aiming "
@@ -2573,7 +2605,7 @@ class _BuildPlateMixin:
                            foreground="#2e7d32")
         else:
             note.configure(
-                text=where + ".   PICKED BUT NOT YET USED: this build's "
+                text=where + ".   Picked but not yet used: this build's "
                              "printer model does not read G-code zero, so the "
                              "printer view still starts the nozzle on joint 1's "
                              "axis point.",
@@ -2583,7 +2615,7 @@ class _BuildPlateMixin:
     #: ONE string, shown live under the joints AND raised at dispatch, so the
     #: warning and the refusal cannot say different things.
     _PIVOT_SCALE_MSG = (
-        "A rotation center is a point in MILLIMETERS, so a printer model with "
+        "A rotation center is a point in millimeters, so a printer model with "
         "STL scale %s cannot carry one.\n\nThe pivot travels down two chains "
         "that scale differently: the body is drawn in STL coordinates and takes "
         "the scale, while the collector chain is the same arithmetic the "
@@ -2624,7 +2656,7 @@ class _BuildPlateMixin:
             lbl.config(text="")
             lbl.grid_remove()
             return
-        lbl.config(text="⚠ STL scale is %s. A rotation center is a point in "
+        lbl.config(text="STL scale is %s. A rotation center is a point in "
                         "millimeters and cannot be scaled. Export the bodies "
                         "in mm and set STL scale to 1, or the printer model "
                         "will be refused." % raw)
@@ -2708,7 +2740,7 @@ class _BuildPlateMixin:
             mn, mx = self.machine_limits[(role, ax)]
             axf = ttk.Frame(r.host())
             gui_form.mark(axf, "group")
-            for w in (gui_form.mark(ttk.Label(axf, text=f"{ax.upper()}:"),
+            for w in (gui_form.mark(ttk.Label(axf, text=f"{ax.upper()}"),
                                     "sublabel"),
                       gui_form.mark(ttk.Entry(axf, textvariable=mn, width=6),
                                     "field"),
@@ -2830,7 +2862,7 @@ class _BuildPlateMixin:
         if orphans:
             who = ", ".join(f"{r} ({'/'.join(a).upper()})"
                             for r, a in orphans.items())
-            lbl.config(text=(f"⚠ {who} drives an axis but rides neither the "
+            lbl.config(text=(f"{who} drives an axis but rides neither the "
                              "printhead nor the bed chain, so that motion will not "
                              "render. Set 'Printhead rides: gantry' or 'Bed rides: "
                              "gantry'."))
@@ -2917,7 +2949,7 @@ class _BuildPlateMixin:
         try:
             proc = subprocess.Popen(argv, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open the 3-D picker: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the 3D picker: %s" % exc)
             return
         self._poll_bed_datum(proc, out)
 
@@ -2969,7 +3001,7 @@ class _BuildPlateMixin:
         try:
             proc = subprocess.Popen(argv, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open the 3-D picker: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the 3D picker: %s" % exc)
             return
         self._poll_tip_datum(proc, out)
 
@@ -3109,7 +3141,7 @@ class _BuildPlateMixin:
         try:
             proc = subprocess.Popen(argv, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open the 3-D picker: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the 3D picker: %s" % exc)
             return
         self._poll_rotary_datum(proc, out, self.rotary_seat)
 
@@ -3155,7 +3187,7 @@ class _BuildPlateMixin:
         try:
             proc = subprocess.Popen(argv, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open the 3-D picker: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the 3D picker: %s" % exc)
             return
         # the SAME poller the joint picks use -- one place that knows the picker
         # writes on close, and `rotary_home`'s own trace redraws the read-out.
@@ -3200,7 +3232,7 @@ class _BuildPlateMixin:
         try:
             proc = subprocess.Popen(argv, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
-            self._refuse('Could not open the 3-D picker: %s. Try again, or restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the 3D picker: %s" % exc)
             return
         self._poll_rotary_datum(proc, out, pvar)
 
@@ -3267,7 +3299,7 @@ class _BuildPlateMixin:
         choice, point = self._zero_vars(kind)
         note = tk.StringVar(value="")
         row.add_button("Pick in 3D…", lambda: self._calibrate_zero(kind),
-                       "Open the collector in 3-D and click the point your "
+                       "Open the collector in 3D and click the point your "
                        "printer is zeroed on." + tip)
         host = row._host()
         row.add_widget(ttk.Label(host, textvariable=note,
@@ -3330,7 +3362,7 @@ class _BuildPlateMixin:
                 t = 0.0
             if fp is None or t <= 0:
                 return ("Set the plate's size and thickness first, on "
-                        "Setup's Collector card: the picker draws the plate "
+                        "Setup's Collector section: the picker draws the plate "
                         "from them.")
             if self.plate_shape.get() == "circular":
                 geo = ["--zero-disc", "%r,%r" % (fp[1] - fp[0], t)]
@@ -3361,8 +3393,7 @@ class _BuildPlateMixin:
             proc = subprocess.Popen(argv, cwd=HERE)
         except Exception as exc:  # noqa: BLE001
             self._zero_pick_abandoned(kind)
-            self._refuse('Could not open the 3-D picker: %s. Try again, or '
-                         'restart the app if it keeps failing.' % exc)
+            self._refuse("Could not open the 3D picker: %s" % exc)
             return
         self._poll_zero(proc, out, kind)
 
@@ -3490,10 +3521,10 @@ class _BuildPlateMixin:
         self.rotary_kind.trace_add("write", lambda *_a: self._sync_rotary_enable())
         # THE FIVE-AXIS PAIR, collector-first: joint 0 carries the collector and
         # spins it, joint 1 is the tilt underneath. Each joint needs a WORD and an
-        # AXIS and nothing else -- see this slice's design document for why there
+        # AXIS and nothing else, so there
         # are no pivot fields here.
         #
-        # The defaults are Terranova 2024's words and the axes that go with them,
+        # The defaults are [S66]'s words and the axes that go with them,
         # because those six files are the only real five-axis MEW g-code anyone
         # has and it costs a user nothing to change a label. A WORD is safe to
         # default this way where `zero_deg = 90` was not: a word is a name with no
@@ -3538,8 +3569,7 @@ class _BuildPlateMixin:
         # joint 1's body), stored whole and written only by the calibrator --
         # the same rule the two pivots follow, for the same reasons.
         #
-        # WHAT IT IS NOT, and this is the part to preserve until the real design
-        # lands: it is not a datum LADDER like the 4-axis rod's surface/axis
+        # It is not a datum LADDER like the 4-axis rod's surface/axis
         # choice, and it is not a second collector seat. It is one picked point
         # that says where the nozzle tip is at G0 X0 Y0 Z0. When a homing
         # model arrives, delete this variable, its row, its persist key, its
@@ -3585,9 +3615,8 @@ class _BuildPlateMixin:
         self.rotary_origin_custom = tk.StringVar(value="")
         # The rod's zero re-bases the tube's PROGRAM, never where the tube
         # sits on the rod (`_mandrel_origin_u`): the G-code page's text has
-        # to be made again, and the pictures' zero triad moved. Nothing
-        # traced them, so the page kept the old zero's numbers under a triad
-        # at the new one.
+        # to be made again, and the pictures' zero triad moved. Nothing else
+        # traces them.
         for _zv in (self.rotary_origin_axial, self.rotary_origin_radial,
                     self.rotary_origin_custom):
             _zv.trace_add("write", lambda *_a: self._rotary_zero_moved())
@@ -3612,9 +3641,8 @@ class _BuildPlateMixin:
         # page's preset kind is the one a rig is described by
         # (`gui_presets`: "which persist keys belong to 'machine' is decided
         # by _machine_persist_keys"), and preset ownership follows the TAB the
-        # field lives on. Left on the designer they could not ride the 5 Axis
-        # PhD Printer preset at all, so the number would have had to be
-        # retyped per scaffold preset -- and a rig limit retyped per design is
+        # field lives on. On the designer the numbers would be retyped per
+        # scaffold preset -- and a rig limit retyped per design is
         # a rig limit that is eventually wrong.
         #
         # The defaults and the persist keys both come from
@@ -3622,7 +3650,7 @@ class _BuildPlateMixin:
         # matrix generates with, so the suite's files are the files a user
         # gets. Only the spin and tilt ACCELERATION ship set, at the one
         # measured rig number; every rate and the feed ceiling ship at 0 (off)
-        # because nobody has measured one and nobody is to go looking.
+        # because none has been measured.
         import rotary_limits
         for key, attr, val in rotary_limits.RIG_LIMIT_FIELDS:
             setattr(self, attr, tk.StringVar(
@@ -3632,10 +3660,8 @@ class _BuildPlateMixin:
         """`"mandrel"` or `"pair"` -- which collector table is declared.
 
         Reads the label back through `_ROTARY_KIND_KEY`, and answers `"mandrel"`
-        for anything it does not recognise, so a preset written before this
-        selector existed (or one carrying a stale label) lands on the 4-axis
-        behaviour that preset was describing rather than on a five-axis pair
-        nobody asked for."""
+        for anything it does not recognise, so a preset without the key (or one
+        carrying a stale label) lands on the 4-axis behaviour it describes."""
         self._rotary_vars_make()
         return _ROTARY_KIND_KEY.get(self.rotary_kind.get(), "mandrel")
 
@@ -3691,12 +3717,10 @@ class _BuildPlateMixin:
         # in the body's own STL frame and `machine_model` does every conversion
         # (as for `pivot`). A top-level key would need its own sentence saying which
         # STL frame it is in, and two frame statements is how two conventions
-        # drift apart. Sitting next to `pivot`, it inherits that ruling and there
-        # is nothing to state twice.
+        # drift apart.
         #
         # Unpicked writes NO key at all, exactly as an unpicked pivot does, so a
-        # profile from a rig that has not been homed is byte-identical to one
-        # written before this existed.
+        # profile from a rig that has not been homed carries nothing about it.
         #
         # ...AND THE WORKING DISTANCE IT WAS PICKED AT, beside it. The pick is a
         # NOZZLE TIP position, made hovering one standoff (3.5 mm) up,
@@ -3834,7 +3858,7 @@ class _BuildPlateMixin:
         # each refusal names the field by its label AND says where it is: it
         # is read on the Design page, two pages from the field ("Plate size X
         # must be a number." matched no label on the Collector card)
-        where = " on Setup's Collector card (Printer & collector)"
+        where = " in Setup's Collector section (Printer & collector)"
         _, e = self._pos_float(self.plate_thickness.get(), "Thickness Z" + where)
         if e:
             return e
@@ -4082,13 +4106,10 @@ class _BuildPlateMixin:
         """A saved design preset is about to load: its data, with the plate
         Start X/Y moved onto this printer's zero, so the scaffold lands where
         it was saved on the plate. The data is moved, not the fields after
-        the load: moved afterwards, the G-code page drew the design at its
-        old numbers first and kept the move as an edit of its own, so Undo
-        took the design off its place and left the Start X/Y moved. Reported: with the zero at Center, every demo loaded
-        with its Start X/Y measured from Center and ran off the plate. A
-        preset saved before the zero was recorded was measured from the
-        bottom-left corner (0, 0), the only zero there was then and the
-        shipped printer's.
+        the load: moved afterwards, the G-code page would draw the design at its
+        old numbers first and keep the move as an edit of its own, so Undo
+        would take the design off its place. A preset with no recorded zero was
+        measured from the bottom-left corner (0, 0).
 
         When they move, `_zero_design_note` has the sentence that says so:
         the zero the design was saved with, this printer's, and that the
@@ -4120,9 +4141,8 @@ class _BuildPlateMixin:
         moved = " ".join("%s%s%s" % (L, "+" if d < 0 else "", _zero_mm(-d))
                          for L, d in (("X", dx), ("Y", dy)) if abs(d) >= 1e-9)
         self._zero_design_said = (
-            "It was saved with its zero at %s; this printer's zero is %s. "
-            "It is in the same place on the plate, so its Start X/Y "
-            "changed by %s mm." % (then, here, moved))
+            "Start X/Y changed by %s mm, from a zero at %s to this "
+            "printer's at %s" % (moved, then, here))
         out = dict(data)
         for key, value in data.items():
             if not self._DESIGN_START_KEY.match(key):
@@ -4184,8 +4204,7 @@ class _BuildPlateMixin:
     def _viewer_origin_arg(self):
         """`--origin dx,dy,dz` (joined form) for the player: the g-code origin re-base
         it must UNDO so the rendered scene is invariant to the origin choice. The '='
-        form survives a negative value (argparse won't read the leading '-' as a flag).
-        No bounds/home args any more -- the machine-bounds box is gone."""
+        form survives a negative value (argparse won't read the leading '-' as a flag)."""
         dx, dy, dz = self._origin_offset()
         return ["--origin={},{},{}".format(repr(dx), repr(dy), repr(dz))]
 
@@ -4206,7 +4225,7 @@ class _BuildPlateMixin:
                 return False
             except (ValueError, TypeError, tk.TclError):
                 return True
-        where = " It is on Setup's %s card (Printer & collector)."
+        where = " It is under %s in Setup (Printer & collector)."
         if not pair_table:
             pos = name(getattr(self, "_slide_offset_label", None),
                        "Position on the bed")
@@ -4219,12 +4238,13 @@ class _BuildPlateMixin:
             return "STL scale must be a number.%s" % (where % "Printer model")
         datum = (self.bed_datum_z, self.bed_corner_x, self.bed_corner_y)
         if all(v.get().strip() for v in datum):     # blank = auto-detect
-            labels = getattr(self, "_bed_datum_field_labels", ()) or (None,) * 3
-            for lbl, var in zip(labels, datum):
+            row = getattr(self, "_cal_bed_info", None)
+            point = name(getattr(row, "label", None), "Bed top face")
+            for axis, var in zip("ZXY", datum):
                 if bad(var):
-                    return ("%s must be a number, or leave all three blank "
-                            "to detect it.%s" % (name(lbl, "Bed datum"),
-                                                 where % "Calibrate"))
+                    return ("%s %s must be a number, or leave all three blank "
+                            "to detect it.%s" % (point.replace(" (mm)", ""),
+                                                 axis, where % "Alignment"))
         return None
 
     def _machine_args(self):
@@ -4376,7 +4396,7 @@ class _BuildPlateMixin:
                 log = getattr(self, "append_log", None)
                 if callable(log):
                     log("[printer] five-axis collector table: %s about %s, then %s "
-                        "about %s. UNCALIBRATED: collector assumed concentric "
+                        "about %s. Uncalibrated: collector assumed concentric "
                         "with the %s axis, and the %s tilt axis assumed through "
                         "the collector origin.\n"
                         % (pair[0]["word"], pair[0]["axis"].upper(),

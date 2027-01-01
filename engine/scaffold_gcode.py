@@ -993,8 +993,8 @@ def _turn_circle(b, a_next, outward, arc_radius):
     # circle. NB: the centre must be on the bisector for the ends to be R from
     # it -- displacing along `outward` itself only coincides with the bisector
     # when outward is perpendicular to the chord (axis-aligned passes). For
-    # angled layers (triangle/decagon) it is not, which threw the centre off the
-    # bisector and broke the loops (ends no longer on the circle).
+    # angled layers (triangle/decagon) it is not, and the loop's ends would
+    # leave the circle.
     ux, uy = (ax - bx) / chord, (ay - by) / chord       # unit chord direction
     px, py = -uy, ux                                     # unit chord-perpendicular
     if px * odx + py * ody < 0.0:                        # face the outward side
@@ -1089,9 +1089,8 @@ def _link_loop_circle(p, d_out, d_in, radius, part_centre):
     # DISTANCE in, never the radius. The legs then meet the circle as SECANTS, so
     # the join angle appears out on the loop where the head is already moving and
     # never at `p`. The cap is CONTINUOUS in the turn (see the discriminant note
-    # below); a threshold BETWEEN SHAPES is what flipped one loop of nine on
-    # `presets/standard_scaffold.json` when a square's exactly-90 corner rounded a
-    # single ULP high (`aceb79f`).
+    # below); a threshold BETWEEN SHAPES would flip a loop when a square's
+    # exactly-90 corner rounds a single ULP high.
     d_cap = (_LINK_LOOP_MAX_REACH - 1.0) * R
     if D > d_cap * (1.0 + 1e-12):
         D = d_cap
@@ -1239,7 +1238,7 @@ def _lead_in_chord(entry, prev_exit, exit_dir, dist):
     the other on the circle of headings cannot stay non-zero throughout. Only
     WHERE the singularity sits is a choice, so it is put where the loop is refused
     anyway and given WIDTH (`_LEAD_IN_MIN_STRAIGHT`) -- a finite band is what
-    keeps the two opposite lead-ins from ever being ADJACENT (`aceb79f`)."""
+    keeps the two opposite lead-ins from ever being ADJACENT."""
     tx = entry[0] - prev_exit[0]
     ty = entry[1] - prev_exit[1]
     if tx == 0.0 and ty == 0.0:
@@ -1582,7 +1581,7 @@ def _emit_one_scaffold(lines, current_f, fmt, *, width, height, stepover, rotati
                            else "auto") if lo["link_loops"] else "off")
         # A per-layer `angle_pattern` (list of absolute fiber directions) takes
         # precedence and cycles when there are more layers than entries; without
-        # it, layers step by the fixed `rotation` from `start_angle` as before.
+        # it, layers step by the fixed `rotation` from `start_angle`.
         # `gen_angle` is the fill direction in the UN-rotated frame (used to generate
         # the passes against poly_gen); `angle` adds the rigid footprint rotation and
         # is the true deposited direction (drives layer_dir and the wave frame).
@@ -2714,9 +2713,9 @@ def _scaffold_from_spec(spec):
 # is touched by mandrel mode, which is what makes "mandrel off is byte-identical"
 # a property of the code rather than of a test. The planar machinery (footprint
 # clipping, ballooning turnarounds, linking loops, travel routing) has no
-# counterpart on a tube. The path itself is McColl Eq 6.1, ported -- see
+# counterpart on a tube. The path itself is [S58] Eq 6.1, ported -- see
 # `_zigzag_layer`. Two hard rules this honours: no `;` comments in exported
-# g-code, and the F word is the RESULTANT surface speed (McColl Eq 1.3), which is
+# g-code, and the F word is the RESULTANT surface speed ([S58] Eq 1.3), which is
 # what `gcode_to_fibers.parse_gcode` under a rotary frame assumes we emit.
 
 #: Pattern families. Only the zigzag (McColl's Strategy 3.1) is built, and its rotary
@@ -2904,9 +2903,9 @@ def _check_rotary_feed(rotary_feed, time_base, fixed_feed=None):
 
 
 def _zigzag_layer(design):
-    """One layer of Strategy 3.1 -- McColl Eq 6.1 as (u_end, t_end) per pass.
+    """One layer of Strategy 3.1 -- [S58] Eq 6.1 as (u_end, t_end) per pass.
 
-    PORTED, NOT DERIVED: [S58] McColl et al., Mater. Des. 155 (2018) 46-58, p.10.
+    PORTED, NOT DERIVED: [S58], Mater. Des. 155 (2018) 46-58, p.10.
     Decoded in `mew_frame.CylinderFrame`'s (u, v), where u is axial and v = r*t
     circumferential arc length, Eq 6.1 is exactly this -- t rises MONOTONICALLY
     for the whole layer while u ping-pongs 0 <-> L, the (-1)^Li giving the
@@ -2918,7 +2917,7 @@ def _zigzag_layer(design):
     interpolating X and A linearly traces precisely that line. That is also why
     the sag solver may work in (u, v, h) unchanged.
 
-    LAYERS REPEAT IDENTICALLY (McColl p.4) -- no per-layer rotation and no phase
+    LAYERS REPEAT IDENTICALLY ([S58] p.4) -- no per-layer rotation and no phase
     offset to invent, because the closure Eq 3.1 buys IS the registration: the
     second layer lands on the first's fibres only if the helix met its own start.
 
@@ -3022,7 +3021,7 @@ class TubeBlock(object):
     """One run of identical layers in a tube program: a resolved pattern and a
     layer count, plus an optional step and speed of its own.
 
-    design: a `mew_tube.TubeDesign` / `TurnedTubeDesign` (the McColl helix) or
+    design: a `mew_tube.TubeDesign` / `TurnedTubeDesign` (the [S58] helix) or
       a `mew_unit_cell.TubeCellDesign`. Every block of one tube shares its
       length -- see `generate_mandrel_blocks_gcode`.
     layers: whole sheets of the pattern, at least 1.
@@ -3171,7 +3170,7 @@ def generate_mandrel_blocks_gcode(mandrel_diameter, blocks, fiber_diameter,
     """Return MEW tube g-code (str) for a rotating mandrel: X + the rotary A.
 
     ONE TUBE (or `copies` of it): a call of `generate_mandrel_scaffolds_gcode`,
-    the one emitter. `generate_mandrel_gcode` (the McColl helix) and
+    the one emitter. `generate_mandrel_gcode` (the [S58] helix) and
     `generate_mandrel_cell_gcode` (a unit-cell family) are one-block calls of
     this. `blocks` is a list of `TubeBlock`s laid in order, outward, so a tube
     can be 4 layers of winding, then 4 of re-entrant, then 4 of winding.
@@ -3613,7 +3612,7 @@ def generate_mandrel_gcode(mandrel_diameter, target_length, winding_angle,
                            time_base="min", surface_z=0.0, fixed_feed=None,
                            layer_step=None, copies=1, copy_gap=TUBE_COPY_GAP,
                            turn_out=0.0):
-    """Return MEW tube g-code (str) for the McColl diamond helix -- a one-block
+    """Return MEW tube g-code (str) for the [S58] diamond helix -- a one-block
     `generate_mandrel_blocks_gcode`, which documents every convention.
 
     turn_out: mm; an end-turn helix runs this far past the tube's end, turns
@@ -3770,7 +3769,7 @@ def surface_frame(shape, *, radius=10.0, ring=0.0, half_angle_deg=0.0,
     elif shape == "bowl":
         # A BOWL IS THE OPPOSITE CAP, NOT THE DOME'S UNDERSIDE. Reversing the
         # traversal alone (`convex=False` at `t0 = 0`) flips the normal and
-        # nothing else, so the two shapes came out on the SAME cap of the same
+        # nothing else: the two shapes would sit on the SAME cap of the same
         # sphere -- the one whose pole is at `x = +R` -- and the bowl's
         # printable face pointed away from the nozzle. Measured on the rig's
         # own preset through the player's actor matrices: dome and bowl filled the
@@ -3938,9 +3937,8 @@ def _surface_link_points(pattern, prev, nxt, radius, *, link_loops="manual",
       * ARRIVAL, at this layer's entry, turning off the hop onto the first
         pass. With travel loops on the lead-in is `_lead_in_chord`; with them
         off it is the previous layer's exit heading and the corner must be
-        COINCIDENT (`gap <= link_loop_dist`), which is reachable now that both
-        layers' passes end on one footprint boundary and was not when the
-        pattern was turned rigidly.
+        COINCIDENT (`gap <= link_loop_dist`), which is reachable because both
+        layers' passes end on one footprint boundary.
 
     Either way `_link_loop_circle` still self-gates on a near-straight heading
     pair, a near U-turn, or a loop that would bulge into the part.
@@ -4073,12 +4071,10 @@ def surface_layers(frame, pattern, origin_uv, layers, fiber_diameter, *,
     THE ENTRY CORNER IS CHOSEN, not taken. With a spec, each layer is entered
     from whichever of the four candidates -- `SurfacePattern.ENTRIES`, the
     three-axis `flip` x `vflip` x reversal -- starts nearest the layer below's
-    exit, which is `_emit_one_scaffold:1266` ported. Without it a five-axis
+    exit, as `_emit_one_scaffold` does. Without it a five-axis
     layer change is a hop across the whole footprint, a dragged fibre in
-    continuous MEW; with it the gap is 0.0000 mm at 0 and at 90 degrees. That
-    is also what lets the linking loop's COINCIDENCE gate fire, so it is not a
-    separate nicety: it is what makes the loop control live at the flat
-    plate's own defaults.
+    continuous MEW; with it the gap is 0.0000 mm at 0 and at 90 degrees, which
+    is also what lets the linking loop's COINCIDENCE gate fire.
 
     `link_loops` adds the layer-to-layer lasso (`_surface_link_points`), OFF by
     default and byte-identical off. It takes the flat plate's own three values
@@ -4503,11 +4499,8 @@ def _five_axis_readings(rotaries, normal, prev_angles, perp_tolerance_deg=0.0,
     reading is in (-180, 180] and it picks the smaller base tilt. Neither is
     right along a path. Of the two branches a two-axis wrist admits, the one
     with the smaller tilt at this point can be the far one from the last point,
-    and a spin joint that has turned dozens of times must keep counting --
-    Terranova's `V` reaches -12240 degrees in `Fig3D_Wavy.g` (measured:
-    39.4 revolutions of travel, and it REVERSES, so its range and
-    its travel are different numbers), and wrapping it to a principal range
-    would unwind the collector mid-print.
+    and a spin joint that has turned dozens of times must keep counting:
+    wrapping it to a principal range would unwind the collector mid-print.
 
     So both branches are first UNWRAPPED to the turn nearest the previous
     reading -- free and exact, because a rotation is periodic in 360 and the
@@ -5437,11 +5430,8 @@ def _five_axis_layer_routed(machine, rotaries, pts, nrms, prev_angles,
 
     THE CAP IS PASS 2'S OWN PEAK, EXCEPT WHERE THAT PEAK IS THE DEFECT.
     No axis velocity limit exists to read -- the rig's `printer.cfg` carries no
-    rotary section, and a plausible C limit spans 30-1800 deg/s on reduction
-    ratio alone -- so a number cannot be adopted, and capping at what pass 2
-    achieves needs none. That was right as far as it went, and it is
-    self-referential: pass 2 smooths inside the tube pass 1 handed it, and that
-    tube is one greedily-chosen arc of the two per point, so where the myopic
+    achieves needs none. But pass 2 smooths inside the tube pass 1 handed it,
+    and that tube is one greedily-chosen arc of the two per point, so where the
     walk snaps branch mid-pass the tube carries a 180 deg discontinuity that
     clipped smoothing cannot cross. Pass 2 then achieves NOTHING and the cap
     becomes the whip itself. Measured on a dome R10 / 60 deg design
@@ -5461,7 +5451,7 @@ def _five_axis_layer_routed(machine, rotaries, pts, nrms, prev_angles,
     **Tolerance 0 never reaches pass 2 and is byte-identical to the per-point
     walk**, the same property `_five_axis_readings` has and for the same
     reason: there is no band at 0, so there is no tube to route through and
-    pass 1's answer is the answer. `test_five_axis_gcode` asserts it.
+    pass 1's answer is the answer.
 
     The base joint is RE-SOLVED for the chosen inner angle and never held at
     its own greedy value. Measured: a policy that held both
@@ -5549,12 +5539,9 @@ def _five_axis_layer_routed(machine, rotaries, pts, nrms, prev_angles,
                 lean_peak = _peak_rate(lean, arc, speed_mm_s)
                 rise = (lean_peak - cap) / cap
                 if want_peak:
-                    # The trade is deliberate and it is the one asked for:
-                    # this branch buys PEAK and may spend more total doing it,
-                    # so the travel gate does not apply. Measured on the dome
-                    # R10 / 60 deg layer 2, 1357.8 -> 618.4 deg/s for +5%
-                    # travel. It must still actually win, or the smoothed
-                    # route stands.
+                    # This branch buys PEAK and may spend more total doing it,
+                    # so the travel gate does not apply. It must still actually
+                    # win, or the smoothed route stands.
                     take = lean_peak <= cap * (1.0 - ROUTE_MINIMAX_MIN_DROP)
                 else:
                     take = (gain >= ROUTE_LEAN_MIN_GAIN
@@ -5621,15 +5608,15 @@ def _surface_arcs(rotaries, layers, cmds_layers, mount_axial=None):
     from deposition. A melt-electrowritten jet never
     stops, so a travel lays fibre and the thing that decides whether it lands
     as a line or a coil is the same thing it is for a fibre move: how fast the
-    contact point crosses the collector. The definition here is therefore the
-    one that already holds for deposition, applied to a move that happens to
+    contact point crosses the collector. So it is the deposition definition,
+    applied to a move that happens to
     fly at standoff -- the nozzle's own displacement IN THE COLLECTOR'S FRAME.
 
-    It is not a new convention. A layer's `world` points are collector-frame
+    A layer's `world` points are collector-frame
     points and `arc_length` is their cumulative chord, so for a fibre move
     `|P[i+1] - P[i]|` IS `diff(arc_length())` to machine precision; the fibre
-    moves keep the design's own number here so the F words they already carry
-    do not move by a rounding. What the collector frame adds is that the same
+    moves keep the design's own number here so rounding does not move their F
+    words. What the collector frame adds is that the same
     quantity is defined for a move with no design under it: the lead-in, which
     starts at the machine's pre-program pose, and the layer hop, which crosses
     from one layer's last point to the next layer's first.
@@ -5638,9 +5625,8 @@ def _surface_arcs(rotaries, layers, cmds_layers, mount_axial=None):
     Where the collector turns under a hovering nozzle the contact point barely
     moves however fast the axes run, and no F word can lift its surface speed;
     `mew_kinematics.surface_feeds` leaves such a move at the plain speed and
-    `_plan_feed` does not try to slow it to a floor it cannot reach. The
-    measurement is still the honest one -- the floor guard reports it, and the
-    remedy is to give the move some surface travel, not more feed.
+    `_plan_feed` does not try to slow it to a floor it cannot reach. The floor
+    guard reports it, and the
     """
     import numpy as np
 
@@ -5921,8 +5907,7 @@ def surface_spin_report(machine, layers, speed, perp_tolerance_deg, spin_stats,
         # A SAVING AND A COST READ DIFFERENTLY, and both happen: buying the
         # inner joint's spin down usually costs the base joint a little more
         # travel, because holding C is exactly what makes A sweep through zero.
-        # Printing "-15 deg saved" for that would be the report lying by
-        # formatting.
+        # So the line says "saved" or "MORE", never "-15 deg saved".
         def _delta(j):
             d = base[j][0] - st[j][0]
             return ("%s %.0f deg %s (%.0f -> %.0f), peak %.0f -> %.0f deg/s"
@@ -6170,7 +6155,7 @@ def _limit_rotary_motion(machine, rotaries, layers, cmds_layers, speed,
     measured acceleration on both joints and both rates off
     (`rotary_limits.RIG_LIMIT_FIELDS`). A tilt limited only by acceleration
     is still bounded along any real path, which is why the rate being off
-    costs nothing today.
+    costs nothing.
 
     WHY. The software must never command a move that is not merely bad for the
     jet but physically impossible for the joint. Staying
@@ -6670,8 +6655,8 @@ def _travel_waypoints(rotaries, frame, mount_axial, w0, w1):
     THE ROTARY PATH IS NOT TOUCHED. Every waypoint carries the rotary words the
     straight move had at that fraction `s`, so the joints pass through the same
     poses in the same order with no re-pose; only XYZ leaves the line. Each
-    piece runs at the straight move's own F (the travel speed the user set,
-    `fbb19c8`), so a lifted piece takes longer than its share and the joints
+    piece runs at the straight move's own F (the travel speed the user set),
+    so a lifted piece takes longer than its share and the joints
     turn SLOWER through it, never faster: no travel rate rises above what
     `_limit_rotary_motion` planned. What changes is a rate step at a waypoint,
     bounded by the travel's own rate -- at most F/60 deg/s on a pure turn.
@@ -6786,7 +6771,7 @@ def generate_surface_gcode(machine, path, *, speed, feed_compensation=False,
     `machine` is a `machine_model.MachineProfile` carrying two rotary joints.
     THE WORDS COME FROM THE JOINTS, never from a constant in this module: a
     rig's words are a property of the rig. ISO 6983 names A/B/C for rotations
-    about X/Y/Z and U/V/W for secondary LINEAR axes, so Terranova's `U`/`V` are
+    about X/Y/Z and U/V/W for secondary LINEAR axes, so [S66]'s `U`/`V` are
     their machine's own convention and not a standard to hardcode. Only the
     joints know.
 
@@ -6794,12 +6779,12 @@ def generate_surface_gcode(machine, path, *, speed, feed_compensation=False,
     `G0` so the parser scores them as travel rather than as fibre; the first
     carries `F` because `F` is modal and a consumer holding none runs at its own
     default. There is no `E` word: MEW is continuous flow, and neither our files
-    nor any of Terranova's six carry one.
+    nor any of [S66]'s six carry one.
 
     `feed_compensation` holds the SURFACE speed at `speed` where the rotaries
     swing the tool point, through `mew_kinematics.surface_feeds`. Switched off
     the file carries a single constant `F`. Read that function's note for what
-    the F word on such a machine actually divides, and for why Terranova's own
+    the F word on such a machine actually divides, and for why [S66]'s own
     per-segment F is a comparator for the CONVENTION and not for this physics.
 
     `frame` is the collector the path was projected onto, and it is optional for
@@ -6953,9 +6938,9 @@ def generate_surface_gcode(machine, path, *, speed, feed_compensation=False,
                 # solver never sees the off-collector part and the approach
                 # survives. Without that clip, Generate exits 2 with no `.depo`.
                 #
-                # The file's zero is unchanged either way -- that is
+                # The file's zero does not depend on it -- that is
                 # `machine_model.rotary_transform` subtracting
-                # `collector_home_offset`, and no line here touches it.
+                # `collector_home_offset`.
                 pass
             # The feed BELONGS TO THE MOVE ARRIVING at this point, and a
             # travel's belongs to it for the same reason a fibre move's does:
@@ -8017,7 +8002,7 @@ def _main(argv=None):
                          "parks in it, so it may not be shorter than the "
                          "exit distance" % TUBE_COPY_GAP)
     # -- unit-cell families (mew_unit_cell) -------------------------------- #
-    # `zigzag` is the DEFAULT and dispatches to the legacy McColl emitter
+    # `zigzag` is the DEFAULT and dispatches to the legacy [S58] emitter
     # untouched, so an argv that does not name --tube-family produces exactly
     # the bytes it did before this flag existed.
     ap.add_argument("--tube-family",
@@ -8226,7 +8211,7 @@ def _main(argv=None):
         else:
             # A cell family ignores --winding-angle / --tube-eta / --tube-rm
             # entirely: the pattern is tiled on the unwrapped plane, so there
-            # is no helix to close and McColl's pivot ladder does not apply.
+            # is no helix to close and [S58]'s pivot ladder does not apply.
             try:
                 cell = _cli_tube_cell(args)
                 gcode = generate_mandrel_cell_gcode(

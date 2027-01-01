@@ -164,7 +164,7 @@ class _ImageState:
         # net = Translate(ox,oy,z) * RotateZ * Scale * Translate(-pw/2,-ph/2)
         # The leading recentre puts the image's pixel CENTRE at the local origin,
         # so Scale and RotateZ both pivot about the centre; the final Translate
-        # then places that centre at (ox, oy, z). Corner-pivot swing is gone.
+        # then places that centre at (ox, oy, z).
         t.Translate(-self.pw / 2.0, -self.ph / 2.0, 0.0)
         t.Scale(self.sx, self.sy, 1.0)
         t.RotateZ(self.rot)
@@ -432,7 +432,7 @@ def view(stl_path, image_path, gcode_path=None, scale=None,
         chrome.footer_section("Keys")
         chrome.footer_label("arrows  move image\nShift  10× bigger step", lines=2)
         chrome.footer_section("Mouse")
-        chrome.footer_label("Left-drag  rotate\nRight-drag  spin\nwheel  zoom",
+        chrome.footer_label("Left-drag  rotate\nRight-drag  spin\nWheel  zoom",
                             lines=3)
         chrome.layout()
         chrome.install_click_handler(interactor)

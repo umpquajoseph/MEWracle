@@ -267,12 +267,12 @@ CALIBRATION_FIELDS = [
     # -- Fusion ------------------------------------------------------------- #
     FieldSpec("fusion_overlap", "calibration", "Junction sink φ", "",
               "Fusion", "required",
-              "Per-crossing centre sink as a fraction of d (0 = geometric stack), "
+              "Per-crossing center sink as a fraction of d (0 = geometric stack), "
               "where fibers cross briefly at a point. Calibrate to your crossover "
               "peak heights. Used only with Fusion on."),
     FieldSpec("fusion_wall_overlap", "calibration", "Straight-span sink φ", "",
               "Fusion", "required",
-              "Centre sink as a fraction of d where fibers stack COLLINEARLY for a "
+              "Center sink as a fraction of d where fibers stack COLLINEARLY for a "
               "long run -- a wall, or a fiber sagging into a valley onto the "
               "parallel layer below -- instead of crossing at a point. Unticked: "
               "walls fuse by the junction φ (one magnitude everywhere).",
@@ -295,7 +295,7 @@ CALIBRATION_FIELDS = [
               "temperature.", optional=True),
     FieldSpec("fusion_max_overlap", "calibration", "Fusion overlap clamp", "",
               "Fusion", "advanced",
-              "Hard cap on the effective φ so the upper fiber's centre never "
+              "Hard cap on the effective φ so the upper fiber's center never "
               "fully merges into the one below. Applies to both φ."),
     # -- Taylor cone (player jet render only) ------------------------------- #
     FieldSpec("cone_knee_frac", "calibration", "Cone knee height (fraction of gap)",
@@ -367,7 +367,7 @@ DORMANT_CALIBRATION_ATTRS = frozenset({
     # unreachable. Do NOT "fix" this by inventing a dict-valued FieldSpec: that
     # fires the Lite parity guard by design and drags Lite's Physics form along.
     "law_source", "law_consts",
-    # The MELT FEED (2026-11-16): live and user-facing, on Setup's Polymer
+    # The MELT FEED: live and user-facing, on Setup's Polymer
     # delivery card and Physics › Process parameters, but in `FEED_FIELDS` + `FEED_MODE_KEY` +
     # `FEED_E_KEY` rather than CALIBRATION_FIELDS, for the Lite-mirror reason
     # the law keys give (Lite has no filament feed yet). `models_from_profile`
@@ -571,10 +571,9 @@ def _law_dict(raw, values_are_numbers=False):
     return out
 
 
-#: The retired pre-A jet-lag keys. `lag_amplitude` used to be a dimensionless
-#: per-rig multiplier k on top of `lag_ceiling_angle_deg`, whose tangent was the
-#: amplitude A; the two were one degree of freedom written twice, so they were
-#: collapsed into `lag_amplitude` = A itself.
+#: The retired jet-lag keys: a dimensionless multiplier k (under the name
+#: `lag_amplitude`) on top of `lag_ceiling_angle_deg`, whose tangent is the
+#: amplitude. `lag_amplitude` now holds their product, A itself.
 AMPLITUDE_KEY = KEY_PREFIX + "lag_amplitude"
 _LEGACY_CEILING_KEY = KEY_PREFIX + "lag_ceiling_angle_deg"
 _LEGACY_AMPLITUDE_DEFAULT = 1.0
@@ -761,7 +760,7 @@ def fit_viscosity_ref(model: MEWModel, measured_d_mm: float, pressure_pa: float,
                       temperature_c: float, speed_mm_s: float) -> float:
     """Back out the viscosity magnitude anchor `viscosity_ref` so the model
     reproduces ONE measured fiber diameter. Because d ~ sqrt(Q) ~ 1/sqrt(eta_ref)
-    (mass conservation through Hagen-Poiseuille), the new anchor is the old one
+    (mass conservation through Hagen-Poiseuille), the new anchor is the current one
     scaled by (d_model / d_measured)^2 -- which folds in r, L, Ea and T_ref via the
     model's own flow law, so no separate bookkeeping. One print at one (P, T, v)
     pins the whole magnitude.
@@ -814,9 +813,9 @@ def fit_activation_energy(points) -> float:
     ea = -slope * GAS_CONSTANT
     if not _positive(ea):
         raise ValueError(
-            "these diameters shrink as the temperature rises, which would make "
-            "Ea %.4g J/mol -- a melt that thickens when heated. Check each row "
-            "pairs the right slide with the right temperature." % ea)
+            "these diameters shrink as the temperature rises, as if the melt "
+            "thickened when heated. Check that each row pairs the right slide "
+            "with the right temperature")
     return ea
 
 
@@ -1017,7 +1016,7 @@ def fit_fusion_rows(rows, diameter_mm: float) -> FusionFit:
 
 def coil_radius_from_peak_to_peak(peak_to_peak_mm: float) -> float:
     """The below-CTS coil radius anchor from a measured loop peak-to-peak width:
-    R ~ peak_to_peak / 2 (Hochleitner 2018's pp = loop diameter = 2R)."""
+    R ~ peak_to_peak / 2 ([S31]'s pp = loop diameter = 2R)."""
     if not _positive(peak_to_peak_mm):
         raise ValueError("peak-to-peak must be positive (mm)")
     return peak_to_peak_mm / 2.0

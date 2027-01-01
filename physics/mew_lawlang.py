@@ -152,7 +152,7 @@ def _compile(node, names, depth=0):
             return lambda env: v
         if nm not in names:
             raise LawError(
-                "unknown name %r -- this law can see: %s"
+                "unknown name %r: this law can see: %s"
                 % (nm, ", ".join(sorted(names))))
         def _name(env, nm=nm):
             try:
@@ -175,7 +175,7 @@ def _compile(node, names, depth=0):
         op = _BINOPS.get(type(node.op))
         if op is None:
             raise LawError(
-                "unsupported operator -- use + - * / ** %% only")
+                "unsupported operator: use + - * / ** %% only")
         a = _compile(node.left, names, d)
         b = _compile(node.right, names, d)
         return lambda env: op(a(env), b(env))
@@ -218,7 +218,7 @@ def _compile(node, names, depth=0):
         fn = FUNCTIONS.get(node.func.id)
         if fn is None:
             raise LawError(
-                "unknown function %r -- available: %s"
+                "unknown function %r: available: %s"
                 % (getattr(node.func, "id", "?"),
                    ", ".join(sorted(FUNCTIONS))))
         if node.keywords:
@@ -244,8 +244,8 @@ def _compile(node, names, depth=0):
 #
 # **The contract is exact: a batch answers what the spans answer one at a
 # time.** Same values, and it raises whenever any one span would, with that
-# span's error. The first version only checked the final value, so
-# `exp(-1/span)` returned 0 at span = 0 where the per-span call refused it.
+# span's error. Checking only the final value is not enough: `exp(-1/span)`
+# would return 0 at span = 0 where the per-span call refuses it.
 # Three rules make the fast path agree, and a fallback covers the rest:
 #
 #   * a numpy float error RAISES (`errstate`), as Python's float and `math` do;
@@ -567,9 +567,7 @@ def names_in(source):
 # `shipped` string therefore asks the user to read around four guard clauses
 # that are all taking the `else 1` branch -- the sag law reads as a four-factor
 # product when what is running is `c * span**p`, and
-# CTS reads as five factors when what is running is the bare `cts_ref`. That gap
-# between the typeset law on the card and the text in the box is what made the
-# first version of this editor unusable.
+# CTS reads as five factors when what is running is the bare `cts_ref`.
 #
 # So the editor seeds from the form that is ACTUALLY running at the user's own
 # calibration. It is FOLDED, not a second hand-written string: a hand-written
@@ -681,9 +679,8 @@ def is_shipped(key, source, constants=None):
     **What this CANNOT decide**, and where the other half of the answer lives:
     `constants` comes back empty whenever the rig fields will not parse -- a
     half-typed entry is enough -- and the folded form then matches neither
-    spelling, because folding against nothing just gives `shipped` back. An
-    untouched Apply in that state used to store an override and rewrite the
-    card's equation in front of the user. `gui_lawedit.apply` closes that by
+    spelling, because folding against nothing just gives `shipped` back, so an
+    untouched Apply would store an override. `gui_lawedit.apply` closes that by
     comparing against the text the panel actually seeded, which needs no
     calibration at all; this function is the second opinion, not the first."""
     src = normalize(source)
@@ -763,7 +760,7 @@ LAWS = {
         "flow", "Fiber diameter",
         (("pressure", "applied pressure, Pa"),
          ("temperature", "print temperature, degC"),
-         ("eta", "melt viscosity at that temperature, Pa.s -- already through "
+         ("eta", "melt viscosity at that temperature, Pa.s, already through "
                  "the viscosity law above")),
         "volumetric melt flow, mm^3/s",
         "(pi * r**4 * pressure / (8 * eta * L)"
@@ -824,7 +821,7 @@ LAWS = {
         (("phi", "the calibrated overlap fraction for this contact kind"),
          ("d", "fiber diameter, mm"),
          ("visc_ratio", "eta(temperature)/eta(T_ref), 1 when unused")),
-        "centre-sink depth at one contact, mm",
+        "center-sink depth at one contact, mm",
         "min(max(phi"
         "        * ((d/fusion_diam_ref)**fusion_diam_exp"
         "           if fusion_diam_exp != 0 and fusion_diam_ref > 0 else 1)"
@@ -891,11 +888,11 @@ QUANTITIES = {
     "pressure": "applied pressure dP, Pa",
     "temperature": "print temperature T, degC",
     "gap": "nozzle-collector gap H (working distance), mm",
-    "span": "unsupported span between two crossings, mm -- sagging only",
-    "phi": "overlap fraction phi for this contact -- fusion only",
-    "R_ax": "axial lag R_ax, mm -- mandrel R_cir only",
-    "theta": "lean angle, rad, = atan(R_ax/H) -- R_cir only",
-    "r_m": "mandrel radius r_m, mm -- mandrel R_cir only",
+    "span": "unsupported span between two crossings, mm (sagging only)",
+    "phi": "overlap fraction phi for this contact (fusion only)",
+    "R_ax": "axial lag R_ax, mm (mandrel R_cir only)",
+    "theta": "lean angle, rad, = atan(R_ax/H) (R_cir only)",
+    "r_m": "mandrel radius r_m, mm (mandrel R_cir only)",
 }
 
 # ONE copy of each description, and the registry takes it from here rather than
@@ -938,9 +935,7 @@ CONTEXT_NAMES = {n: QUANTITIES[n] for n in
 # The shipped laws above are written in these symbols, so the text the editor
 # seeds into the box is the same alphabet as the equation typeset above it:
 # `c * span**p` under `depth = c span^p`, not `sag_coeff * span**sag_span_exp`
-# under it. That mismatch is the whole reason the first version of this editor
-# read as "Apply mangled my law" -- the box spoke field names and the card spoke
-# mathematics, and pressing Apply swapped one for the other in front of the user.
+# under it: Apply must not swap one alphabet for the other in front of the user.
 #
 # ONLY the constants a card actually typesets get a symbol. Inventing one for
 # `sag_diam_exp` would be notation nobody has ever written down; the unfitted
@@ -964,8 +959,7 @@ SYMBOLS = {
     # the jet-lag card. Its law is NOT editable (see above) but it IS typeset on
     # the page, so its constants have to answer to the letters it prints or the
     # card and the reference table describe the same rig in two alphabets.
-    # `A` IS the stored field: it was a derived `tan(theta_ceiling)` sitting under
-    # a separate per-rig multiplier `k`, which was the same freedom written twice.
+    # `A` IS the stored field.
     "A": "lag_amplitude",
     "b": "lag_saturation_exp",
     "theta_CTS": "lag_angle_cts_deg",

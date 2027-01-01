@@ -162,9 +162,8 @@ class _SimMixin:
         self.sim_pressure.trace_add("write", self._on_sim_diam_input_change)
         self.sim_temperature.trace_add("write", self._on_sim_diam_input_change)
         # ...and the Physics page's own constants: the bore, its length, the
-        # viscosity anchor, Ea, a replaced flow or diameter law. Typing a new
-        # bore used to leave every scaffold's diameter at the old bore's value,
-        # and that var is what Generate sends. Coalesced, because a preset load
+        # viscosity anchor, Ea, a replaced flow or diameter law. Each moves every
+        # scaffold's diameter, which is what Generate sends. Coalesced, because a preset load
         # writes every one of these at once.
         for var in getattr(self, "cal_vars", {}).values():
             var.trace_add("write", self._on_cal_diam_input_change)
@@ -194,7 +193,7 @@ class _SimMixin:
         diameter) they also shape the exported STL."""
         F = gui_form.Form(parent, row=row)
         drives = ("\n\nThis drives the physics jet in the simulation. Through "
-                  "the laws switched on in their cards (Jet lag, Sagging, "
+                  "the laws that are switched on (Jet lag, Sagging, "
                   "Fusion, Fiber diameter), it also shapes the exported "
                   "STL.")
         gap_tip = gui_tips.GLOSSARY.get("standoff", "The nozzle–collector gap.")
@@ -213,12 +212,9 @@ class _SimMixin:
         if callable(rows):
             rows(F, "process")
         F.entry("Temperature", self.sim_temperature,
-                "Melt temperature at the nozzle. Hotter melt is thinner and more "
-                "fluid, so the fiber comes out finer." + drives, unit="°C")
-        if not cts:
-            F.entry("Polymer", self.sim_polymer,
-                    "Material name recorded in the print header. This label "
-                    "does not change the physics model.", width="text")
+                "Melt temperature at the nozzle. Hotter melt is less viscous, so "
+                "at the same pressure more flows and the fiber is thicker."
+                + drives, unit="°C")
         # CTS is a MEASURED process value, so on the classic panel it sits with the
         # other process knobs rather than in the calibration Core-parameters group. It
         # shares the calibration var cal.cts_ref (created by _init_calibration_vars,
@@ -241,7 +237,7 @@ class _SimMixin:
             "nozzle and rounds every corner. Applies to generation, export, the "
             "simulation and the previews.\n\n"
             "Accel-limited motion timing and the below-CTS coiling wave "
-            "(Coiling wave card) are part of this laydown, so they "
+            "(Coiling wave) are part of this laydown, so they "
             "switch off with it.\n\n"
             "Off = every fiber keeps its commanded g-code path.")
         return F.row
@@ -254,7 +250,7 @@ class _SimMixin:
         F.check(
             "Sagging (fibers hang between supports)", self.sim_sag_law,
             "Let each fiber sag between the crossings that hold it up and "
-            "rest on what is already laid, by this card's law. Applies to "
+            "rest on what is already laid, by the law above. Applies to "
             "generation, export, the simulation and the previews.\n\n"
             "Off = fibers stay at their commanded height, with no sag.")
         return F.row
@@ -288,7 +284,6 @@ class _SimMixin:
         # (see _update_phys_readout) -- a computed value, so it stays text
         # rather than a tooltip
         self.sim_diam_readout = F.live(None, text="").field
-        self.sim_diam_readout.configure(foreground="#1f6b2e")
         return F.row
 
     def _sim_fusion_switch(self, parent, row=0):
@@ -324,7 +319,7 @@ class _SimMixin:
         # two fields grey out when the toggle is off (see _apply_coil_wave_mode).
         wave = ("Below the critical translation speed the jet over-supplies "
                 "fiber and buckles. Rather than draw it straight, the simulation "
-                "lays a tight sine wave so you can see at a glance where CTS was "
+                "lays a tight sine wave to show where CTS was "
                 "crossed. Amplitude and wavelength are visual settings, not a "
                 "physical model.")
         self._coil_wave_chk = F.check(
@@ -453,7 +448,7 @@ class _SimMixin:
         printhead elevation -- both the optional g-code Z bump and the printer-model
         profile standoff -- to the Printhead-sim tab's sim_standoff, so one field feeds
         the whole physics build. (machine_standoff still exists as a shared var; in the
-        physics build nothing reads it and it is no longer persisted.)"""
+        physics build nothing reads it and it is not persisted.)"""
         return self.sim_standoff
 
     def _build_sim_tab(self, nb):
@@ -478,7 +473,7 @@ class _SimMixin:
         ttk.Label(parent, justify="left", foreground="#777", wraplength=560,
                   text="Real-time adjustment lets you change voltage (v/V), "
                        "pressure (f/F), temperature (h/H) and print speed ([ ]) "
-                       "live: the jet AND the deposited fiber respond — fiber laid "
+                       "live: the jet and the deposited fiber respond — fiber laid "
                        "after a change takes the new diameter and whip, fiber "
                        "already laid keeps the look it was deposited with. Press 0 "
                        "(or the Reset params button) to return to the original "
@@ -725,8 +720,6 @@ class _SimMixin:
         # set of scaffold vars. It has no diameter widgets of its own -- its
         # Parameters table greys off the designer's entry -- but its VALUE is
         # what that page generates from, so it must follow the physics too.
-        # Without this a pressure edit moved the designer's diameter and left
-        # the G-code window generating at the old one under a greyed field.
         manual = self.__dict__.setdefault("_manual_page_diam", {})
         for v in self._phys_page_scaffolds():
             if physics or target:
@@ -741,8 +734,8 @@ class _SimMixin:
             self._place_diam_link(entry, btn, physics or target)
             try:
                 btn.configure(
-                    text=("From Material delivery →" if target
-                          else "From Physics →"),
+                    text=("From Material delivery" if target
+                          else "From Physics"),
                     command=(self._goto_delivery if target
                              else self._goto_diam_override))
             except tk.TclError:
@@ -811,12 +804,12 @@ class _SimMixin:
         if entry is None or not hasattr(self, "reveal_control"):
             return None
         btn = gui_form.mark(ttk.Button(
-            entry.master, text="From Physics →", style="Link.TButton",
+            entry.master, text="From Physics", style="Link.TButton",
             command=self._goto_diam_override), "button")
         gui_tips.Tooltip(btn, (
             "The Physics page predicts this diameter from the melt flow "
-            "and print speed. Click to open its Fiber diameter "
-            "card, where ‘Override fiber diameter’ lets you type "
+            "and print speed. Click to open Fiber diameter "
+            "in Setup, where ‘Override fiber diameter’ lets you type "
             "it here instead."))
         # Hidden until `_apply_diam_mode` runs: the scaffold grids are built
         # before the physics vars exist, the same reason the greying waits.

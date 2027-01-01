@@ -232,14 +232,14 @@ def build_mandrel_preview(*, gcode_path, diameter, target_length, angle,
     copy.
 
     ``family`` selects the emitter and ONLY the emitter -- a unit-cell tube and a
-    McColl helix are one X/A/Z program to the parser.  ``place`` /
+    [S58] helix are one X/A/Z program to the parser.  ``place`` /
     ``place_offset`` / ``rod_length`` / ``rod_start`` go to ``axial_layout`` and
     reach the generator as ``start_x``, so the preview shows the export's offset.
     ``physics`` is None or the SAME options dict ``build_preview_paths`` takes;
     given one, the surface paths go through ``mew_deposition.make_transform``
     **with the rotary frame** -- the export's own call, and the frame is the whole
     of the 4-axis part, since without it the transform silently takes its flat
-    branch.  With ``physics=None`` the output is byte-identical to before.
+    branch.  With ``physics=None`` the relay does not run.
 
     COST on the desktop, this being a Tk-thread freeze: the relay is cheap
     (1.15 s, 10-ply re-entrant tube) but turns 2 890 commanded points into 88 210
@@ -754,9 +754,8 @@ class MandrelPreviewPanel:
             return
         actor.SetVisibility(1 if self._plate_visible else 0)
         # The CAMERA STAYS PUT, in both directions, like the rod's and the
-        # dome's toggles. It used to reframe to fit the whole plate, which
-        # threw away the user's zoom on every tick (reported: toggling the
-        # box zooms out). The framing follows the design, never the plate;
+        # dome's toggles: reframing would throw away the user's zoom on every
+        # tick. The framing follows the design, never the plate;
         # only the clipping range has to grow to take the slab in.
         try:
             self.widget._fit_clipping()

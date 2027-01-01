@@ -111,8 +111,7 @@ SETTLE_PUMPS = int(40 * perf_budget.FACTOR)
 # whatever the page draws: the scaffold designer's embedded preview takes a
 # single VTK frame, which is ~10 ms on a GPU and 4.5-7.0 s through llvmpipe on a
 # GPU-less VM. At a flat 3 s the capture fired first and photographed an empty
-# preview pane still reading "updating...", which is precisely the blank-frame
-# defect these shots exist to catch -- reported as a clean page. On the desktop
+# preview pane still reading "updating...". On the desktop
 # perf_budget.FACTOR is 1.0, so this stays the 3.0 s that was measured there.
 SETTLE_MAX_S = perf_budget.seconds(3.0)
 MIN_DISTINCT_COLOURS = 12  # below this a frame is effectively blank

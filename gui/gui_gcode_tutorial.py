@@ -5,8 +5,7 @@
     the way a newcomer needs it -- the picture and the tree, sizing a
     scaffold in Parameters, grading its pores per layer, Generate, playing
     it, Simulation, keeping it, then one step on the rest of the ribbon and
-    Undo. Reported: the old tutorial toured every tool in ribbon order and
-    taught no task ("stale and not useful"). A "Do it" changes the design
+    Undo. A "Do it" changes the design
     as the user's own clicks would (Ctrl+Z takes it back); a "Show me"
     only shows, and what it opens is put back when the tour moves on.
   * **Showcase** (hidden: shown only with ``MEWRACLE_SHOWCASE=1``): builds,
@@ -56,41 +55,68 @@ class _GcodeTutorialMixin:
                          style="BarLink.TButton",
                          command=self.start_gcode_tutorial)
         tut.pack(side="right", padx=(0, 2 * gap), after=helpb)
-        add_tip(tut, "Build a first scaffold with it: size it, grade its "
-                     "pores, Generate, then check it and keep it. Do it "
-                     "does a step for you, and Ctrl+Z takes it back.")
+        add_tip(tut, "Walks through a first scaffold, from its size to a "
+                     "saved design.")
         self._gt_tutorial_btn = tut
         self._gt_showcase_btn = None
         if os.environ.get(SHOWCASE_ENV) == "1":
             show = ttk.Button(helpb.master, text="Showcase",
                               command=self.start_gcode_showcase)
             show.pack(side="right", padx=(0, gap), after=tut)
-            add_tip(show, "Build a graded, crimped patch sheet step by "
-                          "step, with every tool on this page.")
+            add_tip(show, "Builds a graded, crimped patch sheet step by "
+                          "step.")
             self._gt_showcase_btn = show
 
     # ------------------------------------------------------------------ #
     # starting, and what a step leaves behind
     # ------------------------------------------------------------------ #
+    def _gt_plate_design(self):
+        """True once the page shows a plate design, which every Do it changes.
+        Over an opened g-code file or a mandrel a new plate design is started,
+        which asks about unsaved work (False: Cancel). From Calibrate it is
+        Design's own document that counts, not the print."""
+        if getattr(self, "_cal_on", False):
+            self._nav_select("gcode")
+            self.root.update_idletasks()
+        if self._gw_is_file() or self.s_collector.get() != "plate":
+            if self.home_new("plate") is False:
+                return False
+        if self._gw_is_file():      # no default plate design to start from
+            self._gce_status("Not started: a g-code file is open. Choose "
+                             "Back to this design first.")
+            return False
+        return True
+
     def start_gcode_tutorial(self):
+        if not self._gt_plate_design():
+            return
         self._gt_undo = []
         self.start_tour(steps=self._gt_tutorial_steps(),
                         on_step=self._gt_on_step)
 
     def start_gcode_showcase(self):
+        if not self._gt_plate_design():
+            return
         self._gt_undo = []
         self.start_tour(steps=self._gt_showcase_steps(),
                         on_step=self._gt_on_step)
 
-    def _gt_on_step(self, _i):
-        """Before each step (and on Close): put back what the last Show me
-        opened."""
+    #: the step after the two about Parameters: their table is put away
+    _GT_MORE = "More scaffolds, if you want them"
+
+    def _gt_on_step(self, i):
+        """Before each step (and on Close, `i` None): put back what the last
+        Show me opened, and close the Parameters table once the guide is
+        past it."""
         for fn in reversed(getattr(self, "_gt_undo", None) or ()):
             try:
                 fn()
             except (tk.TclError, AttributeError, KeyError):
                 pass
         self._gt_undo = []
+        if i is not None and self._tour_steps[i][2] == self._GT_MORE \
+                and self._gt_params_box() is not None:
+            self._gce_params_close()
 
     def _gt_later(self, fn):
         """`fn` runs before the next step is shown."""
@@ -110,7 +136,7 @@ class _GcodeTutorialMixin:
             hit = None
             for iid in tree.get_children(parent):
                 text = str(tree.item(iid, "text")).strip()
-                if text == label or text.startswith(label + " "):
+                if text == label or text.startswith((label + " ", label + ",")):
                     hit = iid
                     break
             if hit is None:
@@ -165,8 +191,7 @@ class _GcodeTutorialMixin:
             if state["calm"] >= 3:
                 fn()
             elif state["left"] <= 0:
-                self._gce_status("The page is still regenerating; try "
-                                 "Do it again in a moment.")
+                self._gce_status("Not done: the design is still regenerating")
                 done(False)
             else:
                 self.root.after(150, poll)
@@ -294,7 +319,7 @@ class _GcodeTutorialMixin:
              "the top: small pores below, large ones above.",
              ("Do it", self._gt_do_grade)),
             (None, A(lambda: self._gt_group(self._gt_dtool("scaffold"))),
-             "More scaffolds, if you want them",
+             self._GT_MORE,
              "New scaffold adds another, beside the last one on the plate "
              "or on top of it. Stabilization scaffold "
              "prints a small dense pad first, beside the scaffold, so the "
@@ -302,17 +327,17 @@ class _GcodeTutorialMixin:
             (None, A(lambda: getattr(self, "run_btn", None)),
              "Generate",
              "Generate, bottom left, writes the g-code and the deposited "
-             "fiber. The top right then says Up to date.",
+             "fiber.",
              ("Do it", self._gt_do_generate)),
             (None, A(self._gt_jet_anchor),
              "Watch it print here",
              "The bar along the foot plays the jet over this design, "
              "carrying on from the layer the slider is on (layer 0 is the "
-             "empty collector). Space pauses, Esc goes back.",
+             "empty collector). Space pauses, Esc stops.",
              ("Show me", self._gt_show_play)),
             (None, A(lambda: self._nav_btns.get("simulation")),
              "Check it in Simulation",
-             "Simulation replays the generated print in 3-D with the jet "
+             "Simulation replays the generated print in 3D with the jet "
              "lag, sagging and fusion. Look there before you print."),
             (None, A(lambda: (getattr(self, "save_gcode_btn", None)
                               and self.save_gcode_btn.master)),
@@ -380,10 +405,10 @@ class _GcodeTutorialMixin:
         once there is a result, done(False) when it was refused or failed
         (the status line already says why).
 
-        It presses only once the page is idle: pressed while the page was
+        It presses only once the page is idle: pressed while the page is
         still rebuilding from the step before (the graded pores), the run
-        built the old text and the top right read "Changed since Generate"
-        the moment it finished."""
+        builds the old text and the top right reads "Changed since Generate"
+        the moment it finishes."""
         self._gt_close_boxes()
         left = {"n": timeout_ms // 300}
 
@@ -424,10 +449,18 @@ class _GcodeTutorialMixin:
         done(True)
 
     def _gt_show_play(self, done):
+        layers = getattr(self, "_view_hi", -1) + 1
         if getattr(self, "_jet", None) is None:
             self._jet_toggle()
-        self._gt_later(lambda: self._jet_stop()
-                       if getattr(self, "_jet", None) is not None else None)
+
+        def back():
+            # a stop leaves the picture at the layer the jet had reached: show
+            # the whole design again
+            if getattr(self, "_jet", None) is not None:
+                self._jet_stop()
+            if layers > 0:
+                self._view_set_layer(layers)
+        self._gt_later(back)
         self.root.after(400, lambda: done(getattr(self, "_jet", None)
                                           is not None))
 
@@ -578,7 +611,7 @@ class _GcodeTutorialMixin:
         for k, pct in enumerate(self._SC_RAMP, start=1):
             def one(k=k, pct=pct):
                 if self._gt_select("Scaffold 1", "Layer %d" % k) is None:
-                    self._gce_status("Layer %d is not in the tree." % k)
+                    self._gce_status("Layer %d is not in the tree" % k)
                     return False
                 self._gce_tool_change("speed_set")
                 fs = getattr(self, "_gce_fs", None)
@@ -729,7 +762,7 @@ class _GcodeTutorialMixin:
         def first():
             ext = self._sc_extent()
             if ext is None:
-                self._gce_status("There is no scaffold to frame yet.")
+                self._gce_status("No scaffold to frame")
                 return False
             held["ext"] = ext
             base = self._gt_rows("Base") or self._gt_rows("Stabil")

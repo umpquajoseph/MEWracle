@@ -43,7 +43,7 @@ def _five_axis(spin="C", tilt="A"):
     The generator again, not a fixture: a change to how a five-axis move is
     spelled has to fail here rather than pass against a stale sample. The words
     are given to the JOINTS, and both spellings are exercised below -- A/C, and
-    Terranova's own U/V -- because a guard that hardcoded a letter would pass
+    [S66]'s own U/V -- because a guard that hardcoded a letter would pass
     one and corrupt the other."""
     import numpy as np
     import machine_model

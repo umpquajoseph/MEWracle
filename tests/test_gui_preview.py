@@ -271,8 +271,8 @@ def worker_decimation_cap():
 
 def worker_decimation_preserves_corners():
     """Feature-preserving thin: a saw-tooth with sharp apexes and long straight
-    legs -- every apex must survive (the old blind stride rounded them off),
-    while the collinear legs thin. This is the core of the linear-pattern fix."""
+    legs -- every apex must survive (a blind stride rounds them off),
+    while the collinear legs thin."""
     legs, per_leg = 30, 400
     chunks, apexes, y = [], [], 0.0
     for i in range(legs):
@@ -355,7 +355,8 @@ def worker_decimation_per_layer_fidelity():
     of `full` and the chordal metric is index-aligned."""
     from mew_physics import MEWModel, Nozzle
     model = MEWModel(nozzle=Nozzle(), working_distance=4.5)
-    spec = _spec(width=30.0, height=30.0, stepover=0.5, layers=10,
+    # 0.25 mm apart: 927k points, over the 800k ceiling (0.5 mm is only 476k)
+    spec = _spec(width=30.0, height=30.0, stepover=0.25, layers=10,
                  fiber_diameter=0.01137, link_loops="auto",
                  linear_pattern=[[-0.2, 0.2], [0.0, -0.6], [0.2, 0.2],
                                  [0.4, -0.6], [0.6, 0.2]],
@@ -383,8 +384,8 @@ def worker_decimation_per_layer_fidelity():
 
 
 def worker_no_density_cap():
-    """The density caps were removed by request: a very dense spec that the old
-    pre-flight guard would have refused now builds full-resolution, undecimated."""
+    """There is no density cap: a very dense spec builds full-resolution,
+    undecimated."""
     dense = _spec(stepover=0.05, layers=12, arc_segments=32)
     paths, meta = gui_preview.build_preview_paths(dense, _gpath("dense"))
     assert paths, "dense spec produced no geometry"
@@ -428,8 +429,10 @@ def _wait_built(i, secs=10.0):
 
 def app_build():
     import tkinter as tk
+    import gui_fonts
     import mewracle_gui
     root = tk.Tk()
+    gui_fonts.init_fonts(root)
     app = mewracle_gui.ModernApp(root)
     root.update()
     app._nav_select("scaffold")
@@ -459,10 +462,9 @@ def _best_of_two(measure, reset, budget, what):
     number must NOT be widened -- perf_budget.py chose a scale factor over a
     looser budget for this reason.
 
-    What one sample cannot do is tell a regression from a busy machine, and during
-    an agent session the machine is never idle: with the other 85 suites running
-    alongside these two read 3.89 s against 3.0 s and 3.70 s against 3.5 s, and on
-    the same commit minutes later with nothing else running, 2.39 s and 2.27 s. A
+    What one sample cannot do is tell a regression from a busy machine: with the
+    other suites running alongside, these two read 3.89 s against 3.0 s and
+    3.70 s against 3.5 s, and 2.39 s and 2.27 s with nothing else running. A
     load spike does not survive a second sample; a regression does.
 
     `reset` must restore the state `measure` starts from, so the retry times the
@@ -539,7 +541,7 @@ def app_sag_toggle():
     dt = _best_of_two(_once, _reset, perf_budget.seconds(3.5),
                       "sag+physics rebuild")
     assert st["meta"]["sag"] is True, "sag not applied"
-    assert "sag ·" in st["status"], f"status missing sag marker: {st['status']}"
+    assert "approximate sag" in st["status"], f"status missing sag marker: {st['status']}"
     app_sag_toggle.dt = dt
     app.pv_show_sag.set(False)
     assert _wait_built(0, 15.0)
@@ -708,8 +710,8 @@ def app_orbit_under_cursor():
 
 def app_render_travel_invalidates_result():
     """Flipping the travel-render toggle must DISCARD a cached STL/.depo so an
-    export cannot save a mesh that no longer matches the checkbox (the reported
-    bug: box off, exported STL still has travels). A bulk preset load
+    export cannot save a mesh that does not match the checkbox (box off, STL
+    still has travels). A bulk preset load
     (`_loading_preset`) is exempt, and the g-code pointer is kept either way
     (it is a convert-time choice, not a g-code one).
 
@@ -754,18 +756,19 @@ def app_render_travel_invalidates_result():
 
 
 def _no_machine_frame(app):
-    """Clear the Setup page's start and end blocks for a case about the
-    Design's own output options, and return what puts them back. The default
-    start block is a header every Design export carries, which would make
-    the byte-copy checks below test the header instead of the option; the
-    header has its own path (`mew_gcode.apply_output_options`)."""
-    was = (app.machine_gcode_start.get(), app.machine_gcode_end.get())
+    """Clear Setup's header, footer and layer markers, which every Design export
+    carries, for a case about the Design's own output options. Returns what puts
+    them back."""
+    was = (app.machine_gcode_start.get(), app.machine_gcode_end.get(),
+           app.machine_layer_markers.get())
     app.machine_gcode_start.set("")
     app.machine_gcode_end.set("")
+    app.machine_layer_markers.set(False)
 
     def restore():
         app.machine_gcode_start.set(was[0])
         app.machine_gcode_end.set(was[1])
+        app.machine_layer_markers.set(was[2])
     return restore
 
 
@@ -1179,7 +1182,7 @@ def app_start_xy_keeps_camera():
                                [cam.GetParallelScale()]])
 
     before = view()
-    step = 2.0 * st["diag"]             # well past the old half-diagonal rule
+    step = 2.0 * st["diag"]             # well past half a diagonal
     old_x, old_y = v["start_x"].get(), v["start_y"].get()
     try:
         for name, val in (("start_x", float(old_x) + step),
@@ -1203,9 +1206,9 @@ def app_redundant_frames():
     that changes no pixel must not queue one, and one frame must render the
     window once. Comparator: VTK's own StartEvent count on the window and a
     count of the panel's `_render_soon`. Controls: a real offset change and a
-    different highlight DO queue a frame. RED against the old code: the zero
-    pose and the empty/identical highlight each queued one, and a `_render`
-    rendered twice (the image filter re-rendered the window)."""
+    different highlight DO queue a frame. RED: a zero pose or an
+    empty/identical highlight queuing one, or a `_render` rendering twice (the
+    image filter re-rendering the window)."""
     app = _M["app"]
     panel = app._pv_panel
     assert _wait_built(0, 15.0)

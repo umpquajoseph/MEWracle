@@ -284,7 +284,7 @@ def _slide_summary(specimens, unit):
         return ""
     if len(seen) == 1:
         return seen[0] + unit
-    return "%s – %s%s" % (seen[0], seen[-1], unit)
+    return "%s to %s%s" % (seen[0], seen[-1], unit)
 
 
 def tile_offsets(n, w, h):
@@ -511,6 +511,24 @@ class CardBox:
             self.key = key
             self.available = True
             self.columnconfigure(0, weight=1)
+            self.info_dot = None
+            self.body = ttk.Frame(self)
+            self.body.grid(row=1, column=0, sticky="ew")
+            self.body.columnconfigure(0, weight=1)
+            # The title bar already names the card: a line restating it is only
+            # for the cards the Settings window lists closed.
+            if key not in CardBox.LENT:
+                summary = None
+            if key in ("instructions", "settings", "fit"):
+                info = None
+            if summary is None and not info:
+                return
+            if summary is None:
+                # beside the first row, not on an empty row above it
+                self.info_dot = gui_tips.info_dot(self, info)
+                self.info_dot.place(relx=1.0, x=-6, y=8, anchor="ne")
+                self.info_dot.lift()
+                return
             head = ttk.Frame(self)
             head.grid(row=0, column=0, sticky="ew", pady=(0, 2))
             head.columnconfigure(0, weight=1)
@@ -519,13 +537,9 @@ class CardBox:
                 gui_form.mark(ttk.Label(head, textvariable=summary,
                                         style="Hint.TLabel"), "live").grid(
                     row=0, column=0, sticky="w")
-            self.info_dot = None
             if info:
                 self.info_dot = gui_tips.info_dot(head, info)
                 self.info_dot.grid(row=0, column=1, sticky="e")
-            self.body = ttk.Frame(self)
-            self.body.grid(row=1, column=0, sticky="ew")
-            self.body.columnconfigure(0, weight=1)
 
         def grid(self, *a, **k):
             if a or k:
@@ -591,11 +605,9 @@ class CardBox:
     def _fit_wraps(self, card):
         """Cap every wrapping label in `card` to the width the card has.
 
-        The forms were written for the old page and wrap at fixed widths
-        (430 to 660 px). In the G-code window's box the card can be ~400 px
-        wide, and a line such as the lag plate's "Conditions" ran off the
-        right edge, cut mid-word. Each label keeps its own wrap as the
-        ceiling, so a wide window looks as it did.
+        The forms wrap at fixed widths (430 to 660 px), and in the G-code
+        window's box the card can be ~400 px wide, so a longer line would run
+        off the right edge. Each label keeps its own wrap as the ceiling.
 
         Capped by the ROOM the window gives the box, never by the card's own
         width: the box is as wide as its content asks (up to the room), so a
@@ -764,12 +776,6 @@ class _GcodeCalibrateMixin:
             return super()._nav_select("gcode")
         if page_id == "gcode":
             self._cal_leave()
-        try:
-            if self.status.get() == self._CAL_GUIDE:
-                # Design says its own line on arrival (_gce_say_arrival)
-                self.status.set("")
-        except (tk.TclError, AttributeError):
-            pass
         return super()._nav_select(page_id)
 
     def _nav_tab(self):
@@ -857,8 +863,8 @@ class _GcodeCalibrateMixin:
         pick = ribbon_group(lead, "Calibrate")
         t["type"] = tool(
             pick, "add", "cell", "Type\n" + self._cal_type_short(),
-            "What you are calibrating. Each type is one number the physics "
-            "model needs, with its own test print, measurements and result.",
+            "The number to measure. Until you apply a result, the app uses "
+            "the default values.",
             menu=self._cal_type_menu)
         # one width for every type, so the ribbon does not shift when the
         # type changes; measured in the font, so the longest name fits at
@@ -879,7 +885,7 @@ class _GcodeCalibrateMixin:
         mod = ribbon_group(lead, "Modify")
         t["parameters"] = tool(
             mod, "change", "params", "Parameters",
-            "The test print's own settings, for the type you picked.",
+            "The test print's settings.",
             command=lambda: self._gce_panel_open("parameters"))
         bench = ribbon_group(lead, "Measure")
         t["instructions"] = tool(
@@ -888,8 +894,7 @@ class _GcodeCalibrateMixin:
             command=lambda: self._gce_panel_open("instructions"))
         t["measurements"] = tool(
             bench, "change", "measure", "Measurements",
-            "What you carry back from the bench. Type your readings, then "
-            "press Check or Compute to see the result. Nothing is written "
+            "Type in what you measured and see the result. Nothing changes "
             "until you press Apply.",
             command=lambda: self._gce_panel_open("measurements"))
         t["apply"] = tool(
@@ -911,6 +916,11 @@ class _GcodeCalibrateMixin:
     def _cal_type_short(self):
         proc = self._cal_proc()
         return proc.tab if proc is not None else ""
+
+    def _gce_panel_about(self, key):
+        """A calibration panel's title bar names the type it is for."""
+        return self._cal_type_short() if self._cal_on and key != "colour" \
+            else super()._gce_panel_about(key)
 
     def _cal_type_menu(self):
         m = tk.Menu(self._cal_tools["type"], tearoff=0)
@@ -953,8 +963,13 @@ class _GcodeCalibrateMixin:
         if getattr(self, "_cal_applied_count", 0) != before:
             return
         why = getattr(self, "_fit_last_refusal", "") or (
-            "Press Compute in Measurements and check the result.")
-        self.status.set("Nothing was applied. " + why)
+            "nothing has been computed")
+        # the panel says what to do about it; this says only the state
+        why = why.split(". ")[0].rstrip(".")
+        if why.startswith(("Type ", "Enter ")):
+            why = "no reading entered"
+        self._cal_refused_on = self._cal_type()
+        self.status.set("Not applied: " + why)
 
     def _gce_panel_parameters(self, body):
         self._cal_boxes.show("settings", body)
@@ -995,8 +1010,14 @@ class _GcodeCalibrateMixin:
         tools = getattr(self, "_cal_tools", None)
         if tools is None:
             return
+        if getattr(self, "_cal_refused_on", key) != key:
+            # another type's refusal says nothing about this one
+            self._cal_refused_on = key
+            if self.status.get().startswith("Not applied: "):
+                self.status.set("Ready")
         fit_only = key in self._CAL_FIT_ONLY
-        tools["type"]._text.configure(text="Type\n" + self._cal_type_short())
+        # through the tool, not its label, so a squeezed ribbon refits the name
+        tools["type"].configure(text="Type\n" + self._cal_type_short())
         none = "Fusion has no test print: you measure your own scaffold."
         shows = self._cal_shared_cards(key)
         base_on = shows is None or "stabilization_base" in shows
@@ -1071,11 +1092,8 @@ class _GcodeCalibrateMixin:
         self._cal_sync_doc()
         self._cal_nav_refresh()
         self._sw_on_panel_mapped()
-        self.status.set(self._CAL_GUIDE)
         # The first visit of a session opens Instructions, so the page shows
-        # its procedure, not only a picture and twenty tools. Reported by a
-        # blind tester: no "start here"; the status line was the only
-        # guidance. Later visits keep whatever the user left open.
+        # its procedure. Later visits keep whatever the user left open.
         if not getattr(self, "_cal_shown_once", False):
             self._cal_shown_once = True
             try:
@@ -1086,16 +1104,6 @@ class _GcodeCalibrateMixin:
     def _cal_open_instructions(self):
         if self._cal_on and getattr(self, "_gce_panel_key", None) is None:
             self._gce_panel_open("instructions")
-
-    #: the line Calibrate opens on. Leaving Calibrate for any page takes it
-    #: down again if nothing has replaced it: reported, other pages still
-    #: said "Calibrate is optional…" after the user had moved on
-    _CAL_GUIDE = (
-        "Calibrate is optional: until you apply your own measurement, the "
-        "app uses the lab's measured values on the Physics page. "
-        "Instructions lists the steps for this Type: Generate and print "
-        "it, measure it, type what you measured under Measurements, then "
-        "press Apply.")
 
     def _cal_leave(self):
         if not self._cal_on:
@@ -1115,9 +1123,6 @@ class _GcodeCalibrateMixin:
         self._cal_take_later = None
         if pending is not None:
             super()._gce_take_design(*pending)
-        # Calibrate's lines (its intro, "type what you measure under
-        # Measurements") are not Design's
-        self._gce_say_arrival()
 
     def _cal_ribbon(self, on):
         rib = self._gce_ribbon
@@ -1405,7 +1410,7 @@ class _GcodeCalibrateMixin:
 
     def _cal_bare_parse(self, m, rendered=False):
         """`m`'s parse form with no machine frame: the print and your edits,
-        no start or end block and no automatic script. The text `rendered`
+        no header or footer and no automatic script. The text `rendered`
         returns the `Rendered`."""
         opts, m.options = m.options, self._gce_engine().OutputOptions()
         try:
@@ -1420,7 +1425,7 @@ class _GcodeCalibrateMixin:
         edits: it is then the engine's bytes."""
         lay = self._cal_lay
         # the slide's own lines only: Save frames each slide with the
-        # machine's start and end blocks and scripts (`_sw_user_gcode`), so
+        # machine's header and footer and scripts (`_sw_user_gcode`), so
         # the layout's frame must not ride along as well
         r = self._cal_bare_parse(m, rendered=True)
         last = len(lay.slides) - 1
@@ -1467,7 +1472,7 @@ class _GcodeCalibrateMixin:
             with open(path, "w", newline="") as fh:
                 fh.write(text)
         except OSError as exc:
-            self.status.set(f"Could not prepare the g-code: {exc}")
+            self.status.set(f"Could not make the g-code: {exc}")
             return None
         return path
 
@@ -1612,9 +1617,9 @@ class _GcodeCalibrateMixin:
             super()._gce_set_link_label()
             return
         lay = self._cal_lay
-        label = "● Calibration print: " + self._cal_type_short()
+        label = "Calibration print: " + self._cal_type_short()
         if lay is not None and len(lay.slides) > 1:
-            label += " · %d slides" % len(lay.slides)
+            label += ", %d slides" % len(lay.slides)
         self.gce_link_var.set(label)
         self._gce_relink_btn.pack_forget()
 
@@ -1651,10 +1656,10 @@ class _GcodeCalibrateMixin:
             return super()._gce_c_label()
         rod = self._sw_tube_geometry()
         if rod is not None:
-            return ("Collector · mandrel", "Ø %g" % round(2 * rod["radius"], 3))
+            return ("Collector: mandrel", "Ø %g" % round(2 * rod["radius"], 3))
         plate = getattr(self, "_sw_plate", None)
         if isinstance(plate, tuple) and len(plate) == 4:
-            return ("Collector · slide", "%g×%g" % (round(plate[2], 3),
+            return ("Collector: slide", "%g×%g" % (round(plate[2], 3),
                                                    round(plate[3], 3)))
         return ("Collector", "")
 
@@ -1701,7 +1706,7 @@ class _GcodeCalibrateMixin:
                     first = min(info[i]["first"] for i in mine)
                     last = max(info[i]["last"] for i in mine)
                     s = lay.slides[k]
-                    lab = s["label"] + (" · " + s["summary"]
+                    lab = s["label"] + (", " + s["summary"]
                                         if s["summary"] else "")
                     info[sid] = dict(kind="slide", key=(k,), first=first,
                                      last=last, label=s["label"].lower(),
@@ -1938,6 +1943,12 @@ class _GcodeCalibrateMixin:
                                      physics=physics, lift=0.5 * diam,
                                      lay_travels=True)
         return {"build": build}
+
+    def _gce_pv_print(self):
+        """Each calibration type's print is its own, apart from Design's."""
+        if self._cal_stash is None:
+            return super()._gce_pv_print()
+        return "calibration " + str(self._cal_key)
 
     def _gce_pv_apply(self, paths, meta, err):
         super()._gce_pv_apply(paths, meta, err)

@@ -1,5 +1,5 @@
 """`mew_tube.solve_tube_for_pore` -- the inverse direction, against an independent
-enumeration of McColl's own equations.
+enumeration of [S58]'s own equations.
 
 THE COMPARATOR IS NOT THE SOLVER. Every ranking claim below is checked against
 `_enumerate` / `_ladder` in this file, which walk the same search space over

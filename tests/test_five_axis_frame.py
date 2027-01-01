@@ -39,13 +39,11 @@ CONTROLS, so that a green run is evidence:
   curvature at all.
   `test_CTL_a_developable_frame_is_not_refused` is the other direction on the
   developability gate: a cone must pass the same check a dome is stopped by,
-  so "it raises" is not just "it always raises". Since five-axis slice 19 the
-  SAG solvers no longer use that gate --
-  `test_a_dome_is_solved_off_the_pole_and_refused_on_it` is theirs, and it
-  carries both directions inside itself on one frame, because a dome is now
-  solvable off its pole and refused only on it.
-  `test_CTL_the_pole_station_probes_the_division_that_failed` re-runs the
-  pre-fix `x'/rho` at the pole and requires it to be nan, so the pole cases
+  so "it raises" is not just "it always raises". The SAG solvers do not use
+  that gate: `test_a_dome_is_solved_off_the_pole_and_refused_on_it` is theirs,
+  and it asks each of them on the pole and off it.
+  `test_CTL_the_pole_station_probes_the_division_that_failed` runs a bare
+  `x'/rho` at the pole and requires it to be nan, so the pole cases
   cannot be passing on a frame that never divides by zero.
 
 Self-running, no pytest: prints PASS/FAIL per case, exits non-zero on any fail.
@@ -295,13 +293,10 @@ def test_the_normal_is_unit_perpendicular_and_agrees_with_to_world():
     profile: if `normal` and `to_world` disagreed about which way the meridian
     runs, no amount of internal consistency inside either one would hide it.
 
-    NOTE the invariant this deliberately does NOT assert. The first draft
-    required a convex surface to move a point AWAY FROM THE AXIS as h grows,
-    and the torus failed it -- correctly. On the inner half of a torus the
-    outward normal points toward the axis, and the frame reports k2 < 0 there,
-    which is the anisotropy the spec wants a torus for in the first place
-    (section 2.1, consequence 2). The defect was the assertion, not the code.
-    Outwardness is anchored below on the sphere instead, where it is
+    NOTE the invariant this deliberately does NOT assert: that a convex surface
+    moves a point AWAY FROM THE AXIS as h grows. On the inner half of a torus
+    the outward normal points toward the axis, and the frame reports k2 < 0
+    there. Outwardness is anchored below on the sphere instead, where it is
     unambiguous.
     """
     worst_unit = worst_dot = worst_off = 0.0
@@ -335,7 +330,7 @@ def test_outward_is_anchored_on_the_sphere_where_it_is_unambiguous():
 
     The one shape where outwardness has a reference-free meaning, and the two
     that matter: a dome is the simplest v1 collector and a bowl is the concave
-    case put back in v1 so the model can be compared against Terranova.
+    case.
     """
     got = {}
     for label, convex in (("dome", True), ("bowl", False)):
@@ -369,18 +364,14 @@ def test_the_offset_surface_flattens_as_the_wall_grows():
 # --------------------------------------------------------------------------- #
 # the pole -- where the meridian meets the axis
 #
-# ADDED 2026-09-08 after `alpha` found this suite could not have caught the
-# defect it was written for. Every station above is strictly inside a patch
-# (`[1.0, 5.0, 12.0]`), and the one call that reaches the frame's own midpoint,
-# `principal_curvatures`, is fed a span whose midpoint is 5.0. Nothing
-# evaluated at u = 0, so nothing divided by rho = 0, and a dome apex returned
-# `k2 = nan`, `normal = (1, nan, nan)` and `to_world = (35.01, nan, nan)` --
-# at the one point a dome print naturally starts.
+# Every station above is strictly inside a patch (`[1.0, 5.0, 12.0]`), so
+# nothing there divides by rho = 0. A dome apex is the one point a dome print
+# naturally starts at.
 #
 # The finite-difference probe above cannot be the comparator here: it computes
 # `dx / r0` itself, so it divides by the same zero. The comparator is the LIMIT
-# taken from the ordinary division path a nanometre off the pole, which is a
-# different code path and was already correct to all 16 digits.
+# taken from the ordinary division path a nanometre off the pole, a different
+# code path.
 # --------------------------------------------------------------------------- #
 def test_a_dome_pole_is_umbilic_and_finite():
     """k1 == k2 at the pole, and it equals the limit approached from beside it."""
@@ -449,9 +440,8 @@ def test_the_pole_places_and_orients_a_point():
 def test_a_cone_apex_is_refused_not_answered():
     """A sphere's pole is umbilic; a cone's apex has no tangent plane at all.
 
-    This is the distinction `alpha` asked for rather than papered over: a fix
-    that returned k1 unconditionally would invent a curvature for a cone apex,
-    where none exists.
+    A `principal_curvatures` that returned k1 unconditionally would invent a
+    curvature for a cone apex, where none exists.
     """
     apex = mew_frame.RevolutionFrame(
         mew_frame.LineProfile(0.0, half_angle=0.3), u0=1.0, u1=9.0)
@@ -494,22 +484,18 @@ def test_the_pole_survives_being_one_element_of_an_array():
 def _flat_solver_calls(frame, u0=0.0):
     """One tiny L-shaped path handed to each solver IN ITS OWN CURRENCY.
 
-    BIRCH'S CURRENCY RULE (R1-2, `723c0b9`) is why this is not one array for
-    all three. `frame` says what a path's three columns mean, and a
+    `frame` says what a path's three columns mean, and a
     NON-DEVELOPABLE collector -- a dome, a bowl, a torus -- reaches the two
     chart-measuring solvers as WORLD xyz in the collector's own frame, not as
     chart `(u, v, h)`. `gcode_to_fibers.apply_sag_approx` is where the real
-    pipeline converts (`gcode_to_fibers.py:5060-5069`), and
+    pipeline converts, and
     `gui_surface.build_surface_preview` does the same for the preview, so a
     fixture that hands them chart columns is testing a call the program never
-    makes.
+    makes: both solvers raise `ChartShearExcess` on it, off the pole as readily
+    as on it.
 
-    That is exactly what this helper did until 2026-09-14: `723c0b9` moved the
-    dome fixtures to world and missed this one, so both solvers raised
-    `ChartShearExcess` -- OFF the pole as readily as on it, which is the tell
-    that it was never a pole problem. The exact solver keeps chart currency;
-    `apply_sag_approx`'s conversion is deliberately at that seam so it does
-    (`gcode_to_fibers.py:5057`)."""
+    The exact solver keeps chart currency: `apply_sag_approx` converts at its own
+    seam."""
     p = [np.array([[u0, 0.0, 0.0], [u0 + 1.0, 0.0, 0.0],
                    [u0 + 1.0, 1.0, 0.0]])]
     if getattr(frame, "developable", True):
@@ -526,40 +512,21 @@ def _flat_solver_calls(frame, u0=0.0):
 
 
 def test_a_dome_is_solved_off_the_pole_and_refused_on_it():
-    """The five-axis slice 19 contract for the two solvers that still measure
-    through the CHART, and slice 2's supersession of it for the one that no
-    longer does.
+    """All three solvers take a dome, pole included.
 
-    Until 2026-09-09 all three solvers called `require_developable` and a dome
-    was refused everywhere. That was the right refusal for the wrong reason:
-    since slice 8 every LENGTH goes through `mew_frame.metric` per point and is
-    exact in any chart, so the only raw chart distance left was `_SegIndex`'s
-    binning -- and slice 7 measured the frame's own chart inside that index's
-    12.5% band by a factor of 8 everywhere except near the axis of revolution.
-    So the refusal became a DISC and the surface solvable outside it, for all
-    three solvers, until `20260911-132550-arbitrary-collector-surfaces` slice 2
-    (2026-09-11): `gcode_to_fibers._SegIndex` stopped binning a doubly-curved
-    collector's contacts by the chart at all (`_footprint_frame`, WORLD
-    footprint instead) and `rest_heights` measures the exact WORLD distance
-    to each candidate (`_world_aug_array`), so `apply_sag` -- "the exact sag
-    solver" below -- has no chart accuracy question left to gate and skips
-    `require_chart` entirely rather than widen its band
-    (`gcode_to_fibers.apply_sag`, the `_footprint_frame(frame) is None` guard).
-    `sag_approx.drape_sag` and `preview_sag.drape_sag` still measure in the
-    global chart and are untouched -- that is slice 3's, not this one's.
+    `gcode_to_fibers._SegIndex` does not bin a doubly-curved collector's
+    contacts by the chart (`_footprint_frame`, a WORLD footprint instead) and
+    `rest_heights` measures the exact WORLD distance to each candidate
+    (`_world_aug_array`), so `apply_sag` has no chart accuracy question to gate
+    and skips `require_chart`. `sag_approx.drape_sag` and
+    `preview_sag.drape_sag` measure in the global chart and are handed world
+    coordinates.
 
-    Both directions are asserted here, on ONE frame, because either alone is
-    passable by a mistake: a solver that accepts everything passes the first
-    half, and one that still refuses every dome passes the second.
+    Off the pole and on it are both asked, on ONE frame.
     """
     dome = mew_frame.RevolutionFrame(mew_frame.ArcProfile(35.0), u0=0.0, u1=10.0)
-    # ALL THREE accept a dome now, pole included, each in its own currency.
-    # Until 2026-09-14 this asserted that the approximate and preview solvers
-    # still refused the pole. That expectation was never measuring the pole:
-    # the fixture handed those two CHART columns after `723c0b9` moved them to
-    # world (see `_flat_solver_calls`), so they refused u = 5 mm just as
-    # readily -- a currency error reading as a pole gate. In world currency
-    # there is no global-chart singularity left for them to hit.
+    # ALL THREE accept a dome, pole included, each in its own currency: in
+    # world currency there is no global-chart singularity to hit.
     refused_off, refused_on = [], []
     # OFF the pole: 5 mm along the meridian, an ordinary place to print.
     for label, call in _flat_solver_calls(dome, u0=5.0):
@@ -634,12 +601,9 @@ def test_mount_axial_is_the_end_of_the_span_nearest_the_mount():
     """`mount_axial` -- where the collector's BOTTOM EDGE sits along its own
     axis, and therefore where `machine_model.collector_origin` stands the part.
 
-    IT HAD NO GUARD UNTIL 2026-09-10, and that was found by an injection rather
-    than by reading: swapping its `min` for a `max` left both
-    `test_machine_model` and `test_five_axis_gcode` green, because both use the
-    number on BOTH sides of their comparisons, where it cancels. A quantity that
-    decides where a part is drawn and cancels out of every check is not
-    measured by them.
+    `test_machine_model` and `test_five_axis_gcode` cannot see it: both use the
+    number on BOTH sides of their comparisons, where it cancels, so swapping its
+    `min` for a `max` leaves them green.
 
     The comparator is the profile itself, sampled independently here, and the
     direction is asked SHAPE BY SHAPE rather than by re-running the rule: a

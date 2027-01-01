@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """test_scenario_grid.py -- one table of scenarios, one list of shared rules.
 
-WHY THIS EXISTS. Editing a feature used to mean editing the suites that each
-re-built one corner of the same pipeline. Here the pipeline is walked once per
+WHY THIS EXISTS. The pipeline is walked once per
 ROW (a collector mode crossed with a step) through the real modern shell and
 the real worker, and every RULE is applied to every row it covers. A new bug or
 feature is one added row or one added rule, not a new suite.
@@ -42,7 +41,7 @@ Two more need no window (0.02 s and 0.1 s):
   sim_fits_round       the Simulation's quality fit keeps a 30-layer, 10 um
                        scaffold at 6 sides or more on 4 GB free, and its
                        hardest thinning keeps every crossing's rise. RED
-                       controls (in memory, 2026-12-01): a 400 B triangle cost
+                       controls: a 400 B triangle cost
                        -> "draws 3-sided"; thinning without the kept highs and
                        lows -> "no point drawn near the crossing".
   one_droop_law        a 0.1 mm bridge at 10 um droops the paper's c * span^2
@@ -105,7 +104,7 @@ red under at least one of them:
   C8 gcode_player.main raises on launch
                                     -> player_opens on all three modes
 
-  C9-C13 (in memory, 2026-10-31) the colour panel raising; the page text
+  C9-C13 the colour panel raising; the page text
      differing from the Save seam; a `;` in the text; a speed edit that moves
      an X word; a feed landing outside the chosen layer -> each one its own
      page_* check, and all three green on the clean tree.
@@ -655,15 +654,13 @@ def page_round_trip(sh):
     """An untouched page saves what it shows. Its moves are the Save seam's,
     line for line, and its comments go exactly when Strip comments is on.
 
-    The header is compared as the page renders it, not against the seam. Since
-    ad163cc9 turned Strip comments off by default, a saved file keeps its
-    header. The page fills that header from its own design
+    The header is compared as the page renders it, not against the seam. The page
+    fills its header from its own design
     (`_machine_gcode_context(use_gce=True)`). The seam
     (`_gcode_for_display_export`) fills it from the legacy designer's
     variables, which this grid shrinks to 6 mm / 2 layers while the page's
-    print is 20 mm / 5 layers. While comments were stripped by default, both
-    headers were thrown away and the two texts matched byte for byte. Now the
-    seam's header would describe a print the page never made."""
+    print is 20 mm / 5 layers, so the seam's header describes a print the page
+    never made."""
     bad = _page_ready(sh)
     if bad:
         return bad
@@ -747,7 +744,7 @@ def page_speed_edit(sh):
 
 #: the 30-layer, 0.25 mm, 10 um design's sagged points as the Simulation
 #: thins them: at the standard tolerance, then at 0.25 and 0.5 of a diameter
-#: (measured on its export, 2026-12-01)
+#: (measured on its export)
 SIM_FINE_POINTS = {0.1: 1_668_167, 0.25: 1_181_002, 0.5: 792_256}
 SIM_FREE = 4 * 2**30
 
@@ -755,8 +752,8 @@ SIM_FREE = 4 * 2**30
 def sim_fits_round(_sh):
     """The Simulation draws a fine-fibre scaffold as round fibres, crests kept.
 
-    Reported 2026-12-01: a 30-layer, 0.25 mm, 10 um scaffold opened 3-sided,
-    or as lines, on a machine with about 4 GB free. With that design's point
+    A 30-layer, 0.25 mm, 10 um scaffold must not open 3-sided or as lines on a
+    machine with about 4 GB free. With that design's point
     counts and a 4 GB budget (the one memory rule's on a 16 GB computer is
     3.9 GB), the quality fit must keep at least 6 sides. Then a
     fibre cresting at a crossing every 0.25 mm, thinned at the hardest
@@ -822,17 +819,16 @@ RISE_SLACK = 0.15
 def page_crossings_rise(sh):
     """Every crossing a fine fibre makes rises over the fibre below it.
 
-    Reported 2026-12-01: on a 10 um, 0.25 mm scaffold the G-code page's
-    preview drew some crossings flat, and the stack looked like spaghetti.
-    The drape's raster cell is sized by the whole extent, the travel from the
-    machine zero included, so it came out three diameters wide and a crossing
-    peak (two diameters) fell between its samples. Fusion predicts a rise of
+    The drape's raster cell must stay finer than a crossing peak (two
+    diameters) on a 10 um, 0.25 mm scaffold: a cell sized by the whole extent,
+    the travel from the machine zero included, comes out three diameters wide
+    and the peak falls between its samples. Fusion predicts a rise of
     (1 - fusion overlap) diameters; every interior crossing of layers 1 and up,
     as DRAWN (the highest point within 20 um of it), must reach that less
     RISE_SLACK.
 
-    RED ON main AT 8ab87d2a, on purpose: the worst crossing of this design
-    rises 0.29 diameters there (median 0.55 to 0.61, expected 0.65). The
+    RED on purpose while the drape falls short: the worst crossing of this
+    design rises 0.29 diameters (median 0.55 to 0.61, expected 0.65). The
     fix belongs to the drape (`engine/preview_sag.py`); do not loosen this
     to pass.
 
@@ -922,9 +918,9 @@ def page_crossings_rise(sh):
 def page_save_is_a_read(sh):
     """Saving the page's design as a preset changes nothing on the page.
 
-    Reported 2026-12-01: saving a 30-layer design rebuilt its preview from
-    the same g-code, and the new picture was worse (the rebuild is thinned
-    by the memory free at that moment, with the old picture still held).
+    A save that rebuilt the preview from the same g-code would draw a worse
+    picture (the rebuild is thinned by the memory free at that moment, with the
+    old picture still held).
     Presses the Presets panel's own "Save current as new…" and then, with no
     wait, finds nothing scheduled: no regenerate, no redraw, no picture
     marked stale, the same text and every persisted value as before."""
@@ -1051,11 +1047,10 @@ def _droop_verdict(app):
 def one_droop_law(sh):
     """Every path droops a bridging fibre by one law, paper Eq 7.
 
-    Until 2026-12-02 a path that installed no law fell back to the old
-    0.01 * span^2 / d (2.9x deeper at 10 um) while the export drooped by the
-    calibration's c * span^2. c now lives only in `engine/droop_law.py`.
+    c lives only in `engine/droop_law.py`; a path that installs no law must not
+    fall back to 0.01 * span^2 / d (2.9x deeper at 10 um).
 
-    RED control, every run: the old law is patched in as the solver's
+    RED control, every run: that law is patched in as the solver's
     built-in `sag_depth`, and the check must then fail."""
     import gcode_to_fibers as gtf
     bad = _droop_verdict(sh.app)

@@ -635,8 +635,7 @@ class MathStrip(tk.Frame):
     `ModuleGrid._bodies`, a plain `ttk.Frame` -- so the surface an open card's
     law actually sits on is the PAGE background (`#232527` dark / `#f6f7f9`
     light), not the tile colour the card has while it is closed. A tinted band
-    was tried first and read as a patch of the wrong colour behind the equation,
-    which is the report this default answers. Check with
+    reads as a patch of the wrong colour behind the equation. Check with
     `ttk.Style().lookup("TFrame", "background")` before changing it; a Canvas has
     no transparency, so this has to be named explicitly and cannot be inherited.
 

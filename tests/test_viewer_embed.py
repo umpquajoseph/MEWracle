@@ -308,12 +308,12 @@ def fullscreen_chrome_slider_drag():
 
 def fullscreen_transport_bar():
     """The players' fullscreen timeline (ViewerChrome.transport): a bottom bar
-    OVER THE 3D AREA (outside the sidebar -- the strict regression here, since
-    the press handler used to bail out right of the sidebar) whose track press
+    OVER THE 3D AREA (outside the sidebar, where the press handler must not bail
+    out) whose track press
     jumps/scrubs via on_set, whose play/pause card fires on_play, and whose
-    knob + time text follow value_fn on refresh_labels. It replaced the
-    GUI-side topmost Tk strip, which DWM never composited over the fullscreen
-    window while it held the foreground (Bug B, HANDOFF_VIEWER_FULLSCREEN)."""
+    knob + time text follow value_fn on refresh_labels. It is drawn by the player:
+    a GUI-side topmost Tk strip is never composited by DWM over a fullscreen
+    window that holds the foreground."""
     try:
         import vtk
         import gui_viewer_shell as shell
@@ -494,10 +494,9 @@ def player_embed_stream_and_fps():
 
 
 def player_static_default():
-    """U2a/U2e: `--static` opens the player paused on the FINISHED scaffold (t ==
-    total, not playing) with the printhead + jet HIDDEN (travels default ON since
-    2026-07-21). The sidebar labels must read "Show printhead/jet" (NOT the stale
-    "Hide ...", the backwards-toggle bug) and "Hide travels", grouped under
+    """`--static` opens the player paused on the FINISHED scaffold (t ==
+    total, not playing) with the printhead + jet HIDDEN (travels ON). The sidebar
+    labels must read "Show printhead/jet" and "Hide travels", grouped under
     Playback / Scaffold / Simulation. Scrubbing reveals the printhead + jet, so
     those labels FLIP to "Hide ..." (travels stay shown)."""
     c = Child([sys.executable, os.path.join(HERE, "viewers", "gcode_player.py"),
@@ -548,7 +547,7 @@ def player_static_default():
 
 
 def player_view_snap_top():
-    """The unified sim viewer carries a "View" section with a "Snap top-down"
+    """The unified sim viewer carries a "View" section with a "Top view"
     camera preset (the micrograph viewer's snap, ported after the viewers merged).
     The button must appear in the hello, and pressing it must render a fresh frame
     (it reorients the camera locally -- no parent round-trip like deviation)."""
@@ -559,7 +558,7 @@ def player_view_snap_top():
         sections = {x.get("section") for x in hello["controls"]}
         assert "View" in sections, sections
         snap_id = next((x.get("id") for x in hello["controls"]
-                        if x.get("label") == "Snap top-down"), None)
+                        if x.get("label") == "Top view"), None)
         assert snap_id is not None, [x.get("label") for x in hello["controls"]]
         c.send(t="resize", w=640, h=480)
         c.expect("frame")
@@ -654,8 +653,8 @@ def player_plate_shown_by_default():
     sibling (<stem>_plate.stl), the player shows it by DEFAULT, and the sidebar
     COLLECTOR toggle reads "Hide collector" from the FIRST hello (the plate is
     revealed before the buttons are built, so there is no one-frame "Show
-    collector" flicker). The button was renamed from "plate" on 2026-09-02 when
-    it took on the mandrel rod as well -- one collector control, either mode."""
+    collector" flicker). One collector control covers the plate and the mandrel
+    rod."""
     d = tempfile.mkdtemp(prefix="mew_plate_")
     gc = os.path.join(d, "p.gcode")
     st = os.path.join(d, "p.stl")
@@ -776,8 +775,8 @@ def deviation_in_scene():
         c.send(t="btn", id=dev_id)
         req = c.expect("request", timeout=6.0)
         assert req.get("action") == "deviation", req
-        # a persistent "Computing deviation" HUD shows while it waits (bug3a: the
-        # per-tick readout used to overwrite it in 16 ms so there was no status)
+        # a persistent "Computing deviation" HUD shows while it waits: the
+        # per-tick readout must not overwrite it
         seen_hud, keep_h = False, {}
         end = time.time() + 4
         while time.time() < end and not seen_hud:
@@ -808,9 +807,8 @@ def deviation_in_scene():
 def deviation_failure_stays_on_the_hud():
     """When the GUI pushes a FAILED deviation back (empty sidecar + error), the
     reason has to stay on the HUD -- the rail's status line -- until the next
-    attempt. It was written once with hud.SetInput and the next readout refresh
-    overwrote it, so a refused analysis looked like the button did nothing
-    (reported: "I tried to toggle deviation, nothing happened").
+    attempt. Overwritten by the next readout refresh, a refused analysis would
+    look like the button did nothing.
 
     Comparator: the last HUD and readout status the child publishes AFTER a scrub
     has forced fresh readout refreshes. RED against the one-shot SetInput: the
@@ -859,10 +857,10 @@ def deviation_failure_stays_on_the_hud():
 def deviation_reveal_tracks_clock():
     """The deviation view rides the SAME progressive reveal as the plain deposition:
     with 'Show deviation' on, scrubbing the clock SHRINKS the revealed (deviation-
-    coloured) cell count and deviation STAYS on -- it is now a colour scheme on the
-    deposition mesh, not a separate whole-scaffold actor that parked the clock.
-    Pre-feature, turning deviation on set t=total and any play/scrub CLEARED it, so
-    this test FAILS against the old behaviour (dev_on drops, dev_cells never shrinks)."""
+    coloured) cell count and deviation STAYS on -- it is a colour scheme on the
+    deposition mesh, not a separate whole-scaffold actor. RED: deviation parking
+    the clock at t=total, or any play/scrub clearing it (dev_on drops, dev_cells
+    never shrinks)."""
     import mew_analysis
     depo = os.path.splitext(STL)[0] + ".depo.npz"
     side = os.path.join(_TMP, "dev_reveal.npz")
@@ -964,8 +962,7 @@ def micrograph_in_scene():
 def machine_off_turns_printhead_off():
     """The printhead is part of the machine: Machine off turns the Printhead
     switch off too, so ONE click then shows the head alone (and draws it), and
-    Machine on turns it back on. The switch used to stay on while the head was
-    hidden, so the head alone took two clicks (reported 2026-10-04)."""
+    Machine on turns it back on."""
     import tempfile
     from test_machine_live import _machine_json
     c = Child([sys.executable, os.path.join(HERE, "viewers", "gcode_player.py"), GCODE,
@@ -1412,7 +1409,7 @@ def _mk_chrome(width, height, labels=None, hud_lines=3, footer_lines=7):
     hud.SetInput("\n".join(f"line {i}" for i in range(hud_lines)))
     ch.set_hud(hud, max_lines=hud_lines)
     ch.section("View")
-    for lbl in (labels or ["Snap top-down", "Hide view cube", "Hide build plate",
+    for lbl in (labels or ["Top view", "Hide view cube", "Hide build plate",
                            "Hide printhead", "Show deviation",
                            "Physics-deposited scaffold"]):
         ch.button(lambda l=lbl: l, lambda: None)
@@ -1504,7 +1501,7 @@ def _fs_rail_host(viewer_embed_mod, w=1400, h=900):
              lambda: st.__setitem__("jet", not st["jet"]),
              toggle=("Jet", lambda: st["jet"]))
     c.section("View")
-    c.button(lambda: "Snap top-down", press("snap"))
+    c.button(lambda: "Top view", press("snap"))
     c.button(lambda: "+", lambda: st.__setitem__("v", st["v"] + 0.5),
              role="knob:voltage:+")
     c.button(lambda: "-", lambda: st.__setitem__("v", st["v"] - 0.5),
@@ -1531,7 +1528,7 @@ def fullscreen_rail_parity():
     (viewer_sidebar_spec.rail_tabs), on/off controls are switches, the
     transport roles leave the sidebar for the bottom bar, the readout is a
     table whose knob rows carry -/+ steppers, and every one of those answers a
-    click. RED against the old builder, which drew every control -- Slower,
+    click. RED against a builder that draws every control -- Slower,
     Faster and Restart included -- as one labelled card per row with no tabs."""
     if not _can_render():
         print("      (skipped: no offscreen VTK)")
@@ -1550,7 +1547,7 @@ def _fs_rail_checks(viewer_embed_mod):
         assert role_label not in labels, \
             f"{role_label!r} drawn as a sidebar button: {labels}"
     want = list(spec.rail_tabs(host.chrome.controls, True))
-    assert want == ["Scene", "Simulation", "View"], want
+    assert want == ["Scene", "Analysis", "View"], want
     assert list(getattr(fs, "_segs", {})) == want, \
         f"fullscreen tabs {list(getattr(fs, '_segs', {}))} != rail {want}"
 
@@ -1563,13 +1560,13 @@ def _fs_rail_checks(viewer_embed_mod):
         return next(h for h in fs._hits if entry_pred(h[4]))
 
     # a tab click shows that tab's items and hides the rest
-    sx, sy, sw, sh, _e = hit_of(lambda e: e[0] is fs._segs["Simulation"]["text"])
+    sx, sy, sw, sh, _e = hit_of(lambda e: e[0] is fs._segs["Analysis"]["text"])
     click(sx + sw / 2, sy + sh / 2)
-    assert fs._tab == "Simulation", fs._tab
-    jet = fs._items["Simulation"][0]
+    assert fs._tab == "Analysis", fs._tab
+    jet = fs._items["Analysis"][0]
     assert jet["kind"] == "toggle" and jet["name"].GetVisibility(), jet["kind"]
     assert not fs._items["Scene"][0]["name"].GetVisibility(), \
-        "a hidden tab's switch is still drawn"
+        "a hidden tab's check box is still drawn"
     # a switch row toggles its control and the switch repaints lit
     jx, jy, jw, jh, _e = hit_of(lambda e: e is jet["entry"])
     click(jx + 5, jy + jh / 2)
@@ -1663,7 +1660,7 @@ def stream_makes_no_layout_calls():
     frozen under it for the whole 4 s timeout, with the clock running beneath.
 
     Comparator: gui_curtain's own `_changes_layout`, on the same execution trace
-    `watch` installs. RED, observed: with _sync_state_tag's bare tag.grid() and
+    `watch` installs. RED, observed: with a state tag's bare tag.grid() and
     _set_readout's unconditional tkraise restored, this fails at 120 calls."""
     try:
         import tkinter as tk
@@ -1716,7 +1713,7 @@ def panel_through_real_session():
         allow-list dropped the "readout" stream)
       * the switches start at the scene's truth and a click moves them (the
         same allow-list dropped "states")
-      * Play flips the Paused/Playing chip at once and it stays flipped
+      * Play flips to Pause at once and stays flipped
 
     RED, observed: with EmbedSession._poll restored to its allow-list
     ("hello", "labels", "values", "hud", "state", "native_fs", "request") this
@@ -1772,13 +1769,13 @@ def panel_through_real_session():
 
         panel.launch([sys.executable, os.path.join(HERE, "viewers", "gcode_player.py"),
                       GCODE, "--render", "tube:6", "--static"])
-        time_key = ("Print", "Time")
-        filled = pump(lambda: panel._readout_vals.get(time_key) is not None
-                      and panel._readout_vals[time_key].get()
+        pos_key = ("Print", "Position")
+        filled = pump(lambda: panel._readout_vals.get(pos_key) is not None
+                      and panel._readout_vals[pos_key].get()
                       != gui_embed._EMPTY_VALUE, 90.0)
         assert filled, "readout never filled"
         layout("open")
-        assert panel._state_tag.cget("text") == "Paused"
+        assert panel._tbtn["play"].cget("text") == "Play"
         by_name = {c["toggle"]: panel._toggles[c["id"]]
                    for c in panel._hello["controls"]
                    if c.get("toggle") and c["id"] in panel._toggles}
@@ -1790,15 +1787,15 @@ def panel_through_real_session():
 
         panel._tbtn["play"].invoke()
         root.update()
-        assert panel._state_tag.cget("text") == "Playing", "chip lagged Play"
+        assert panel._tbtn["play"].cget("text") == "Pause", "button lagged Play"
         flips = set()
-        pump(lambda: flips.add(panel._state_tag.cget("text")) and False, 1.5)
-        assert flips == {"Playing"}, f"chip flicked back: {flips}"
+        pump(lambda: flips.add(panel._tbtn["play"].cget("text")) and False, 1.5)
+        assert flips == {"Pause"}, f"button flicked back: {flips}"
 
         panel.stop()
         pump(lambda: False, 0.5)
         layout("closed")
-        assert panel._readout_vals[time_key].get() == gui_embed._EMPTY_VALUE
+        assert panel._readout_vals[pos_key].get() == gui_embed._EMPTY_VALUE
     finally:
         if panel is not None and panel.session is not None:
             panel.stop(quiet=True)
@@ -1866,9 +1863,9 @@ def projection_switch_through_real_session():
         pump(lambda: False, 0.5)
         panel.launch([sys.executable, os.path.join(HERE, "viewers", "gcode_player.py"),
                       GCODE, "--render", "tube:6", "--static"])
-        time_key = ("Print", "Time")
-        assert pump(lambda: panel._readout_vals.get(time_key) is not None
-                    and panel._readout_vals[time_key].get()
+        pos_key = ("Print", "Position")
+        assert pump(lambda: panel._readout_vals.get(pos_key) is not None
+                    and panel._readout_vals[pos_key].get()
                     != gui_embed._EMPTY_VALUE, 90.0), "readout never filled"
 
         by_name = {c["toggle"]: panel._toggles[c["id"]]
@@ -1939,7 +1936,7 @@ def main():
               player_embed_stream_and_fps)
         check("static default: paused at t_end + jet toggle",
               player_static_default)
-        check("view section: 'Snap top-down' present + renders on press",
+        check("view section: 'Top view' present + renders on press",
               player_view_snap_top)
         check("view cube: toggle ships honest in hello + flips both ways",
               player_view_cube_toggle)

@@ -26,7 +26,7 @@ The five laws
    form exists (JetCal 2026, doi:10.1007/s00170-026-17659-9). See `critical_speed`.
 4. Jet lag -- the landing point trails the nozzle by lag_distance = H*tan(theta):
        theta(eps) = theta_cts + arctan(A (1 - eps^-b)),   eps = v/CTS >= 1
-   A and b are Hrynevich 2020 Eq.4's own coefficients with the gap divided out, so
+   A and b are [S3] Eq.4's own coefficients with the gap divided out, so
    nothing is fitted on our side. See `lag_angle` and the Calibration lag_* block
    for the per-rig amplitude k and the gap scaling.
 5. Cone-jet profile -- the cone is the thick TOP of the jet, r(s) =
@@ -35,8 +35,8 @@ The five laws
 
 Units: length mm | speed mm/s | pressure Pa | viscosity Pa.s | temperature degC
 | voltage kV | flow mm^3/s | angles returned in degrees. Sources, with DOIs and
-the full ledger: sources.txt -- [S1] Ashour & Xu 2022, [S2] Xie et al. 2023, [S3]
-Hrynevich et al. 2020, the lag anchor for magnitude and shape and the ray rule.
+the full ledger: sources.txt -- [S1], [S2], [S3]
+[S3], the lag anchor for magnitude and shape and the ray rule.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ class Material:
     #                                    run temperature so viscosity_ref IS eta there and
     #                                    the Ea fit is orthogonal to the magnitude anchor.
     activation_energy: float = 31.3e3  # J/mol -- MEASURED neat-PCL flow activation energy
-    #                                    (Kelly et al. 2013, Eur. Polym. J. 49(2):464-470,
+    #                                    ([S23], Eur. Polym. J. 49(2):464-470,
     #                                    DOI 10.1016/j.eurpolymj.2012.11.021, [S23]; neat
     #                                    PCL, 80-120 degC, parallel-plate rheometry with
     #                                    time-temperature superposition); the LOW
@@ -131,7 +131,7 @@ class Calibration:
     # The default 7.5 is from the [D1] MEWron run (5 kV, 100 degC, straight at BOTH
     # 4.0 and 4.5 mm gaps -- hence cts_gap_exp = 0). It is an UPPER BOUND: the onset
     # below was never probed. It is also NOT externally corroborated -- published PCL
-    # CTS is strongly condition-specific (Ashour & Xu 1.3 mm/s at a different
+    # CTS is strongly condition-specific ([S1] 1.3 mm/s at a different
     # operating point) -- and DRIFTS per session with melt degradation and ambient T.
     cts_ref: float = 7.5               # measured CTS, mm/s, at the reference conditions below
     cts_voltage_ref: float = 5.0       # kV  -- reference conditions of that measurement
@@ -144,7 +144,7 @@ class Calibration:
     cts_flow_exp: float = 0.0          # FIT ME (0): landing speed is electrostatic, flow sets DIAMETER not CTS -- the 4Q/pi d_CTS^2 identity bounds c in [0,1]
     cts_visc_ref: float | None = None  # Pa.s, eta at the reference run (set when fitting temperature)
     cts_visc_exp: float = 0.0          # FIT ME (0): T enters only weakly via eta & Q -- the model's known weak link (no quantified CTS-vs-T law)
-    # -- jet-lag angle vs v/CTS -- Hrynevich 2020 Eq.4 with the GAP factored   #
+    # -- jet-lag angle vs v/CTS -- [S3] Eq.4 with the GAP factored   #
     #    out (search tags: LAG-POWER-FORM, LAG-REANCHOR-HRYNEVICH) ----------- #
     # theta is the CHORD angle of the nozzle->touchdown lag (lag_distance =
     # H*tan(theta)), zero at CTS and rising as a POWER LAW toward a finite ceiling:
@@ -152,7 +152,7 @@ class Calibration:
     #     theta(eps) = theta_cts + arctan( A * (1 - eps^-b) ),   A = tan(ceiling)
     #     lag        = H * tan(theta)  =  H * A * (1 - eps^-b)   when theta_cts = 0
     #
-    # A and b are NOT fitted here: they are Hrynevich et al. 2020's own Eq.4 --
+    # A and b are NOT fitted here: they are [S3]'s own Eq.4 --
     # L_stable = 10.02*(1 - SR^-0.304) mm, n=7, adjusted R^2 = 0.9811, measured over
     # SR 1.125-17 AT GAP 3.5 mm -- with the gap divided out, A = 10.02/3.5 = 2.8629,
     # so the only per-rig lag input is CTS.
@@ -170,48 +170,45 @@ class Calibration:
     # applied as A = tan(48.94 deg) = 1.148, silently reinstating the old cap.
 
     # theta_cts is PINNED to 0, not fitted: the lag->0 boundary at CTS that the data
-    # demands and that Hrynevich's own algorithm uses. It sits below his lowest
+    # demands and that [S3]'s own algorithm uses. It sits below the lowest
     # measured speed (1.125*CTS), so it is UNIDENTIFIABLE, not measured as zero. A
     # floor must not move the CEILING, and does not: the amplitude is
     # (A - tan(theta_cts)), composed in lag space (see lag_angle,
-    # test_lag_floor_does_not_move_the_ceiling). Ashour & Xu's ~4 deg is the jet's
+    # test_lag_floor_does_not_move_the_ceiling). [S1]'s ~4 deg is the jet's
     # local TANGENT angle, a different quantity from our net CHORD angle. Reset
     # theta_cts = arctan(lag_CTS/H) once a rig sweep resolves a CTS lag above the
     # ~0.16 mm near-CTS noise.
 
     # GAP-SCALING IS FIRST-ORDER: lag ~ H^1 with theta(v/CTS) gap-INDEPENDENT. A
-    # 3-way digitization of Hrynevich Fig.3E found the dimensionless SHAPE
+    # digitization of [S3] Fig.3E found the dimensionless SHAPE
     # gap-invariant with a UNIFORM ~8-10% magnitude excess above H-proportional, and
     # the two literature levers disagree about the SIGN of any gap exponent
-    # (Hrynevich's own two gaps imply n = 1.339, Hrynevich-vs-Neuhaus n = 0.81-0.91,
-    # a joint fit against Neuhaus Fig 3C lands NEAR 1). QUOTE "NEAR 1", NEVER A THIRD
+    # ([S3]'s own two gaps imply n = 1.339, [S3] against [S73] n = 0.81-0.91,
+    # a joint fit against [S73] Fig 3C lands NEAR 1). QUOTE "NEAR 1", NEVER A THIRD
     # DECIMAL -- four points off a published figure cannot separate 0.99 from 1.00.
     # So no gap term is added. The default working_distance is 4.0 mm, so against a
     # 4.5 mm print the lag runs ~11% low until H is set (a flat scale; CTS is
     # unchanged, the gap->CTS hook being off). See MANDREL_LAG_DERIVATION.md,
     # sources.txt [S3], and test_lag_distance_matches_hrynevich_full_range.
-    lag_angle_cts_deg: float = 0.0     # lag CHORD-angle floor at CTS, deg; PINNED to 0 (the boundary lag->0 at CTS), NOT fitted -- see comment above. was 0.84/3.3/4.0
+    lag_angle_cts_deg: float = 0.0     # lag CHORD-angle floor at CTS, deg; PINNED to 0 (the boundary lag->0 at CTS), NOT fitted -- see comment above
     # A -- Eq.4's gap-normalised amplitude, dimensionless, and THE ONE LAG
     # CONSTANT A RIG IS EXPECTED TO MOVE. `lag = H * A * (1 - eps^-b)`, so A is
     # the saturation value of lag/H and tan(theta_ceiling) is the same number.
     #
-    # STORED AS A, NOT AS AN ANGLE. It was `lag_ceiling_angle_deg = 70.745620335`,
-    # whose tangent is A -- a lossy round trip: that angle tangents to
-    # 2.8628571428152698 against the published 10.02/3.5 = 2.8628571428571425, and
-    # the digits had to be carried to nine decimals to keep even that. Here the
-    # ratio IS the field, exactly as Hrynevich publishes it.
+    # STORED AS A, NOT AS AN ANGLE: tan(theta_ceiling) is a lossy round trip. The
+    # ratio IS the field, exactly as [S3] publishes it.
     #
     # THERE IS NO SEPARATE PER-RIG MULTIPLIER. A per-rig scale k multiplying this
     # whole law would be the same single degree of freedom written twice, and
     # fitting both to one dataset is meaningless. Fitting the amplitude means
     # fitting THIS. The default is Hrynevich's own
     # value: a PRIOR, not a validated transfer, because the only cross-rig test of
-    # the flat law is Neuhaus 2025's mandrel jet-lag ellipse, where these constants
-    # land on her circumferential radius and miss her axial one by a rig factor no
+    # the flat law is [S73]'s mandrel jet-lag ellipse, where these constants
+    # land on its circumferential radius and miss its axial one by a rig factor no
     # published lever supplies -- the FORM transfers and the AMPLITUDE does not
     # (MANDREL_LAG_DERIVATION.md 11.1 and 12.9).
-    lag_amplitude: float = 10.02 / 3.5   # A, dimensionless = 2.8628571428571425. Hrynevich 2020 Eq.4's own amplitude with the gap divided out. Re-fit it from a rig's own circles (mew_circle_fit) or mandrel (mew_lag_fit); b is PINNED while you do
-    lag_saturation_exp: float = 0.304  # b, the power-law exponent of the approach to that ceiling. Hrynevich Eq.4's own exponent, unchanged
+    lag_amplitude: float = 10.02 / 3.5   # A, dimensionless = 2.8628571428571425. [S3] Eq.4's own amplitude with the gap divided out. Re-fit it from a rig's own circles (mew_circle_fit) or mandrel (mew_lag_fit); b is PINNED while you do
+    lag_saturation_exp: float = 0.304  # b, the power-law exponent of the approach to that ceiling. [S3] Eq.4's own exponent, unchanged
     # The gap A was FITTED AT, mm. A RECORD, not a law input: nothing reads it and
     # the lag is unchanged by it. It exists because a fitted A has no meaning
     # without it -- the law carries the gap as H^1 and the two literature levers
@@ -219,7 +216,7 @@ class Calibration:
     # disagreement AT that gap and establishes nothing about any other. Without
     # this field a profile silently applies its A at any --standoff, an invisible
     # extrapolation. 3.5 is where the shipped A is a DEFINITION rather than a
-    # measurement (A and b were fitted to Hrynevich's curve there). Distinct from
+    # measurement (A and b were fitted to [S3]'s curve there). Distinct from
     # the working distance (`sim_standoff`), which is the gap of the print about to
     # run; this is a property of the CALIBRATION. `mew_circle_fit` writes it.
     lag_amplitude_gap: float = 3.5    # mm
@@ -237,7 +234,7 @@ class Calibration:
         `lag_amplitude` directly."""
         return math.degrees(math.atan(self.lag_amplitude))
     stable_window: float = 2.2         # upper edge of the usable window, in units of CTS
-    #   = the top of Ashour & Xu 2022's IMAGED range -- a usability bound, NOT a
+    #   = the top of [S1]'s IMAGED range -- a usability bound, NOT a
     #   measured fiber-breakup boundary. Labels the regime only; never changes
     #   geometry. Widen once a breakup/quality-vs-SR sweep exists.
     # -- electrostatic field (mew_field seam) ------------------------------- #
@@ -257,27 +254,25 @@ class Calibration:
     # -- below-CTS coiling: the fluid-mechanical sewing machine -------------- #
     # Active only when v < CTS (Regime.COILING). The jet delivers fiber length at
     # rate ~CTS while the collector takes up only v, so the surplus CTS/v cannot lay
-    # straight and buckles into meanders -> loops -> coils (Chiu-Webster & Lister
-    # 2006; Morris et al. 2008; Brun et al. 2015). The deposited centreline is
+    # straight and buckles into meanders -> loops -> coils ([S12]; [S28];
+    # [S27]). The deposited centreline is
     # reshaped to absorb that excess while CONSERVING arc length, so the buckling is
     # grounded rather than cosmetic. The ONE new scale is the coil radius R; the
     # clock follows from the geometric identity CTS = R*Omega_c. R does NOT transfer
     # from gravitational rope-coiling theory -- the MEW jet is electrohydrodynamically
     # drawn, not gravity-driven -- so it is a MEASURED anchor, FIT ME like cts_ref.
-    coil_radius_ref: float = 0.07      # R, mm = half the 139 um peak-to-peak (139 +/- 17 um, wavelength 366 +/- 39 um) Hochleitner et al. 2018 (Acta Biomater. 72:110-120, [S31]) measured at 68% CTS -- on the PCLAC ELASTOMER, not neat PCL. FIT ME
+    coil_radius_ref: float = 0.07      # R, mm = half the 139 um peak-to-peak (139 +/- 17 um, wavelength 366 +/- 39 um) [S31] (Acta Biomater. 72:110-120, [S31]) measured at 68% CTS -- on the PCLAC ELASTOMER, not neat PCL. FIT ME
     coil_freq_eps_exp: float = 0.0     # FIT ME: f_coil ~ (v/CTS)^exp (0 = constant clock)
     # -- bridge sag: a REDUCED-ORDER, RIG-CALIBRATED droop for suspended spans (OPT-IN) ---
-    # Replaced gcode_to_fibers' geometric heuristic (depth = 0.01*span^2/d, whose 1/d
-    # made THIN fibers sag more), which is retired: since 2026-12-02 the solver's
-    # built-in law IS this law at its defaults (`engine/droop_law.py` holds c and the
-    # exponent for both). The framing is settled -- do NOT re-muddle it:
+    # The solver's built-in law IS this law at its defaults (`engine/droop_law.py`
+    # holds c and the exponent for both). The framing is settled:
     #   (A) CONTACT GEOMETRY (rest-on-top stacking, crossover heights) is exact,
     #       resolution-independent and PREDICTIVE, and this droop law does not touch it.
     #   (B) the SUSPENDED-SPAN DROOP depth (this law) is a reduced-order, rig-calibrated
     #       renderer, NOT a validated first-principles mechanism.
-    # The real droop mechanism is VISCO-ELASTIC ([S41] Nguyen, Kim & Jeong 2019) and
-    # electrostatically coupled to the collector -- both out of scope. The
-    # static-tension MAGNITUDE claim is RETRACTED; the magnitude stays a calibration.
+    # The real droop mechanism is VISCO-ELASTIC ([S41]) and
+    # electrostatically coupled to the collector -- both out of scope. No
+    # static-tension MAGNITUDE is claimed; the magnitude is a calibration.
 
     #     depth = sag_coeff * mult * span^sag_span_exp
     #             * (d / sag_diam_ref)^sag_diam_exp          # = 1 at the default exp 0
@@ -293,7 +288,7 @@ class Calibration:
     sag_span_exp: float = _SAG_SPAN_EXP  # 2.0 (engine/droop_law.py). viscous-catenary EXPONENT: developed sag (>> d) is stretching-dominated -> span^2 ([S44]/[S45]; shape [S32]/[S33]; visco-elastic regime [S41]). span^4 is only the sub-d bending transient. Grounds the exponent, not the magnitude
     sag_diam_exp: float = 0.0          # DEFAULT 0: assert no diameter dependence (unknown -> 0). Unidentifiable on uniform prints, observable only on mixed-d; the sign is regime-dependent and UNMEASURED, with the physics estimate near -1..0. FIT ME (SAG_EXPONENT_EXPERIMENT.md); +2/-2 stay selectable
     sag_diam_ref: float = 0.01171      # mm, anchor diameter = the calibration preset's fiber. Pivot for the diameter hook (d/d_ref)^q ONLY; genuinely INERT at the default sag_diam_exp=0 (folded into sag_coeff). Also used by the dormant creep law below
-    sag_thermal_visc_exp: float = 0.0  # fittable HOOK, default OFF (assert no T-dependence). Nguyen: T dominates, sign <0 (hotter sags more); magnitude unvalidated -> FIT ME
+    sag_thermal_visc_exp: float = 0.0  # fittable HOOK, default OFF (assert no T-dependence). [S41]: T dominates, sign <0 (hotter sags more); magnitude unvalidated -> FIT ME
     sag_temp_ref: float | None = None  # degC, temperature at the sag anchor run (None -> Material.temperature_ref)
     # -- bridge sag, VISCOUS-CREEP mode (DORMANT future-work; default OFF; not GUI-exposed) -
     # The grounded reconciliation with [S41]: a just-laid fiber creeps visco-elastically
@@ -339,13 +334,13 @@ class Calibration:
     # fusion_overlap = 0 installs NOTHING -> the geometric stack, byte-identical.
 
     # A cooling-time hook on phi was TRIED AND REVERTED: layer DURATION is the wrong
-    # proxy for Lamb's variable, which is exposure UNDER THE PRINT HEAD. Our own
+    # proxy for [S36]'s variable, which is exposure UNDER THE PRINT HEAD. Our own
     # fusion-showing scaffold (the 30x30mm 0.5mm-pitch grid @600mm/min) sits in the
-    # same long-layer-time regime as Lamb's anchor yet fuses fully, and the hook drove
+    # same long-layer-time regime as [S36]'s anchor yet fuses fully, and the hook drove
     # phi_eff -> ~0 against the print. A correctly-scoped cooling model would track
     # dwell AWAY from the head and needs a rig deposition-delay sweep.
-    fusion_overlap: float = 0.35       # phi: per-junction centre sink as a fraction of d; 0 = no fusion (geometric). An EYEBALL fit to our own prints on an UNHEATED bed -- collector temperature is a fixed boundary condition on this rig, not a model variable, which is why there is no collector-temp term. It is ~4x Lamb 2024's unheated 0.92x N*d point (at his 26 degC), which is a different scaffold on a different rig and which Lamb says cannot be directly extrapolated. Do NOT carry phi to a heated collector or another rig; FIT ME to a height-vs-N sweep
-    fusion_diam_exp: float = 0.0       # delta ~ d^(1+exp); 0 = the sink scales with d ALONE, i.e. phi is a pure fraction of d (diameter-INDEPENDENT height compaction). Lamb 2024 supports 0 for HEIGHT but measures it as a TEMPERATURE response on a heated collector, which we do not hold -- so extending it to our unheated baseline is an assumption, not a measurement. (Lamb's "+5um -> +70%" is bond STRENGTH, a mechanical metric this geometric model does not represent; do not use it to justify >0 here.)
+    fusion_overlap: float = 0.35       # phi: per-junction centre sink as a fraction of d; 0 = no fusion (geometric). An EYEBALL fit to our own prints on an UNHEATED bed -- collector temperature is a fixed boundary condition on this rig, not a model variable, which is why there is no collector-temp term. It is ~4x [S36]'s unheated 0.92x N*d point (at his 26 degC), which is a different scaffold on a different rig and which [S36] says cannot be directly extrapolated. Do NOT carry phi to a heated collector or another rig; FIT ME to a height-vs-N sweep
+    fusion_diam_exp: float = 0.0       # delta ~ d^(1+exp); 0 = the sink scales with d ALONE, i.e. phi is a pure fraction of d (diameter-INDEPENDENT height compaction). [S36] supports 0 for HEIGHT but measures it as a TEMPERATURE response on a heated collector, which we do not hold -- so extending it to our unheated baseline is an assumption, not a measurement. ([S36]'s "+5um -> +70%" is bond STRENGTH, a mechanical metric this geometric model does not represent; do not use it to justify >0 here.)
     fusion_diam_ref: float = 0.01171   # mm, anchor diameter (the calibration preset's fiber); inert while fusion_diam_exp == 0
     fusion_thermal_visc_exp: float = 0.0  # FIT ME: phi ~ (eta(T)/eta(T_ref))^exp (0 = no temp effect; <0 = hotter/less-viscous fuses more). NOTE: this is the MELT/nozzle temperature (via melt viscosity), NOT the COLLECTOR temperature -- the MEWron's unheated bed holds collector temp fixed, so it is out of scope by hardware
     fusion_temp_ref: float | None = None  # degC at the fusion anchor run (None -> Material.temperature_ref)
@@ -378,7 +373,7 @@ class Calibration:
     # widest where it is slowest and necks smoothly to the fiber. The one shape
     # unknown is how fast the jet accelerates, i.e. HOW TALL the cone is. A fixed
     # exponent makes that height collapse as the base/fiber ratio rho grows, so a
-    # value fit to Ashour's rho ~ 5.4 leaves a stubby nub on a 40:1 rig. Instead the
+    # value fit to [S1]'s rho ~ 5.4 leaves a stubby nub on a 40:1 rig. Instead the
     # cone KNEE (where the jet has necked to half the base width, v = 4*v_exit) is
     # pinned to a fixed fraction of the drop and the exponent is DERIVED per jet from
     # rho (_cone_exp), so the cone is the same height fraction on any rig --
@@ -387,21 +382,21 @@ class Calibration:
     # STILL RENDER-ONLY: at dropfrac 0/1 the profile is pinned to v_exit / v_land
     # whatever this knob is, so touchdown, fiber diameter, CTS, lag and the .depo are
     # invariant BY CONSTRUCTION; the only consumer is gcode_player's jet-tube radius.
-    # NOT MODELLED, though real and visible in Ashour's Fig.2A: the cone base widens
+    # NOT MODELLED, though real and visible in [S1]'s Fig.2A: the cone base widens
     # with translation speed, and a below-1.6xCTS necking bulge near touchdown that a
     # monotonic profile cannot produce. dropfrac follows the electric POTENTIAL along
     # the jet (mew_field), so the cone is field-coupled.
-    # Provenance: Taylor 1964 and Yarin et al. 2001 give the static 49.3 deg cone
-    # against the slenderer ~33.5 deg active one this profile reproduces; Mieszczanek
-    # et al. 2021, Adv. Mater. 33:2100519 finds cone size has no closed-form predictor.
+    # Provenance: [S17] and [S18] give the static 49.3 deg cone
+    # against the slenderer ~33.5 deg active one this profile reproduces; [S19]
+    # finds cone size has no closed-form predictor.
     cone_knee_frac: float = 0.12        # cone half-base height as a fraction of the gap.
-    #                                     A cross-rig VISUAL compromise: Ashour's own
+    #                                     A cross-rig VISUAL compromise: [S1]'s own
     #                                     low-ratio rig reads ~0.20 by eye off a
     #                                     published figure (n=1, one operating point),
     #                                     but 0.20 on a high-ratio rig draws a horn that
     #                                     dwarfs the jet. Re-tune for a rig-specific cone.
 
-    # -- mandrel placement deviation (mew_mandrel, Neuhaus 2025 Eqs 1-5) ----- #
+    # -- mandrel placement deviation (mew_mandrel, [S73] Eqs 1-5) ----- #
     # On a CYLINDER the jet lands off the programmed path and keeps deflecting until
     # the suspended and deposited fiber are collinear again viewed along the surface
     # normal. It has no flat-collector analogue and does nothing on a flat print.
@@ -422,20 +417,20 @@ class Calibration:
     #   (`mew_lag_fit.mandrel_calibration`); without it the amplitude is
     #   `lag_amplitude` (A), as before. A FLAT lay never reads any of this: a
     #   mandrel calibration must not move a flat print.
-    #   `mew_mandrel.deviation_from_calibration` (the standalone Neuhaus evaluator,
+    #   `mew_mandrel.deviation_from_calibration` (the standalone [S73] evaluator,
     #   tests only) reads them as ABSOLUTE radii, which is what makes it a faithful
     #   port of Eqs 1-5. Its Fig 3 starting values live there.
     # So: supply the pair you MEASURED at your calibration speed and gap, and get the
     # amplitude from A = (measured R_ax) / (H * (1 - eps^-b)) at that speed and gap --
     # the micrograph inversion of MANDREL_LAG_DERIVATION.md I.1-2c, which `mew_lag_fit`
-    # performs. It reports A on the same scale as Hrynevich's 2.8629, so a mandrel fit
+    # performs. It reports A on the same scale as [S3]'s 2.8629, so a mandrel fit
     # and a circle fit are directly comparable numbers.
     mandrel_lag_axial: float | None = None    # R_ax, mm, MEASURED at the calibration condition. Deposition uses only R_cir/R_ax; unset -> the geometric r/(r+H)
     mandrel_lag_circ: float | None = None     # R_cir, mm, ditto -- the pair is read as a ratio. Always < R_ax on a cylinder
     mandrel_lag_speed: float | None = None    # mm/s, the SURFACE speed the pair was measured at. Set -> the pair is absolute there and sets a mandrel-only amplitude; None -> the pair is a ratio only
     mandrel_cts: float | None = None          # mm/s, the CTS measured ON THE MANDREL. A rotary lay uses it in place of cts_ref; None -> cts_ref. Never read by a flat lay
     # S, the support-vector length: a virtual point below the nozzle that models the
-    # jet's curvature. Neuhaus calls it the model's weak point and FITS it, but
+    # jet's curvature. [S73] calls it the model's weak point and FITS it, but
     # S = r + 0.75*gap - 0.002*v reproduces all four Fig 3 panels, so it may be
     # geometry plus one speed coefficient rather than a free parameter (one rig is
     # not two). So the GEOMETRY is the default and the speed slope defaults to 0.
@@ -443,13 +438,13 @@ class Calibration:
     # at fixed gap. Holding it flat gives 251 um at r = 2 mm against a measured ~136
     # -- an 85% error that GROWS as the mandrel shrinks.
     mandrel_support_mm: float | None = None   # S, mm, measured from the mandrel AXIS. None -> r + frac*gap + speed_coeff*v (the geometric form)
-    mandrel_support_frac: float = 0.75        # the "3/4 of the way down the gap" fraction in S. Neuhaus's value; FIT ME
-    mandrel_support_speed_coeff: float = 0.0  # FIT ME (0 = hold S constant): dS/dv, mm per mm/s. Neuhaus's best-agreement variant is -0.002; a constant S over-predicts ~27% at 100 mm/s but <2% below 25 mm/s
+    mandrel_support_frac: float = 0.75        # the "3/4 of the way down the gap" fraction in S. [S73]'s value; FIT ME
+    mandrel_support_speed_coeff: float = 0.0  # FIT ME (0 = hold S constant): dS/dv, mm per mm/s. [S73]'s best-agreement variant is -0.002; a constant S over-predicts ~27% at 100 mm/s but <2% below 25 mm/s
     # WHERE LAYER i REGISTERS ON THE WALL BENEATH IT -- a registration hook, not a
     # physics switch, and it is OFF because nothing measures it. Eq 1-5 is a
     # SINGLE-LAYER model, so re-evaluating it on each grown layer (r -> r + h) is a
     # composition rule, and that composition is unmeasured on ANY mandrel: all 43 of
-    # Neuhaus's deviation prints are single layer, and registration does NOT erase a
+    # [S73]'s deviation prints are single layer, and registration does NOT erase a
     # systematic per-layer bias. So the DEFAULT freezes the whole placement at the
     # bare radius, once per scaffold -- exactly the 3-axis treatment. ON re-enables
     # the per-layer evaluation, as a WHOLE-BRANCH switch on purpose: a partial freeze
@@ -470,8 +465,8 @@ class Calibration:
     # mass conservation alone -- no viscosity, needle or pressure enters it,
     # and solid filament in / solid fiber out means density cancels too.
     #
-    #   "speed"  a speed-command feeder (the MEWron's `OCTO1 N`, Reizabal 2023
-    #            §2.3): N is a motor SPEED, held until the next command, so Q is
+    #   "speed"  a speed-command feeder (the MEWron's `OCTO1 N`): N is a motor
+    #            SPEED, held until the next command, so Q is
     #            constant and faster printing makes a thinner fiber -- the same
     #            behaviour as pressure, from a different source.
     #   "e"      an E-axis feeder (Marlin / Klipper / RRF): E is filament
@@ -490,14 +485,14 @@ class Calibration:
     feed_setting: float = 1000.0         # the speed-command number (OCTO1 N), units of the command. 1000 = the Calibrate feeder plate's default rate
     # The speed-command factor: filament mm/min per unit of N. Computed from
     # the drive train unless `feed_rate_measured` is set. The defaults are the
-    # MEWron of Reizabal 2023 (§2.3: "an approximate 80:1" train on a Voron 0.1,
+    # MEWron's ("an approximate 80:1" train on a Voron 0.1,
     # 1.75 mm filament, a TMC2209 in VACTUAL mode): with them this formula gives
     # 20.6 / 137 / 686 uL/h at the paper's E = 600 / 4000 / 20000 against its
-    # stated ~20 / ~135 / ~675 -- within 2%.
+    # stated ~20 / ~135 / ~675 -- within 2%. (Adv. Mater. Technol. paper on the MEWron.)
     feed_unit_steps: float = 12.0e6 / 2 ** 24   # driver microsteps/s per unit of N. TMC2209 VACTUAL: f_clk/2^24 at its internal 12 MHz clock (driver-library figure; the datasheet's clock tolerance is UNREAD, so measure)
     feed_microsteps: float = 256.0       # microsteps per full step (MEWron speed.py sets 256)
     feed_full_steps: float = 200.0       # full steps per motor revolution (1.8 deg = 200)
-    feed_motor_gearbox: float = 16.0     # the gearbox bolted to the motor, input:output (Reizabal's 80:1 = 16 x the 50:10 below)
+    feed_motor_gearbox: float = 16.0     # the gearbox bolted to the motor, input:output (80:1 = 16 x the 50:10 below)
     feed_gear_ratio: float = 5.0         # the extruder's own gear ratio (Mini Afterburner 50:10 = 5), Klipper `gear_ratio`
     feed_rotation_distance: float = 22.67  # mm of filament per drive-gear revolution, Klipper `rotation_distance`
     feed_rate_measured: float | None = None  # mm/min of filament per unit of N, MEASURED (Calibrate's Fiber diameter (filament)). Set -> overrides the drive train
@@ -543,7 +538,7 @@ class Regime(Enum):
     COILING = "coiling"        # v < CTS: jet over-supplies, fiber buckles/coils
     STABLE = "stable"          # CTS <= v <= window: straight, direct-written
     OVERSTRETCH = "overstretch"  # v > window: a USABILITY label, NOT a breakup
-    #   boundary -- the fiber is still straight laydown here (Hrynevich 2020 measures
+    #   boundary -- the fiber is still straight laydown here ([S3] measures
     #   stable lag to 17x CTS). The label drives NO geometry; the lone geometric
     #   boundary is eps = 1, coiling vs straight.
 
@@ -558,7 +553,7 @@ class JetState:
       * fiber_diameter  -- VALIDATED (mass conservation; d ~ v^-0.5, R^2 = 0.974).
       * flow_rate/viscosity -- pressure axis validated; temperature rides on Ea.
       * cone_base_radius/nozzle_exit_speed -- base pinned to the bore; v_exit ~ Q.
-      * lag_*           -- externally anchored to Hrynevich 2020; rides on CTS.
+      * lag_*           -- externally anchored to [S3]; rides on CTS.
       * speed_ratio/regime/straight_fibre -- eps and the eps=1 boundary grounded;
                            the regime/window are LABELS only; all inherit CTS.
       * critical_speed  -- the LEAST-predictive field: an upper-bound anchor, not
@@ -1122,13 +1117,12 @@ class MEWModel:
 
         theta = theta_cts + arctan(A * (1 - eps^-b)), A = `lag_amplitude`.
         With theta_cts pinned to 0 that makes lag_distance = H*A*(1 - eps^-b), which
-        IS Hrynevich 2020's Eq.4 with the gap divided out -- exact at every speed
+        IS [S3]'s Eq.4 with the gap divided out -- exact at every speed
         ratio, not fitted to a window (LAG-POWER-FORM). The lag SATURATES at A*H, so
         it cannot diverge. Below CTS the jet is near-vertical, so we return the floor.
 
-        THE AMPLITUDE IS A AND NOTHING ELSE. A per-rig multiplier k used to scale
-        this whole expression on top of A, which is one degree of freedom carried
-        twice; a rig that needs a different amplitude now moves A itself, and
+        THE AMPLITUDE IS A AND NOTHING ELSE. A rig that needs a different
+        amplitude moves A itself, and
         `lag_ray_constants` hands the tracker the same A in lag space. Provenance of
         A and b: the Calibration lag_* block."""
         cal = self.calibration
@@ -1172,7 +1166,7 @@ class MEWModel:
 
         USER-REPLACEABLE (`mew_lawlang` law `rcir`). The shipped form lives in
         `mew_mandrel.circumferential_lag` (its docstring carries the derivation
-        and what it costs against Neuhaus); this method is only the seam, so every
+        and what it costs against [S73]); this method is only the seam, so every
         mandrel site asks HERE and a typed law reaches the placement, the
         prediction and the Physics card through one path.
 
@@ -1195,16 +1189,16 @@ class MEWModel:
     def coil_tangent_amplitude(self, speed_ratio: float) -> float:
         """Tangent-oscillation amplitude Psi of the below-CTS coil at eps=v/CTS.
         Fixed by arc-length conservation: J0(Psi)=eps makes the deposited length
-        CTS/v=1/eps (Brun et al. 2015; Morris et al. 2008). 0 at eps>=1 (straight,
+        CTS/v=1/eps ([S27]; [S28]). 0 at eps>=1 (straight,
         the forward-Hopf onset), rising to the coil as eps falls. The geometry
         module integrates this into the laid centreline (see mew_deposition)."""
         return invert_j0_unit(speed_ratio)
 
     def coil_angular_frequency(self, cts: float, speed_ratio: float) -> float:
         """Coiling clock omega (rad/s) below CTS. The geometric identity
-        CTS = R*Omega_c (Ribe & Lister 2006; Brun et al. 2015; Sze et al. 2024) fixes the onset value
+        CTS = R*Omega_c ([S11]; [S27]; [S30]) fixes the onset value
         omega = CTS/R, with R the coil radius (`coil_radius_ref`); omega_c is
-        nearly the steady-coiling frequency at onset (Morris et al. 2008). The mild
+        nearly the steady-coiling frequency at onset ([S28]). The mild
         dependence on v/CTS is a fittable hook (`coil_freq_eps_exp`; 0 = constant
         clock, the honest default until below-CTS frequency data justify a slope).
         Returns 0 for a non-positive radius or CTS (coiling then disabled)."""
@@ -1245,12 +1239,11 @@ class MEWModel:
         cal = self.calibration
         fn = self._law("sag")
         if fn is not None:
-            # `sag_multiplier` is NOT in the law's scope. It was the GUI's "Sag
-            # multiplier" box, which is gone (it scaled a calibrated coefficient
-            # from a different page, so the number on the Physics card was not
-            # the number the export used). The shipped path below still honours
-            # it for `--sag-multiplier` and old presets; a user law is written
-            # against `c` on the card, which is the one place to scale it now.
+            # `sag_multiplier` is NOT in the law's scope: it would scale a
+            # calibrated coefficient from off the card, so the number on the
+            # Physics card would not be the number the export uses. The shipped
+            # path below honours it for `--sag-multiplier` and old presets; a
+            # user law scales `c` on the card.
             #
             # The exact solver passes a whole ARRAY of spans (`parab`), which the
             # shipped arithmetic below broadcasts over. `fn.array` does the same
@@ -1312,7 +1305,7 @@ class MEWModel:
 
         Picks the law from Calibration.sag_viscous_creep: the default (False) is the
         reduced-order `bridge_sag_depth`; True selects the DORMANT future-work
-        `bridge_sag_depth_viscous` (the Nguyen reconciliation -- temperature predicted
+        `bridge_sag_depth_viscous` (the [S41] reconciliation -- temperature predicted
         via eta(T)). The run's `temperature` is folded ONCE into a melt-viscosity ratio
         eta(T)/eta(T_ref). The viscous law ALWAYS needs it (temperature is its physics);
         the reduced-order law needs it only when its thermal hook is on
@@ -1410,8 +1403,8 @@ class MEWModel:
         """Build the fusion closure for gcode_to_fibers' fusion seam
         (`set_fusion_law`): a callable `sink(diameter, wall=False) -> delta` (mm), the
         contact-localised inter-layer compaction the sag solver applies at fiber-on-
-        fiber contacts ONLY. `wall=False` (the default, so an old one-arg call site
-        still reads the junction magnitude) -> the CROSSING sink; `wall=True` -> the
+        fiber contacts ONLY. `wall=False` (the default) -> the junction
+        magnitude, the CROSSING sink; `wall=True` -> the
         COLLINEAR sink. The solver blends between the two per contact using the band
         from `fusion_wall_band` -- it, not this closure, does the vectorised blend, so
         this module stays numpy-free. Mirror of `make_sag_law`: the run's
@@ -1639,7 +1632,7 @@ def integrate_contact_path_2nd(points, times, relax_times, zeta=1.0, *,
     so it cuts the inside of every turn for ANY zeta; zeta governs only whether it ALSO
     overshoots to the OUTSIDE, which no MEW print has shown -- hence the
     critically-damped default. zeta < 1 is a speculative, off-by-default extension for
-    the one reported overshoot (Hrynevich 2020, a jet exceeding L_stable while
+    the one reported overshoot ([S3], a jet exceeding L_stable while
     accelerating), attributed there to electrostatics, so it reproduces the PHENOMENON
     via an inertial lump, not a mechanism.
 
@@ -1712,7 +1705,7 @@ def integrate_contact_path_2nd(points, times, relax_times, zeta=1.0, *,
     return (contact, (list(c), list(w))) if with_state else contact
 
 # The ray tracker's default internal subdivision. The ray update is only FIRST-order
-# accurate in dt, so at 1 (Hrynevich's own "one step per point") the answer inherits
+# accurate in dt, so at 1 ([S3]'s own "one step per point") the answer inherits
 # whatever output grid the caller happens to use. Measured on real generator toolpaths
 # (a 20 mm square and a 20 mm decagon, 10 layers each) against a converged sub = 256
 # solve, and on the corner CUTBACK -- the metric the tracker was selected on:
@@ -1756,8 +1749,8 @@ def ray_settle_time(lag_mm, speed, *, lag_ceiling, saturation_exp):
     13 mm/s on the default rig, where tau is 0.05 s on a mandrel helix and 0.11 s
     on a flat pass. A refine window sized in tau alone therefore ends before the
     contact has settled, and the sparse remainder interpolates the unfinished
-    recovery as a straight ramp (reported: the lag climbing steadily along every
-    straight helix pass on the default mandrel). 0 when there is nothing to settle."""
+    recovery as a straight ramp along every straight helix pass on the default
+    mandrel. 0 when there is nothing to settle."""
     if not (speed > 0.0) or not (lag_mm > 0.0):
         return 0.0
     return float(saturation_exp) * max(float(lag_ceiling) - float(lag_mm), 0.0) \
@@ -1768,7 +1761,7 @@ def integrate_contact_path_ray(points, times, relax_times, *, lag_ceiling,
                                lag_floor=0.0, saturation_exp,
                                substeps=None, steps_per_tau=None,
                                init=None, with_state=False):
-    """Trace the fiber CONTACT point by Hrynevich 2020's OWN algorithm -- the ray /
+    """Trace the fiber CONTACT point by [S3]'s OWN algorithm -- the ray /
     V_JCP step (Sec. 2.1, Fig. 2, Eqs. (1)-(3), (5)) -- and NOT as a linear filter.
     This is the shipped placement rule; the two filters above are what it replaced.
 
@@ -1923,10 +1916,10 @@ def integrate_contact_path_ray(points, times, relax_times, *, lag_ceiling,
 # landing speed CTS. The time-average of cos(psi) over a period is exactly the
 # Bessel function J0(Psi), so choosing J0(Psi) = eps = v/CTS makes the deposited
 # arc length per unit translation exactly CTS/v = 1/eps -- arc-length conservation
-# (Brun et al. 2015; Morris et al. 2008). Psi=0 at eps=1 (straight, the forward-Hopf
+# ([S27]; [S28]). Psi=0 at eps=1 (straight, the forward-Hopf
 # onset) and grows to the first zero of J0 (pure coiling) as eps -> 0. One waveform
 # spans meander -> loops -> coils, and its 2nd harmonic reproduces the grounded 2:1
-# longitudinal companion B = A^2 omega/(8 v) (Morris 2008; Welch et al. 2012).
+# longitudinal companion B = A^2 omega/(8 v) ([S28]; [S29]).
 _J0_FIRST_ZERO = 2.404825557695773   # first positive root of J0; J0 falls 1 -> 0
                                      # monotonically across [0, this]
 

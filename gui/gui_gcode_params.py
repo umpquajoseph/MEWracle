@@ -284,10 +284,10 @@ _GRADE_SOURCES = ("stepover", "stepover_end", "stepover_top", "grade_angle",
 _PLATE_TIPS = {
     "stepover": gui_tips.pic(
         "stepover",
-        "How far apart neighbouring fibers are laid, centre to centre. The "
-        "open pore between them is this less the fiber diameter: 0.5 mm "
-        "with a 25 µm fiber leaves a 475 µm pore. With Grade the spacing "
-        "on, this is the spacing where the grade starts."),
+        "Distance between neighboring fibers, center to center. The open "
+        "pore is this less the fiber diameter: 0.5 mm with a 25 µm fiber "
+        "leaves 475 µm. With Grade the spacing on, this is where the grade "
+        "starts."),
 }
 
 #: the kinds a layer row can be graded in (a number that varies smoothly)
@@ -306,12 +306,10 @@ _TIPS = {
                 "one or type any angle. For a cycle that is not one even "
                 "step, select the scaffold and use Layer angles.",
     "angle": "The direction this layer's fibers run, in degrees.",
-    "diameter": "The fiber this scaffold prints. Grey means the Physics "
-                "page predicts it from the pressure, the temperature and "
-                "this scaffold's print speed, and it follows them as you "
-                "change them: less pressure or more speed makes a thinner "
-                "fiber. To type it instead, turn on Override fiber diameter "
-                "in Setup > Physics > Fiber diameter.",
+    "diameter": "Gray is the diameter the Physics page predicts from the "
+                "pressure, the temperature and this scaffold's print speed. "
+                "To type it instead, turn on Override fiber diameter in "
+                "Setup > Physics.",
     "grade_angle": "The direction this layer's spacing grades in, in "
                    "degrees: 0 = from the left edge to the right (X), "
                    "90 = from the front edge to the back (Y). It turns "
@@ -323,15 +321,12 @@ _TIPS = {
     "grade_on": "Change the fiber spacing smoothly across the scaffold, "
                 "from Fiber spacing to Spacing where it ends, so the pores "
                 "grow (or shrink) from one side to the other, or from the "
-                "bottom layer to the top.",
-    "grade_dir": "Which way the spacing changes. Left to right and Front "
-                 "to back grade across each layer: fibers that run the same "
-                 "way as the grade cannot change their spacing along their "
-                 "length, so those layers stay even (the Preview shows "
-                 "which). Corner to corner grades every layer of a 0/90 "
-                 "scaffold. Up through the layers gives each layer its own "
-                 "even spacing, from the bottom layer to the top. Or type "
-                 "an angle in degrees.",
+                "bottom layer to the top. A wider spacing in the first "
+                "layers makes a sparse base.",
+    "grade_dir": "Which way the spacing changes, or an angle in degrees. "
+                 "Across a layer, only fibers that cross the grade can "
+                 "change their spacing; Preview shows which. Up through the "
+                 "layers gives each layer its own even spacing.",
     "grade_end": "The spacing where the grade ends: at the far edge, or on "
                  "the top layer for Up through the layers.",
     "grade_rate": "How fast the spacing changes: per mm across the layer, "
@@ -340,7 +335,7 @@ _TIPS = {
                     "from the toolpath itself. Up through the layers is "
                     "drawn from the side, bottom layer at the bottom.",
     "arc_radius_mult": "Corner-loop radius as a multiple of the fiber "
-                       "spacing. 0 = sharp turns. Greyed while Radius in mm "
+                       "spacing. 0 = sharp turns. Grayed while Radius in mm "
                        "is on.",
     "arc_radius_abs": "Give the turnaround radius in mm instead of as a "
                       "multiple of the fiber spacing, so it stays the same "
@@ -353,7 +348,7 @@ _TIPS = {
     "loop_speed": "Feed rate for the corner loops. Blank = the print speed.",
     "link_loops_on": "A gentle lead-in loop at square corners, so the jet "
                      "rounds the corner off the part.",
-    "link_loops": "A lead-in loop at the corner INTO this layer.",
+    "link_loops": "A lead-in loop at the corner into this layer.",
     "perimeter_travel": "Run every automatic travel (the lead-in, the hop "
                         "between layers, the hop to the next scaffold and "
                         "the exit) along this scaffold's outline, instead "
@@ -421,23 +416,21 @@ _TIPS = {
     "r_cells": "How many cells close around and along, and their size.",
 }
 
-#: the line under each table's title, by (mode, tube). Two lines at most:
-#: what a row, a dot count, a grade or Start X/Y means is in that control's
-#: own tooltip; this says only what no tooltip can: the picture takes the
-#: edits at Done (`_gcp_flush`), not per cell, and right-click has more.
-_HINTS = {
+#: a column heading's tooltip, by (mode, tube): how a value is copied, graded
+#: or put back, which no cell shows
+_HEAD_TIPS = {
     ("scaffold", False):
-        "One column per scaffold. The picture updates when you press Done. "
-        "Right-click a value to copy it to every scaffold or set it per layer.",
+        "Right-click a value to copy it to every scaffold or to set it per "
+        "layer. The picture takes the changes at Done.",
     ("layer", False):
-        "One column per layer; grey values are the scaffold's. Type a value "
-        "to make a layer differ. Right-click to grade or to undo it.",
+        "Gray values are the scaffold's. Right-click a value to grade it "
+        "over the layers or to put the scaffold's back.",
     ("scaffold", True):
-        "One column per scaffold's tube. The picture updates when you press "
-        "Done. Right-click a value to copy it to every scaffold.",
+        "Right-click a value to copy it to every scaffold. The picture "
+        "takes the changes at Done.",
     ("layer", True):
-        "One column per layer; grey values are the scaffold's. Type a value "
-        "or pick a pattern to make a layer differ. Right-click to undo it.",
+        "Gray values are the scaffold's. Right-click a value to put the "
+        "scaffold's back.",
 }
 
 #: how many per-layer changes the list under the scaffold table names
@@ -719,14 +712,15 @@ class _GcodeParamsMixin:
         head = ttk.Frame(box)
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
-        title = tk.StringVar(value="Parameters")
-        tl = ttk.Frame(head)
-        tl.grid(row=0, column=0, sticky="w")
-        tlabel = ttk.Label(tl, text="Parameters", font="MewSection")
-        tlabel.pack(side="left")
+        tlabel = ttk.Label(head, text="Parameters", font="MewSection")
+        tlabel.grid(row=0, column=0, sticky="w")
         btns = ttk.Frame(head)
-        btns.grid(row=0, column=1, sticky="e")
-        st = dict(mode=mode, box=box, title=title, n=0, s=0, hi=None,
+        btns.grid(row=0, column=1, sticky="e", padx=(16, 0))
+        gui_widgets.hairline(head).grid(row=1, column=0, columnspan=2,
+                                        sticky="ew", pady=(5, 0))
+        tl = ttk.Frame(box)
+        tl.grid(row=1, column=0, sticky="w", pady=(6, 6))
+        st = dict(mode=mode, box=box, n=0, s=0, hi=None,
                   cells={}, heads=[], badges={}, shown=False,
                   traces=[], place_after=None, refresh_after=None,
                   graded={}, typed=set())
@@ -740,10 +734,9 @@ class _GcodeParamsMixin:
         seg = gui_widgets.SegmentedBar(
             tl, [("scaffold", "Per scaffold"), ("layer", "Per layer")], view,
             command=lambda: self._gcp_switch(st))
-        seg.pack(side="left", padx=(12, 0))
-        add_tip(seg, "Per scaffold: one column per scaffold. Per layer: one "
-                     "column per layer of the chosen scaffold, to make "
-                     "single layers differ.")
+        seg.pack(side="left")
+        add_tip(seg, "Per layer gives each layer of one scaffold its own "
+                     "column, to make single layers differ.")
         if mode == "layer":
             pick = tk.StringVar(value="")
             cb = gui_widgets.FitCombobox(tl, textvariable=pick,
@@ -754,18 +747,13 @@ class _GcodeParamsMixin:
                 self._gce_layer_params_open(cb.current()), "break")[1])
             add_tip(cb, "Whose layers the columns are.")
             st["pick"], st["pick_cb"] = pick, cb
+        ttk.Button(btns, text="Done", style="Default.TButton",
+                   command=self._gce_params_close).pack(side="left")
         undo = ttk.Button(btns, text="Undo changes",
                           command=lambda: self._gcp_undo_all(st))
-        undo.pack(side="left")
+        undo.pack(side="left", padx=(6, 0))
         add_tip(undo, "Put every value back as it was when the table "
                       "opened.")
-        ttk.Button(btns, text="Done", style="Primary.TButton",
-                   command=self._gce_params_close).pack(side="left",
-                                                       padx=(6, 0))
-        st["hint"] = tk.StringVar(value="")
-        ttk.Label(box, style="Hint.TLabel", wraplength=440, justify="left",
-                  textvariable=st["hint"]).grid(row=1, column=0, sticky="w",
-                                                pady=(2, 6))
         # the body scrolls up and down when the picture is too short for
         # it (a tube has many rows); inside it the row labels stay put on
         # the left and the columns -- scaffolds or layers -- scroll sideways
@@ -780,7 +768,7 @@ class _GcodeParamsMixin:
         st["lgrid"] = tk.Frame(body)
         st["lgrid"].grid(row=0, column=0, sticky="nw")
         cv = tk.Canvas(body, highlightthickness=0, borderwidth=0)
-        cv.grid(row=0, column=1, sticky="ew")
+        cv.grid(row=0, column=1, sticky="new")
         st["grid"] = tk.Frame(cv)
         cv.create_window(0, 0, window=st["grid"], anchor="nw")
         sb = ttk.Scrollbar(body, orient="horizontal", command=cv.xview)
@@ -819,7 +807,8 @@ class _GcodeParamsMixin:
             st["head"] = head
             st["edges"] = self._gce_resizable(
                 box, ("params", mode), "params:" + mode,
-                min_size=lambda: (head.winfo_reqwidth() + 24, 160),
+                min_size=lambda: (max(head.winfo_reqwidth(),
+                                      tl.winfo_reqwidth()) + 24, 160),
                 relayout=lambda: self._gcp_place_one(st), laid_from_nw=True)
             wraps = [w for w in box.grid_slaves(column=0)
                      if isinstance(w, ttk.Label)]
@@ -832,7 +821,7 @@ class _GcodeParamsMixin:
         # its title row moves it, as the page's other floating boxes: the
         # place lands under the key `_gcp_place_one` lays it from
         if hasattr(self, "_gce_drag_bind"):
-            self._gce_drag_bind("params:" + mode, box, head, tl, tlabel)
+            self._gce_drag_bind("params:" + mode, box, head, tlabel)
         # The three message lines under the table are empty most of the
         # time, and an empty label still takes a line: together a blank
         # strip about 80 px tall at the box's foot. Each takes its row only
@@ -867,15 +856,12 @@ class _GcodeParamsMixin:
     #: the exit move's words, per collector (the Export card's own)
     _GCP_EXIT_WORDS = {
         False: ("Run nozzle off the plate when done",
-                "One last travel past the nearest plate edge, routed round "
-                "the scaffold, so the polymer that keeps flowing after the "
-                "last fiber lands off the part. Off: the print ends where "
-                "its last fiber does."),
+                "One last travel past the plate's nearest edge, routed round"
+                " the scaffold, so polymer that keeps flowing lands off the "
+                "part."),
         True: ("Run nozzle off the end of the tube when done",
-               "One last travel along the mandrel axis, past whichever end "
-               "of the tube the print finishes nearer, so the polymer that "
-               "keeps flowing after the last fiber misses the wall. Off: the "
-               "print ends where its last fiber does."),
+               "One last travel along the mandrel, past the nearer end of "
+               "the tube, so polymer that keeps flowing misses the wall."),
     }
 
     def _gcp_build_exit(self, st):
@@ -1176,20 +1162,17 @@ class _GcodeParamsMixin:
         if lay:
             s = st["s"]
             n = self._gcl_layers(s)
-            st["title"].set(f"Layer parameters · Scaffold {s + 1}")
             st["pick_cb"].configure(values=[
                 f"Scaffold {i + 1}" for i in range(self._gce_scaffold_count())])
             st["pick"].set(f"Scaffold {s + 1}")
         else:
             n = self._gcp_columns()
-            st["title"].set("Parameters")
             if tube:
                 # the rows are the ones some column's tube reads
                 st["info"] = [self._gcp_tube_info(c) for c in range(n)]
                 st["rows"] = self._gcp_tube_rows(st["info"])
             else:
                 st["rows"] = self._gcp_plate_rows(n)
-        st["hint"].set(_HINTS[(st["mode"], tube)])
         st.pop("exit_chk", None)
         st.pop("exit_ent", None)
         st["n"] = n
@@ -1211,6 +1194,7 @@ class _GcodeParamsMixin:
             lab.grid(row=0, column=col0 + step * c, sticky="ew",
                      pady=(0, 2))
             lab.bind("<Button-1>", lambda _e, cc=c: self._gcp_set_hi(st, cc))
+            add_tip(lab, _HEAD_TIPS[(st["mode"], tube)])
             st["heads"].append(lab)
         # the label grid's header row, so the two grids' rows line up
         tk.Label(lgrid, text=" ", font="MewHint", background=_bg()
@@ -1222,11 +1206,10 @@ class _GcodeParamsMixin:
         exit_due = not lay
 
         def header(grp):
-            g = tk.Label(lgrid, text=gui_widgets._track(grp),
-                         font="MewHint", background=_bg(),
-                         foreground=pal["hint"], anchor="w")
+            g = tk.Label(lgrid, text=grp, font="MewHeading",
+                         background=_bg(), foreground=pal["fg"], anchor="w")
             g.grid(row=r, column=0, columnspan=2, sticky="w",
-                   pady=(6 if r > 1 else 0, 1))
+                   pady=(8 if r > 1 else 0, 1))
             g._gcp_kind = "group"
             rowmap.append(r)
 
@@ -1257,9 +1240,7 @@ class _GcodeParamsMixin:
                 u.bind("<<ComboboxSelected>>", lambda _e: self._gcp_refresh(st))
                 st["speed_combo"] = u
             else:
-                # a tube's "diameter" is a length, left in mm
-                if key in _DISPLAY_UNITS and unit \
-                        and not (key == "diameter" and st["tube"]):
+                if key in _DISPLAY_UNITS and unit:
                     unit = gui_units.shown(_DISPLAY_UNITS[key][0], unit)
                 u = tk.Label(lgrid, text=unit, font="MewHint", background=_bg(),
                              foreground=pal["hint"], anchor="w")
@@ -1496,6 +1477,12 @@ class _GcodeParamsMixin:
         except tk.TclError:
             return
         m = getattr(self, "_GCE_OVERLAY_GAP", 10)
+        # the table ends above the play bar, unless that was dragged elsewhere
+        bar = getattr(self, "_view_bar", None)
+        if bar is not None and bar.winfo_ismapped():
+            top = bar.winfo_rooty() - vp.winfo_rooty()
+            if H - top - bar.winfo_height() <= 2 * m:
+                H = max(200, top)
         br = getattr(self, "_gce_browser", None)
         left = m
         if br is not None and br.winfo_ismapped():
@@ -1641,8 +1628,6 @@ class _GcodeParamsMixin:
         q = _DISPLAY_UNITS.get(cell["key"])
         if q is None or cell["kind"] == "out":
             return None
-        if cell["key"] == "diameter" and cell["st"]["tube"]:
-            return None             # a tube's diameter is a length, in mm
         if (cell["key"] == "speed"
                 and cell["st"]["speed_units"].get() == "× CTS"):
             return None
@@ -2237,7 +2222,7 @@ class _GcodeParamsMixin:
         for (gi, c), b in st["badges"].items():
             k = key_of.get(self._gcp_rows(st)[gi][2])
             n = len(per.get((c, k), ()))
-            b.configure(text=f"·{n}" if n else "")
+            b.configure(text=f"({n})" if n else "")
             b._gcp_tip.text = (f"{n} layer{'s' if n != 1 else ''} of "
                                f"scaffold {c + 1} differ. Click to see "
                                f"them.") if n else ""
@@ -2258,7 +2243,7 @@ class _GcodeParamsMixin:
             if k == "family":
                 shown = gui_mandrel.MANDREL_FAMILY_VAL2LBL.get(val, val)
             lab = ttk.Label(box, cursor="hand2",
-                            text=f"Scaffold {c + 1} · Layer {layer + 1} · "
+                            text=f"Scaffold {c + 1}, layer {layer + 1}: "
                                  f"{label_of.get(k, k)} {shown}")
             lab.grid(row=1 + i, column=0, sticky="w")
             lab.bind("<Button-1>", lambda _e, cc=c, ll=layer, kk=k:
@@ -2350,22 +2335,15 @@ class _GcodeParamsMixin:
         (`_scaffold_origin_xy`): Start X 40 writes X40 in the file. A zero
         change rewrites them (`gui_buildplate._zero_moved`)."""
         if key == "start_z":
-            return ("Height of the first layer above the plate top. 0 prints "
-                    "on the plate; a scaffold stacked on another starts where "
-                    "that one ends. A single layer's own Start Z is greyed "
-                    "while the Machine page's \"Don't adjust height per "
-                    "layer\" is on: the file then names one height per "
-                    "scaffold.")
+            return ("Height of the first layer above the plate. Grayed for a"
+                    " single layer while \"Don't change height between "
+                    "layers\" is on in Syntax.")
         if key not in ("start_x", "start_y"):
             return None
         axis = key[-1].upper()
-        return ("%s of the lower-left corner of the scaffold's footprint "
-                "(its outline's box, before Footprint angle turns it), "
-                "measured from g-code zero (Setup's Collector card), so it "
-                "is the number the file says. Changing zero rewrites it, so "
-                "the scaffold stays where it is. The turnaround loops "
-                "reach a little past it. New scaffold > Beside the last one "
-                "places a scaffold for you." % axis)
+        return ("%s of the lower-left corner of the footprint's box, before "
+                "Footprint angle turns it, measured from g-code zero. The "
+                "turnaround loops reach a little past it." % axis)
 
     def _gcp_label(self, cell):
         return self._gcp_rows(cell["st"])[cell["gi"]][1]
@@ -2851,7 +2829,9 @@ class _GcodeParamsMixin:
             on = c == hi
             lab.configure(background=pal["hover"] if on else _bg(),
                           foreground=pal["st_info"] if on else pal["fg"],
-                          font=("MewHint" if not on else "MewSection"))
+                          font=("MewHeading" if on else "MewBody"))
+        if "rows_total" in st:          # bold can change the heads' height
+            self._gcl_align_rows(st)
 
     def _gcp_snapshot(self):
         """Every value both tables can change, for Undo changes."""
@@ -3019,7 +2999,7 @@ class _Retheme:
                 if isinstance(w, tk.Label):
                     kind = getattr(w, "_gcp_kind", "")
                     w.configure(background=_bg(), foreground=(
-                        pal["hint"] if kind in ("group", "unit")
+                        pal["hint"] if kind == "unit"
                         else pal["st_info"] if kind == "badge"
                         else pal["fg"]))
         for name in ("canvas", "outer"):

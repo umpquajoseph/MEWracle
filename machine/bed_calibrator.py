@@ -131,8 +131,8 @@ DEFAULT_STEP = 4                                  # 0.5 mm
 
 #: Datum marker DIAMETER, mm, in rotary mode. Deliberately absolute rather than a
 #: fraction of the part: it judges whether the point is centred on a pin face a couple
-#: of mm across, and the old `0.02 * diagonal` drew a 2 mm ball on this holder and a
-#: 6 mm one on a bed assembly. On a flat bed the scaled marker is kept, because there
+#: of mm across, where a marker scaled to the diagonal is as big as the
+#: face. On a flat bed the scaled marker is kept, because there
 #: the job is to find a corner on a large assembly, not to centre on a face.
 MARKER_MM = 0.5
 
@@ -664,7 +664,7 @@ def main(argv):
                     % (d[0] - zlo))
             head = ("Nozzle tip\n"
                     "  Orbit (drag) to the nozzle. A nozzle is HOLLOW, so the\n"
-                    "  centre of the tip face cannot be clicked -- creep to it.\n"
+                    "  center of the tip face cannot be clicked -- creep to it.\n"
                     "  arrows       move across / up + down\n"
                     "  PgUp PgDn    move the third axis\n"
                     f"  [ ]          step size   (now {STEPS[state['step']]} mm)\n"
@@ -693,11 +693,11 @@ def main(argv):
                     f"  [ ]          step size   (now {STEPS[state['step']]} mm)\n"
                     + ("  the collector is drawn on its picked seat: put the\n"
                        "  marker where the nozzle should START, which is often\n"
-                       "  off the part so the travel fibre misses the print.\n"
+                       "  off the part so the travel fiber misses the print.\n"
                        if coll_act is not None else
                        "  NO COLLECTOR IS DRAWN. Pick the collector SEAT first\n"
                        "  and this window will show the part you zero against.\n")
-                    + "  This is NOT the rotation centre and NOT the collector\n"
+                    + "  This is NOT the rotation center and NOT the collector\n"
                     "  seat. Nothing is saved until you move it or press P.\n")
         elif seat:
             # THE PART, not the axis. Every line has to say COLLECTOR: this is
@@ -721,7 +721,7 @@ def main(argv):
                        "  NO COLLECTOR SHAPE PASSED, so none is drawn: the\n"
                        "  marker alone is the seat.\n")
                     + "  This is NOT the axis of rotation.\n"
-                    + ("  SHOWING A GUESS: the centre of this body's top face.\n"
+                    + ("  SHOWING A GUESS: the center of this body's top face.\n"
                        "  Nothing is saved, and the page stays uncalibrated,\n"
                        "  until you move it or press P.\n"
                        if state["seeded"] else ""))
@@ -744,7 +744,7 @@ def main(argv):
                     # one whose highest large face is a fixture -- and a wrong
                     # seed that is named is visible, where a wrong seed that is
                     # not reads as a measurement.
-                    + ("  SHOWING A GUESS: the centre of this body's top face.\n"
+                    + ("  SHOWING A GUESS: the center of this body's top face.\n"
                        "  Nothing is saved, and the page stays uncalibrated,\n"
                        "  until you move it or press P.\n"
                        if state["seeded"] else ""))
@@ -805,8 +805,8 @@ def main(argv):
                 _write()
                 _refresh()
             else:
-                # P over empty space (or the marker, the rod) used to do
-                # nothing at all: the read-out says so, and the datum is kept
+                # P over empty space (or the marker, the rod): the read-out
+                # says so, and the datum is kept
                 state["missed"] = True
                 sys.stdout.write("bed_calibrator: %s\n" % MISSED_TEXT)
                 sys.stdout.flush()

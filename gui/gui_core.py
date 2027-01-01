@@ -326,12 +326,9 @@ class _CoreMixin:
         # mesh" builds the full STL. Either way Export STL produces the exact mesh,
         # built on demand from the cache when a preview was generated.
         #
-        # Opens on FIBERS (SMOOTH). Full mesh was tried and reverted: `gen_render`
-        # was also copied onto the viewers' quality, which silently put the unified
-        # Viewer on `--render exact` and tubed every sag sample, so a 30x30x10 then
-        # opened in 47-51 s at 10.4 GB instead of 3.4 s. The copy onto `sim_render`
-        # is gone, and Generate has no reason to spend a minute on a mesh the
-        # viewer does not read and Export rebuilds on demand.
+        # Opens on FIBERS (SMOOTH), and is not copied onto the viewers' quality:
+        # `--render exact` tubes every sag sample, so a 30x30x10 would open in
+        # 47 s at 10.4 GB instead of 3.4 s. Export rebuilds the mesh on demand.
         self.gen_render = tk.StringVar(value=RENDER_VAL2LBL["tube:12"])
         ttk.Label(btns, text="Build quality:").pack(side="left", padx=(16, 2))
         ttk.Combobox(btns, textvariable=self.gen_render, state="readonly", width=18,

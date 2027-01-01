@@ -2,8 +2,8 @@
 """gui_embed.py -- MODERN-UI ONLY: the GUI side of the embedded viewers.
 
 The STL viewer and the locked/live simulations render INSIDE the shell's result
-pages while staying separate PROCESSES (the crash protection the old windowed
-launches existed for): the child renders offscreen into a shared-memory double
+pages while staying separate PROCESSES (crash
+protection): the child renders offscreen into a shared-memory double
 buffer owned here, this side blits it onto a plain Tk label and forwards
 mouse/keyboard input back down the child's stdin. All the 2D chrome -- toggle buttons,
 HUD readout, keybind legend, print-time
@@ -125,6 +125,7 @@ _TRANSPORT_ROLES = viewer_sidebar_spec.TRANSPORT_ROLES
 _EMPTY_VALUE = viewer_sidebar_spec.EMPTY_VALUE
 _READOUT_ROWS = viewer_sidebar_spec.READOUT_ROWS
 
+_READOUT_BY_KEY = {(r["g"], r["k"]): r for r in _READOUT_ROWS}
 _LISTING_REPLACES = viewer_sidebar_spec.LISTING_REPLACES
 _LISTING_ROWS = viewer_sidebar_spec.LISTING_ROWS
 _LISTING_COLS = viewer_sidebar_spec.LISTING_COLS
@@ -148,18 +149,22 @@ def _skeleton_hello():
              ("Scaffold", "Hide collector", {"toggle": "Collector"}),
              ("Scaffold", "Hide deposition", {"toggle": "Deposition"}),
              ("Scaffold", "Show g-code path", {"toggle": "G-code path"}),
+             ("Scaffold", "Hide travels", {"toggle": "Travels"}),
              ("Scaffold", "Scaffold colors", {"toggle": "Scaffold colors"}),
              ("Printer", "Show printer", {"toggle": "Machine"}),
              ("Printer", "Show printhead", {"toggle": "Printhead"}),
              ("Printer", "See-through printhead",
               {"toggle": "See-through printhead"}),
              ("Printer", "Show jet", {"toggle": "Jet"}),
-             ("Simulation", "Hide travels", {"toggle": "Travels"}),
+             ("Simulation", "Show g-code listing",
+              {"toggle": "G-code listing"}),
              ("Simulation", "Live edit", {"toggle": "Live edit"}),
              ("Deviation", "Show deviation", {"toggle": "Deviation"}),
-             ("View", "Snap top-down", {}),
+             ("View", "Top view", {}),
              ("View", "Flat lighting", {"toggle": "Studio lighting"}),
-             ("View", "Hide view cube", {"toggle": "View cube"})]
+             ("View", "Hide view cube", {"toggle": "View cube"}),
+             ("View", "Perspective", {"toggle": "Perspective"}),
+             ("View", "Hide origin", {"toggle": "Origin"})]
     controls = []
     for i, (section, label, extra) in enumerate(specs):
         spec = {"id": f"b{i}", "type": "button", "section": section,
@@ -597,23 +602,65 @@ class EmbedViewport(tk.Label):
 
 
 def _transport_icon(master, kind, size, color):
-    """The play button's ▶ / ❚❚ as a drawn `size`-px image with clear space
-    after it. Drawn, not typed: no UI font carries the media glyphs, and the
-    face Windows substitutes for ❚ is an emoji font twice the expected width,
-    which overflowed the button and cut "Pause" to "Paus"."""
-    gap = size // 2 + 2
-    img = tk.PhotoImage(master=master, width=size + gap, height=size)
+    """A transport button's mark ("play", "pause", "restart", "minus", "plus",
+    "frame back"/"frame on", "second back"/"second on") as a `size`-px image.
+    Drawn, because the UI fonts have no media glyphs."""
+    from PIL import Image, ImageDraw, ImageTk
+    k = 4                                     # drawn large, scaled down smooth
+    n = size * k
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    ink = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+    bar = round(n * 0.28)
     if kind == "pause":
-        bar = max(2, round(size * 0.3))
-        img.put(color, to=(0, 0, bar, size))
-        img.put(color, to=(size - bar, 0, size, size))
-    else:                                    # a right-pointing triangle
-        w = round(size * 0.85)
-        for y in range(size):
-            run = round(w * (1.0 - abs(2 * y + 1 - size) / size))
-            if run > 0:
-                img.put(color, to=(0, y, run, y + 1))
-    return img
+        d.rectangle((n * 0.08, 0, n * 0.08 + bar, n), fill=ink)
+        d.rectangle((n * 0.92 - bar, 0, n * 0.92, n), fill=ink)
+    elif kind == "play":
+        d.polygon([(n * 0.12, 0), (n * 0.98, n / 2), (n * 0.12, n)], fill=ink)
+    elif kind == "restart":
+        d.rectangle((n * 0.05, 0, n * 0.05 + n * 0.15, n), fill=ink)
+        d.polygon([(n * 0.95, 0), (n * 0.28, n / 2), (n * 0.95, n)], fill=ink)
+    elif kind.startswith("frame"):            # a triangle with a bar behind it
+        d.polygon([(n * 0.72, 0), (n * 0.05, n / 2), (n * 0.72, n)]
+                  if kind.endswith("back") else
+                  [(n * 0.28, 0), (n * 0.95, n / 2), (n * 0.28, n)], fill=ink)
+        x = 0.80 if kind.endswith("back") else 0.05
+        d.rectangle((n * x, 0, n * (x + 0.15), n), fill=ink)
+    elif kind.startswith("second"):           # two triangles
+        for x in (0.0, 0.5):
+            d.polygon([(n * (x + 0.5), n * 0.1), (n * x, n / 2), (n * (x + 0.5), n * 0.9)]
+                      if kind.endswith("back") else
+                      [(n * x, n * 0.1), (n * (x + 0.5), n / 2), (n * x, n * 0.9)], fill=ink)
+    else:
+        t = n * 0.08
+        d.rectangle((n * 0.08, n / 2 - t, n * 0.92, n / 2 + t), fill=ink)
+        if kind == "plus":
+            d.rectangle((n / 2 - t, n * 0.08, n / 2 + t, n * 0.92), fill=ink)
+    return ImageTk.PhotoImage(im.resize((size, size), Image.LANCZOS),
+                              master=master)
+
+
+class _RailCheck(ttk.Checkbutton):
+    """One of the rail's show/hide check boxes. The viewer owns the state: a
+    press asks for the change, and the box follows the viewer's answer."""
+
+    def __init__(self, parent, text, on, command):
+        self._var = tk.BooleanVar(parent, bool(on))
+        self._ask = command
+        super().__init__(parent, text=text, variable=self._var,
+                         style="ViewerCard.TCheckbutton",
+                         command=self._pressed)
+
+    def _pressed(self):
+        self._var.set(not self._var.get())     # ttk flipped it: flip it back
+        self._ask()
+
+    def get(self):
+        return bool(self._var.get())
+
+    def set(self, on):
+        if bool(on) != self.get():
+            self._var.set(bool(on))
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +692,8 @@ class ViewerPanel(ttk.Frame):
         self.role = role                     # "locked" | "live" | "stl" | "machine"
         self.empty_text = empty_text
         self.relauncher = relauncher
+        self.can_reopen = None               # set by a page that offers it
+        self._reopen_btn = None
         # A panel with no_rail hides the whole 240-px control rail entirely (not just
         # its contents) so the 3-D view is full width -- used by the Machine-link
         # page, whose form already owns the state/position readout (the rail there is
@@ -685,7 +734,9 @@ class ViewerPanel(ttk.Frame):
         self._tab_panes = {}                 # tab key -> pane frame
         self._cards = []                     # rail card tk.Frames (recoloured)
         self._card_paths = set()             # their widget paths (label surface)
-        self._state_tag = None               # header Paused/Playing chip
+        self._readout_keys = {}              # row key -> its name Label
+        self._readout_labels = {}            # row key -> its value Label
+        self._readout_warned = set()         # the rows drawn as a warning
         self._readout = None                 # the readout card's widgets
         self._readout_vals = {}              # row key -> value StringVar
         self._listing = None                 # the g-code listing's widgets
@@ -716,6 +767,7 @@ class ViewerPanel(ttk.Frame):
         self.rail.grid_propagate(False)
         self.rail.pack_propagate(False)
         self._rail_sig = None                # _rail_signature of the built rail
+        self._rail_wide = False              # a rotary reading has been shown
         self._rail_fitted = False            # width measured (once, at first build)
         self._rail_inputs = []               # widgets enabled only while running
 
@@ -729,34 +781,16 @@ class ViewerPanel(ttk.Frame):
             self._foot_cards = self._cards[:]
             self.rail_tools = ttk.Frame(inner, style="ViewerCard.TFrame")
             self.rail_tools.grid(row=0, column=0, sticky="ew")
-            host = ttk.Frame(inner, style="ViewerCard.TFrame")
-            host.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-            side = "right"
         else:
             host = ttk.Frame(self)
             host.grid(row=0, column=1, sticky="ew", pady=(0, 4))
             ttk.Label(host, textvariable=self._bar_status,
                       style="Hint.TLabel").pack(side="left")
-            side = "right"
-        # packed right-to-left, so they read Controls | Close | Fullscreen. The
-        # foot's width is the rail's: there they share it by their words
-        foot = dict(style="ViewerStep.TButton") if rail_tools else {}
-        self.fs_btn = ttk.Button(host, text="⛶  Fullscreen",
-                                 width=0 if rail_tools else 13,
-                                 command=self.toggle_fullscreen,
-                                 state="disabled", **foot)
-        self.fs_btn.pack(side=side, padx=(4, 0), fill="x", expand=rail_tools)
-        self.stop_btn = ttk.Button(host, text="✕  Close",
-                                   width=0 if rail_tools else 9,
-                                   command=self.stop, state="disabled", **foot)
-        self.stop_btn.pack(side=side, padx=(4, 0), fill="x", expand=rail_tools)
-        self.controls_btn = ttk.Button(host, text="ⓘ  Controls",
-                                       width=0 if rail_tools else 11,
-                                       command=self._toggle_legend,
-                                       state="disabled", **foot)
-        self.controls_btn.pack(side=side, padx=(4 if not rail_tools else 0, 0),
-                               fill="x", expand=rail_tools)
-
+        # with rail_tools these go on the transport bar, and Close on the page's
+        # own foot card (gui_shell)
+        self._tool_host = None if rail_tools else host
+        if not rail_tools:
+            self._build_window_buttons(host)
         # -- viewport ---------------------------------------------------------#
         self.viewport = EmbedViewport(self, dark=self._is_dark())
         self.viewport.grid(row=1, column=0, columnspan=2, sticky="nsew")
@@ -790,6 +824,21 @@ class ViewerPanel(ttk.Frame):
         self._send({"t": "key", "sym": sym, "char": "",
                     "shift": False, "ctrl": False})
 
+    def _build_window_buttons(self, host):
+        """Shortcuts, Close and Fullscreen on the status bar of a panel that
+        has no rail."""
+        self.fs_btn = ttk.Button(host, text="Fullscreen", width=14,
+                                 command=self.toggle_fullscreen,
+                                 state="disabled")
+        self.fs_btn.pack(side="right", padx=(4, 0))
+        self.stop_btn = ttk.Button(host, text="Close", width=8,
+                                   command=self.stop, state="disabled")
+        self.stop_btn.pack(side="right", padx=(4, 0))
+        self.controls_btn = ttk.Button(host, text="Shortcuts", width=10,
+                                       command=self._toggle_legend,
+                                       state="disabled")
+        self.controls_btn.pack(side="right", padx=(4, 0))
+
     def _build_transport(self, parent):
         """The panel's transport bar (in native fullscreen the CHILD draws its
         own timeline in-window instead). Every scale registers in self._scales
@@ -797,36 +846,27 @@ class ViewerPanel(ttk.Frame):
         bar = ttk.Frame(parent, padding=(8, 4, 8, 4), borderwidth=1,
                         relief="solid")
         bar.columnconfigure(5, weight=1)
-        self._speed_var = tk.StringVar(value="")
-        # the play button's text box fits the longer word, measured, so the
-        # button keeps one width across Play <-> Pause; the icon is an image
-        # beside it (_set_play_label), outside that box
-        font = tkfont.nametofont(ttk.Style().lookup("TButton", "font")
-                                 or "TkDefaultFont")
-        play_w = -(-max(font.measure("Play"), font.measure("Pause"))
-                   // max(1, font.measure("0")))
-        self._tbtn = {
-            "restart": ttk.Button(bar, text="⏮", width=3,
-                                  command=lambda: self._press_role("restart")),
-            "play": ttk.Button(bar, text="Play", width=play_w, compound="left",
-                               command=lambda: self._press_role("play")),
-            "slower": ttk.Button(bar, text="−", width=3,
-                                 command=lambda: self._press_role("slower")),
-            "faster": ttk.Button(bar, text="+", width=3,
-                                 command=lambda: self._press_role("faster")),
-        }
+        self._speed_var = tk.StringVar(value="1×")
+        self._tbtn = {}
+        for col, (role, word, tip) in enumerate((
+                ("restart", "Restart", "Back to the start"),
+                ("play", "Play", "Play or pause (Space)"),
+                ("slower", "Slower", "Halve the playback speed"),
+                ("faster", "Faster", "Double the playback speed"))):
+            btn = ttk.Button(bar, text=word, compound="image",
+                             style="ViewerTool.TButton",
+                             command=lambda r=role: self._press_role(r))
+            gui_tips.add_tip(btn, tip)
+            btn.grid(row=0, column=(0, 1, 2, 4)[col],
+                     padx=(0, gui_fonts.SP["m"]) if role in ("play", "faster")
+                     else 0)
+            self._tbtn[role] = btn
+        self._play_showing = None
         self._make_play_icons()
         self._set_play_label("Play")
-        gui_tips.add_tip(self._tbtn["restart"], "Restart from the beginning")
-        gui_tips.add_tip(self._tbtn["slower"], "Slower playback")
-        gui_tips.add_tip(self._tbtn["faster"], "Faster playback")
-        self._tbtn["restart"].grid(row=0, column=0, padx=(0, 4))
-        self._tbtn["play"].grid(row=0, column=1, padx=(0, 10))
-        self._tbtn["slower"].grid(row=0, column=2)
-        self._speed_lbl = ttk.Label(bar, textvariable=self._speed_var, width=6,
-                                    anchor="center", style="Hint.TLabel")
+        self._speed_lbl = ttk.Label(bar, textvariable=self._speed_var, width=5,
+                                    anchor="center")
         self._speed_lbl.grid(row=0, column=3)
-        self._tbtn["faster"].grid(row=0, column=4, padx=(0, 10))
         scale = ttk.Scale(bar, from_=0.0, to=max(self._total, 1e-6),
                           orient="horizontal", command=self._on_scale)
         scale.grid(row=0, column=5, sticky="ew")
@@ -834,8 +874,22 @@ class ViewerPanel(ttk.Frame):
         scale.bind("<ButtonRelease-1>",
                    lambda e, s=scale: self._on_scale_release(s))
         self._scales.append(scale)
-        ttk.Label(bar, textvariable=self._time_var,
-                  style="Hint.TLabel").grid(row=0, column=6, padx=(8, 0))
+        ttk.Label(bar, textvariable=self._time_var).grid(
+            row=0, column=6, padx=(gui_fonts.SP["s"], 0))
+        if self._tool_host is None:
+            ttk.Frame(bar, style="Hairline.TFrame", width=1).grid(
+                row=0, column=7, sticky="ns", padx=gui_fonts.SP["s"], pady=2)
+            self.controls_btn = ttk.Button(
+                bar, text="Shortcuts", style="ViewerTool.TButton",
+                command=self._toggle_legend, state="disabled")
+            self.controls_btn.grid(row=0, column=8)
+            self.fs_btn = ttk.Button(
+                bar, text="Fullscreen", style="ViewerTool.TButton",
+                command=self.toggle_fullscreen, state="disabled")
+            self.fs_btn.grid(row=0, column=9)
+            self.stop_btn = ttk.Button(
+                self.rail_tools, text="Close simulation",
+                style="ViewerBtn.TButton", command=self.stop, state="disabled")
         return bar
 
     def _press_role(self, role):
@@ -847,7 +901,6 @@ class ViewerPanel(ttk.Frame):
             # contrary one for a moment rather than flick back.
             playing = not bool((self._last_state or {}).get("playing"))
             self._play_expect = (playing, time.perf_counter() + 1.0)
-            self._sync_state_tag({"playing": playing})
             self._set_play_label("Pause" if playing else "Play")
         cid = self._role_ids.get(role)
         if cid is not None:
@@ -875,28 +928,40 @@ class ViewerPanel(ttk.Frame):
             pass
 
     def _make_play_icons(self):
-        """(Re)draw the play/pause icons in the palette's text colours, a normal
+        """(Re)draw the transport's icons in the palette's text colours, a normal
         and a disabled copy of each, sized to the button font's ascent."""
         pal = gui_widgets._PAL
-        font = tkfont.nametofont(ttk.Style().lookup("TButton", "font")
-                                 or "TkDefaultFont")
-        size = max(7, round(font.metrics("ascent") * 0.7))
+        font = tkfont.nametofont("MewBody")
+        size = max(8, round(font.metrics("ascent") * 0.85))
         self._play_icons = {
             (kind, st): _transport_icon(self, kind, size, pal[key])
-            for kind in ("play", "pause")
+            for kind in ("play", "pause", "restart", "minus", "plus")
             for st, key in (("on", "fg"), ("off", "disabled"))}
+        for role, kind in (("restart", "restart"), ("slower", "minus"),
+                           ("faster", "plus"),
+                           ("play", "pause" if self._play_showing
+                            else "play")):
+            self._icon_on(self._tbtn[role], kind)
 
-    def _set_play_label(self, label):
-        playing = (label or "").strip().lower().startswith("pause")
-        self._play_showing = playing
-        kind = "pause" if playing else "play"
+    def _icon_on(self, btn, kind):
         icons = self._play_icons
         try:
-            self._tbtn["play"].configure(
-                text="Pause" if playing else "Play",
-                image=(icons[(kind, "on")], "disabled", icons[(kind, "off")]))
+            btn.configure(image=(icons[(kind, "on")], "disabled",
+                                 icons[(kind, "off")]))
         except tk.TclError:
             pass
+
+    def _set_play_label(self, label):
+        """The play button's word (what an agent and the finder read) and icon."""
+        playing = (label or "").strip().lower().startswith("pause")
+        if playing == self._play_showing:
+            return
+        self._play_showing = playing
+        try:
+            self._tbtn["play"].configure(text="Pause" if playing else "Play")
+        except tk.TclError:
+            return
+        self._icon_on(self._tbtn["play"], "pause" if playing else "play")
 
     def _place_overlays(self, _e=None):
         """Lay the rail, its foot card and the transport bar over the picture.
@@ -917,16 +982,30 @@ class ViewerPanel(ttk.Frame):
         m = gui_fonts.SP["m"]
         bar_h = max(self.transport.winfo_reqheight(), 28)
         room = H - 2 * m
+        foot_h = self._foot.winfo_reqheight() if self._foot is not None else 0
+        body = self._rail_scroller.body if self._rail_scroller else None
+        # place nothing when no size changed: gui_curtain would read it as a
+        # layout change and hold a still picture over the Simulation
+        parts = [w for w in (self.rail, self.transport, self._foot)
+                 if w is not None]
+        key = (W, H, rail_w, bar_h, foot_h,
+               body.winfo_reqheight() if body is not None else None)
+        if _e is not None and key == getattr(self, "_overlays_at", None) \
+                and all(w.winfo_manager() == "place" for w in parts):
+            return
+        self._overlays_at = key
         if self._foot is not None:
-            foot_h = self._foot.winfo_reqheight()
             room -= foot_h + m
             self._foot.place(in_=vp, x=m, y=H - m - foot_h, width=rail_w,
                              height=foot_h)
             self._foot.lift()
-        body = self._rail_scroller.body if self._rail_scroller else None
         want = body.winfo_reqheight() + 2 if body is not None else room
         self.rail.place(in_=vp, x=m, y=m, width=rail_w, height=min(want, room))
         left = m + rail_w + m
+        # wrap to what the rail leaves on both sides, so the centered words
+        # never run under it
+        vp.configure(wraplength=max(W - 2 * left, 160))
+        self._sync_reopen()
         self.transport.place(in_=vp, x=left, y=H - m - bar_h, anchor="nw",
                              width=max(W - left - m, 240), height=bar_h)
         self.rail.lift()
@@ -944,19 +1023,23 @@ class ViewerPanel(ttk.Frame):
         self._last_readout = []
         self._docked = self._dock_asked = False
         self.state = "starting"
-        self._bar_status.set(subtitle or "starting…")
+        self._bar_status.set(subtitle or "Loading…")
         # it opens by itself: a 20-layer graft took ~30 s here with nothing
         # said, and was mistaken for a blank page waiting on a button
-        self.viewport.say("Starting the viewer…\n\nIt opens by itself. A large "
-                          "design can take up to a minute.")
+        self.viewport.say("Loading the simulation…" if self.role == "unified"
+                          else "Loading the 3D view…")
+        self._sync_reopen()
         try:
             self.session = EmbedSession(self.app.root, argv, self._on_event)
         except Exception as exc:  # noqa: BLE001
             self.state = "crashed"
-            self.viewport.say(f"Could not start the viewer\n({exc})")
+            self.viewport.say(f"The viewer could not be started.\n{exc}")
             return
         self.viewport.attach(self.session)
         self.stop_btn.configure(state="normal")
+        hook = getattr(self.app, "_viewer_running_changed", None)
+        if callable(hook):              # the page offers Close while it loads
+            hook(self.role, False)
 
     def stop(self, quiet=False):
         """Close the child (the panel returns to its idle state). A native
@@ -986,6 +1069,36 @@ class ViewerPanel(ttk.Frame):
         started or ended) while no viewer is open."""
         if self.state == "idle" and self.session is None:
             self.viewport.say(self._idle_text())
+        self._sync_reopen()
+
+    def _reopen_drop(self):
+        """How far below the middle the button sits: clear of the words, which
+        wrap to more lines in a small window."""
+        return max(gui_fonts.dpi_px(self, 26), self.viewport.winfo_reqheight()
+                   // 2 + gui_fonts.dpi_px(self, 12))
+
+    def _sync_reopen(self):
+        """Show the Open simulation button in the empty picture while nothing
+        is open and `can_reopen()` (set by the page) allows it."""
+        want = False
+        if self.state in ("idle", "crashed") and callable(self.can_reopen):
+            try:
+                want = bool(self.can_reopen())
+            except Exception:  # noqa: BLE001 -- a page hook never breaks idle
+                want = False
+        if want and self._reopen_btn is None:
+            # a sibling of the picture: a Label draws over its own children
+            self._reopen_btn = ttk.Button(self.viewport.master,
+                                          text="Open simulation",
+                                          command=self.relauncher)
+        if self._reopen_btn is None:
+            return
+        if want:
+            self._reopen_btn.place(in_=self.viewport, relx=0.5, rely=0.5,
+                                   anchor="n", y=self._reopen_drop())
+            self._reopen_btn.lift(self.viewport)
+        else:
+            self._reopen_btn.place_forget()
 
     def _to_idle(self):
         self.state = "idle"
@@ -993,13 +1106,14 @@ class ViewerPanel(ttk.Frame):
         self._bar_status.set("")
         self.viewport.say(self._idle_text())
         self.stop_btn.configure(state="disabled")
-        self.fs_btn.configure(state="disabled", text="⛶  Fullscreen")
+        self.fs_btn.configure(state="disabled", text="Fullscreen")
         self.controls_btn.configure(state="disabled")
         self._close_legend()
         if self._no_rail:
             self.transport.grid_forget()
         else:
             self._set_running(False)
+        self._sync_reopen()
 
     def _on_destroy(self, _e=None):
         if self.session is not None:
@@ -1098,7 +1212,6 @@ class ViewerPanel(ttk.Frame):
                         or time.perf_counter() > exp[1]):
                     self._play_expect = None
             if self._play_expect is None:
-                self._sync_state_tag(msg)
                 if "playing" in msg:             # the truth, not the label
                     self._set_play_label("Pause" if msg["playing"] else "Play")
         elif kind == "frame":
@@ -1157,36 +1270,32 @@ class ViewerPanel(ttk.Frame):
         self.state = "crashed"
         tail = (msg.get("stderr") or "").strip()
         code = msg.get("code")
-        # its stderr tail is the child's own chatter ("slide offset: ..."),
-        # which explains nothing to a researcher: it goes to the Log below.
-        # A Windows exception status is named in hex, not as a 10-digit
-        # decimal, and is almost always memory on a large print
+        # its stderr tail and the exit code explain nothing to a researcher:
+        # both go to the Log below
         crashed = isinstance(code, int) and (code < 0 or code > 0x7FFFFFFF)
-        why = ("it crashed (Windows status 0x%08X), most often from running "
-               "out of memory on a large print" % (code & 0xFFFFFFFF)
-               if crashed else "exit code %s" % code)
-        if self.role == "unified":
-            self.viewport.say(
-                f"The simulation stopped unexpectedly: {why}.\n\n"
-                "Try a lighter Display quality, such as Lines (instant), "
-                "then press Open simulation. The Log page has the details. "
-                "The rest of the app is unaffected.")
-        else:
-            self.viewport.say(
-                f"The live view stopped unexpectedly: {why}.\n\n"
-                "The Log page has the details. The rest of the app is "
-                "unaffected.")
-        self._bar_status.set("stopped unexpectedly")
+        oom = (isinstance(code, int) and code & 0xFFFFFFFF == 0xC0000017
+               or "memoryerror" in tail.lower() or "bad_alloc" in tail.lower())
+        name = "simulation" if self.role == "unified" else "3D view"
+        self.viewport.say((f"The {name} stopped: out of memory." if oom
+                           else f"The {name} crashed." if crashed
+                           else f"The {name} stopped because of an error.")
+                          + (" A lower display quality uses less memory."
+                             if oom and self.role == "unified" else "")
+                          + "\nDetails are in the Log.")
+        self._bar_status.set("Stopped")
         self.fs_btn.configure(state="disabled")
         self.stop_btn.configure(state="disabled")
         if self._no_rail:
             self.transport.grid_forget()
         else:
             self._set_running(False)
-        # the full tail belongs in the Log page for a real diagnosis
-        if tail and hasattr(self.app, "append_log"):
-            self.app.append_log(f"\n[embedded {self.role} viewer exited "
-                                f"{msg.get('code')}]\n{tail}\n")
+        self._sync_reopen()
+        # name a Windows exception status in hex, not as a 10-digit decimal
+        if hasattr(self.app, "append_log"):
+            status = ("Windows status 0x%08X" % (code & 0xFFFFFFFF) if crashed
+                      else "exit code %s" % code)
+            self.app.append_log("\nThe %s stopped (%s)\n%s" % (
+                name, status, tail + "\n" if tail else ""))
 
     # -- the control rail ----------------------------------------------------------#
     def _clear(self, parent):
@@ -1194,14 +1303,14 @@ class ViewerPanel(ttk.Frame):
             w.destroy()
 
     def _build_rail(self, rail, hello):
-        """Fill the control rail from the hello spec: a title row with the play
-        state, the readout, then the controls as TABS over one fixed-height card.
+        """Fill the control rail from the hello spec: the readout, then the
+        controls as TABS over one fixed-height area.
 
         Every tab's pane sits in the SAME grid cell and the shown one is raised,
         so the card is always as tall as the tallest tab: switching tabs never
         moves anything below or beside it. Buttons that carry a `role` are drawn
         elsewhere (the transport bar, the readout's steppers) and skipped here;
-        buttons that carry a `toggle` are drawn as switches."""
+        buttons that carry a `toggle` are drawn as check boxes."""
         self._clear(rail)
         self._hud_max_lines = 0               # readout height re-measures per viewer
         self._label_vars = {}
@@ -1217,7 +1326,6 @@ class ViewerPanel(ttk.Frame):
         self._listing = None
         self._rule_frames = []
         self._rail_inputs = []
-        self._title_lbl = None
         self._rail_sig = _rail_signature(hello)
         self._role_ids = {c["role"]: c["id"]
                           for c in hello.get("controls", []) if c.get("role")}
@@ -1237,32 +1345,11 @@ class ViewerPanel(ttk.Frame):
         r = 0
         GAP = gui_fonts.SP["s"]
 
-        # title row: the viewer's name + a Paused/Playing chip (the file name is
-        # already in the foot card, so the subtitle is not repeated here)
-        head = ttk.Frame(body, style="Sidebar.TFrame")
-        head.grid(row=r, column=0, sticky="ew", pady=(0, GAP))
-        head.columnconfigure(0, weight=1)
-        r += 1
-        title = (hello.get("title") or "").strip()
-        self._title_lbl = ttk.Label(head, text=title, style="Wordmark.TLabel")
-        self._title_lbl.grid(row=0, column=0, sticky="w")
-        # a fixed width (the longer word) and centred text: Paused <-> Playing
-        # changes the words and the colours, never the chip's size
-        self._state_tag = tk.Label(head, text="Paused", font="MewHint", padx=7,
-                                   pady=1, bd=0, highlightthickness=1,
-                                   width=len("Playing"), anchor="center")
-        self._state_tag.grid(row=0, column=1, sticky="e", padx=(8, 0))
-        if hello.get("has_transport") and self.session is not None:
-            self._sync_state_tag(self._last_state or {"playing": False})
-        else:
-            # nothing loaded: no Paused chip, which would say a run is sitting
-            # stopped when there is none (the viewport says what to do instead)
-            self._state_tag.grid_remove()
         # the readout: a labelled table when the child sends rows, else the
         # HUD text block (a viewer that only has text keeps working). The table
         # is drawn now, from _READOUT_ROWS, not when the first readout lands.
         if hello.get("has_rows"):
-            card, inner = self._card(body)
+            card, inner = self._card(body, flat=True)
             card.grid(row=r, column=0, sticky="ew", pady=(0, GAP))
             r += 1
             table = ttk.Frame(inner, style="ViewerCard.TFrame")
@@ -1280,12 +1367,9 @@ class ViewerPanel(ttk.Frame):
             self._readout["top"] = "table"
             self._paint_cards()
         elif hello.get("has_readout", True):
-            ttk.Label(body, text="READOUT", style="SidebarSection.TLabel").grid(
-                row=r, column=0, sticky="w")
-            r += 1
             hud = ttk.Label(body, textvariable=self._hud_var, font="MewBody",
                             justify="left")
-            hud.grid(row=r, column=0, sticky="w", pady=(2, 4))
+            hud.grid(row=r, column=0, sticky="w", pady=(0, 4))
             self._style_rail_label(hud)
             r += 1
 
@@ -1306,7 +1390,7 @@ class ViewerPanel(ttk.Frame):
                     lb.configure(padx=6)
                 bar.grid(row=r, column=0, sticky="ew", pady=(0, 4))
                 r += 1
-            card, inner = self._card(body)
+            card, inner = self._card(body, flat=True)
             card.grid(row=r, column=0, sticky="ew")
             r += 1
             for key in keys:
@@ -1340,22 +1424,13 @@ class ViewerPanel(ttk.Frame):
         self._set_running(self.session is not None)
 
     def _build_rail_toggle(self, pane, r, spec):
-        """One switch row: the name left, the switch right. Clicking the name
-        toggles too, so the whole row is the target."""
+        """One show/hide check box."""
         cid = spec["id"]
-        row = ttk.Frame(pane, style="ViewerCard.TFrame")
-        row.grid(row=r, column=0, sticky="ew", pady=2)
-        row.columnconfigure(0, weight=1)
-        press = lambda cid=cid: self._send({"t": "btn", "id": cid})
-        name = ttk.Label(row, text=spec["toggle"], style="ViewerCard.TLabel",
-                         cursor="hand2")
-        name.grid(row=0, column=0, sticky="w")
-        sw = gui_widgets.ToggleSwitch(row, on=spec.get("on", False),
-                                      command=press)
-        sw.grid(row=0, column=1, sticky="e")
-        name.bind("<Button-1>", lambda _e, sw=sw: sw.invoke())
+        sw = _RailCheck(pane, spec["toggle"], spec.get("on", False),
+                        lambda cid=cid: self._send({"t": "btn", "id": cid}))
+        sw.grid(row=r, column=0, sticky="w", pady=1)
         self._toggles[cid] = sw
-        # its name, for an agent that sets the switch by it
+        # its name, for an agent that sets the box by it
         self.__dict__.setdefault("_toggle_names", {})[cid] = spec["toggle"]
         self._rail_inputs.append(sw)
         return r + 1
@@ -1382,13 +1457,8 @@ class ViewerPanel(ttk.Frame):
         return r + 1
 
     def _fill_rail(self, hello):
-        """A hello whose layout matches the built rail: bring the title, the
-        switch positions and the button labels up to date without rebuilding."""
-        try:
-            if self._title_lbl is not None:
-                self._title_lbl.configure(text=(hello.get("title") or "").strip())
-        except tk.TclError:
-            pass
+        """Bring the check boxes and button labels up to date from a hello whose
+        layout matches the built rail, without rebuilding."""
         for spec in hello.get("controls", []):
             cid = spec.get("id")
             sw = self._toggles.get(cid)
@@ -1404,13 +1474,13 @@ class ViewerPanel(ttk.Frame):
 
     def _set_running(self, running):
         """Idle and running are one layout. Idle greys every control, empties
-        the readout, resets the transport and hides the Paused chip; a viewer's hello
-        enables them and its streams fill them."""
+        the readout and resets the transport; a viewer's hello enables them and
+        its streams fill them."""
         state = "normal" if running else "disabled"
         for w in self._rail_inputs:
             try:
-                if isinstance(w, gui_widgets.ToggleSwitch):
-                    w.set_enabled(running)
+                if isinstance(w, _RailCheck):
+                    w.configure(state=state)
                     if not running:
                         w.set(False)
                 elif isinstance(w, ttk.Scale):
@@ -1424,11 +1494,16 @@ class ViewerPanel(ttk.Frame):
                 btn.configure(state=state)
             except tk.TclError:
                 pass
+        self._scrub_guard = True
         for scale in self._scales:
             try:
-                scale.state(["!disabled"] if running else ["disabled"])
+                scale.state(["!disabled"])
+                if not running:
+                    scale.set(0.0)          # a disabled scale ignores set()
+                    scale.state(["disabled"])
             except tk.TclError:
                 pass
+        self._scrub_guard = False
         # the page's own tools that need an open viewer (the micrograph
         # buttons) follow the same idle/running switch
         hook = getattr(self.app, "_viewer_running_changed", None)
@@ -1442,17 +1517,10 @@ class ViewerPanel(ttk.Frame):
         self._last_state = None
         self._play_expect = None
         self._set_readout([], "")
-        if self._state_tag is not None and _widget_alive(self._state_tag):
-            self._state_tag.grid_remove()       # idle: nothing to call Paused
+        self._set_listing(None)
         self._set_play_label("Play")
         self._time_var.set(f"{_fmt_time(0.0)} / {_fmt_time(0.0)}")
-        self._speed_var.set("")
-        self._scrub_guard = True
-        try:
-            for scale in self._scales:
-                scale.set(0.0)
-        finally:
-            self._scrub_guard = False
+        self._speed_var.set("1×")
 
     def _reveal_rail_tab(self, key):
         """Bring one rail tab to the front, by name. The Ctrl+F finder's reveal
@@ -1479,17 +1547,32 @@ class ViewerPanel(ttk.Frame):
         ro = self._readout
         if ro is None or not _widget_alive(ro["table"]):
             return
-        got = {(row.get("g", ""), row.get("k", "")): row for row in rows}
+        got = viewer_sidebar_spec.readout_by_row(rows)
         # the move is named as the saved and sent file spells it, not as the
         # scratch copy the viewer plays ("G0" there, "G1" in the file)
         spell = getattr(self.app, "_readout_move_as_saved", None)
         for key, var in self._readout_vals.items():
             row = got.get(key)
             text = row.get("v", "") if row is not None else _EMPTY_VALUE
-            if key[1] == "Move" and row is not None and callable(spell):
+            if key[1] == "Command" and row is not None and callable(spell):
                 text = spell(text)
             if var.get() != text:
                 var.set(text)
+            if not self._rail_wide and viewer_sidebar_spec.is_wide(
+                    _READOUT_BY_KEY[key], text):
+                self._rail_wide = True      # a turning print: widen, once
+                self._fit_rail_width({"has_rows": True})
+            name = row.get("k", key[1]) if row is not None else key[1]
+            warn = bool(row is not None and row.get("warn"))
+            val = self._readout_labels.get(key)
+            if val is not None and warn != (key in self._readout_warned):
+                (self._readout_warned.add if warn
+                 else self._readout_warned.discard)(key)
+                val.configure(style="ViewerCardWarn.TLabel" if warn
+                              else "ViewerCard.TLabel")
+            label = self._readout_keys[key]
+            if str(label.cget("text")) != name:   # a row standing in ("at")
+                label.configure(text=name)
         # This runs on every readout of a playing clock, so it raises only on a
         # change: a repeated raise reads to gui_curtain as a layout still in
         # progress, and the cover stayed up over the picture for its whole 4 s.
@@ -1506,6 +1589,9 @@ class ViewerPanel(ttk.Frame):
     def _build_readout_table(self, table, rows, knobs):
         self._clear(table)
         self._readout_vals = {}
+        self._readout_keys = {}
+        self._readout_labels = {}
+        self._readout_warned = set()
         self._rule_frames = []
         r = 0
         group = None
@@ -1522,7 +1608,7 @@ class ViewerPanel(ttk.Frame):
                     self._rule_frames.append(table.grid_slaves(row=r)[0])
                     r += 1
                 if g:
-                    ttk.Label(table, text=g.upper(),
+                    ttk.Label(table, text=g,
                               style="ViewerCardGroup.TLabel").grid(
                         row=r, column=0, columnspan=2, sticky="w", pady=(0, 2))
                     r += 1
@@ -1533,6 +1619,7 @@ class ViewerPanel(ttk.Frame):
             klabel.grid(row=r, column=0, sticky="w", padx=(0, 10), pady=1)
             var = tk.StringVar(value=_EMPTY_VALUE)
             self._readout_vals[key] = var
+            self._readout_keys[key] = klabel
             knob = row.get("knob") if row.get("knob") in knobs else None
             if knob:
                 cell = ttk.Frame(table, style="ViewerCard.TFrame")
@@ -1557,6 +1644,7 @@ class ViewerPanel(ttk.Frame):
                 vlabel = ttk.Label(table, textvariable=var,
                                    style="ViewerCard.TLabel")
                 vlabel.grid(row=r, column=1, sticky="w", pady=1)
+                self._readout_labels[key] = vlabel
                 if key in _LISTING_REPLACES:
                     listing_rows.append((r, klabel, vlabel))
             r += 1
@@ -1571,7 +1659,7 @@ class ViewerPanel(ttk.Frame):
         self._build_listing(table, listing_rows)
 
     def _build_listing(self, table, listing_rows):
-        """The g-code listing, built hidden in the place of the Line and Move
+        """The g-code listing, built hidden in the place of the Line and Command
         rows (it shows when the viewer's "G-code listing" switch is on)."""
         self._listing = None
         if not listing_rows:
@@ -1595,7 +1683,10 @@ class ViewerPanel(ttk.Frame):
         if lst is None or not _widget_alive(lst["text"]):
             return
         pal = gui_widgets._PAL
-        lst["text"].configure(bg=pal.get("card", "#ffffff"), fg=pal["fg"])
+        edge = pal.get("border", pal["hairline"])
+        lst["text"].configure(bg=pal.get("card", "#ffffff"), fg=pal["fg"],
+                              highlightthickness=1, highlightbackground=edge,
+                              highlightcolor=edge)
         lst["text"].tag_configure("num", foreground=pal["hint"])
         lst["text"].tag_configure("cur", background=pal["select_bg"],
                                   foreground=pal["select_fg"])
@@ -1632,47 +1723,22 @@ class ViewerPanel(ttk.Frame):
                 room = max(_LISTING_COLS - len(num), 4)
                 body = body if len(body) <= room else body[:room - 1] + "…"
                 text.insert("end", num, ("cur" if now else "num",))
-                text.insert("end", body.ljust(room) if now else body,
+                # tag the line's end too, so its band runs the width of the box
+                text.insert("end", body + "\n" * (i < len(lines) - 1),
                             ("cur",) if now else ())
-                if i < len(lines) - 1:
-                    text.insert("end", "\n")
             text.configure(state="disabled")
         except tk.TclError:
             pass
 
-    def _sync_state_tag(self, msg):
-        tag = self._state_tag
-        if tag is None or not _widget_alive(tag) or "playing" not in msg:
-            return
-        pal = gui_widgets._PAL
-        playing = bool(msg.get("playing"))
-        try:
-            if self.session is None:
-                # nothing loaded: no chip at all, from any caller (a retheme
-                # re-syncs it too), since "Paused" would say a run is sitting
-                # stopped when there is none
-                tag.grid_remove()
-                return
-            if playing:
-                tag.configure(text="Playing", bg=pal["select_bg"],
-                              fg=pal["select_fg"],
-                              highlightbackground=pal["select_bg"])
-            else:
-                ok = pal.get("st_ok", pal["fg"])
-                tag.configure(text="Paused", bg=pal.get("card", "#ffffff"),
-                              fg=ok, highlightbackground=ok)
-            if not tag.winfo_manager():      # per state message: see _set_readout
-                tag.grid()
-        except tk.TclError:
-            pass
-
     # -- cards ------------------------------------------------------------------ #
-    def _card(self, parent):
-        """A rail card: a hairline-ringed surface in the palette's card tone.
+    def _card(self, parent, flat=False):
+        """A block of the rail in the rail's own tone. `flat`: part of the rail,
+        with no edge of its own; otherwise a floating box with one (the foot).
         Returns (card, inner) -- build into `inner`, grid `card`."""
-        card = tk.Frame(parent, bd=0, highlightthickness=1)
+        card = tk.Frame(parent, bd=0, highlightthickness=0 if flat else 1)
         inner = tk.Frame(card, bd=0, highlightthickness=0)
-        inner.pack(fill="both", expand=True, padx=10, pady=8)
+        inner.pack(fill="both", expand=True, padx=0 if flat else 10,
+                   pady=0 if flat else 8)
         inner.columnconfigure(0, weight=1)
         inner.rowconfigure(0, weight=1)
         self._cards.append((card, inner))
@@ -1689,7 +1755,7 @@ class ViewerPanel(ttk.Frame):
         the palette changed: every ttk.Style().configure restyles EVERY ttk
         widget in the app, which made a rail rebuild take seconds."""
         pal = gui_widgets._PAL
-        card = pal.get("card", "#ffffff")
+        card = pal.get("sidebar", "#ffffff")
         key = (card, pal["fg"], pal["hint"], pal["hairline"])
         if ViewerPanel._styled_for == key:
             return
@@ -1698,16 +1764,30 @@ class ViewerPanel(ttk.Frame):
         st.configure("ViewerCard.TFrame", background=card)
         st.configure("ViewerCard.TLabel", background=card, foreground=pal["fg"],
                      font="MewBody")
+        st.configure("ViewerCardWarn.TLabel", background=card, font="MewBody",
+                     foreground=pal.get("st_warn", "#9a5b00"))
         st.configure("ViewerCardKey.TLabel", background=card,
                      foreground=pal["hint"], font="MewBody")
         st.configure("ViewerCardGroup.TLabel", background=card,
-                     foreground=pal["hint"], font="MewNavSection")
-        # a tick box on a card (the Simulation's "Lower the quality to fit
-        # memory"): the card behind it in every state, not the page's
+                     foreground=pal["fg"], font="MewHeading")
+        # a check box on the rail: the rail behind it in every state
         st.configure("ViewerCard.TCheckbutton", background=card,
                      foreground=pal["fg"], font="MewBody")
         st.map("ViewerCard.TCheckbutton",
-               background=[("active", card), ("!active", card)])
+               background=[("active", card), ("!active", card)],
+               foreground=[("disabled", pal["disabled"])])
+        # the transport's buttons: no edge until the pointer is on them
+        st.configure("ViewerTool.TButton", background=pal["bg"],
+                     foreground=pal["fg"], font="MewBody", relief="flat",
+                     borderwidth=1, bordercolor=pal["bg"], lightcolor=pal["bg"],
+                     darkcolor=pal["bg"], padding=(8, 4), anchor="center")
+        hot = pal.get("hover") or pal.get("active") or pal["hairline"]
+        st.map("ViewerTool.TButton",
+               background=[("disabled", pal["bg"]), ("active", hot)],
+               bordercolor=[("disabled", pal["bg"]), ("active", hot)],
+               lightcolor=[("disabled", pal["bg"]), ("active", hot)],
+               darkcolor=[("disabled", pal["bg"]), ("active", hot)],
+               foreground=[("disabled", pal["disabled"])])
         # the readout's -/+ steppers: ViewerBtn's look, with tight padding so a
         # value fits between them in the rail's width
         opts = ("font", "anchor", "background", "foreground", "borderwidth",
@@ -1722,7 +1802,7 @@ class ViewerPanel(ttk.Frame):
 
     def _paint_cards(self):
         pal = gui_widgets._PAL
-        card_bg = pal.get("card", "#ffffff")
+        card_bg = pal.get("sidebar", "#ffffff")
         for card, inner in self._cards:
             try:
                 if not _widget_alive(card):
@@ -1741,7 +1821,6 @@ class ViewerPanel(ttk.Frame):
             except tk.TclError:
                 pass
         self._paint_listing()
-        self._sync_state_tag(self._last_state or {"playing": False})
 
     # -- the Controls legend popup ------------------------------------------------ #
     def _toggle_legend(self):
@@ -1762,8 +1841,8 @@ class ViewerPanel(ttk.Frame):
         r = 0
         for section, rows in self._legend:
             if section:
-                tk.Label(frame, text=section.upper(), font="MewNavSection",
-                         bg=pal.get("card"), fg=pal["hint"], anchor="w").grid(
+                tk.Label(frame, text=section, font="MewHeading",
+                         bg=pal.get("card"), fg=pal["fg"], anchor="w").grid(
                     row=r, column=0, columnspan=2, sticky="w", padx=12,
                     pady=(10 if r == 0 else 8, 2))
                 r += 1
@@ -1782,9 +1861,8 @@ class ViewerPanel(ttk.Frame):
         btn = self.controls_btn
         x = btn.winfo_rootx() + btn.winfo_width() - top.winfo_reqwidth()
         y = btn.winfo_rooty() + btn.winfo_height() + 4
-        if self._foot is not None:           # in the foot card: beside the rail
-            x = self.rail.winfo_rootx() + self.rail.winfo_width() + 4
-            y = btn.winfo_rooty() + btn.winfo_height() - top.winfo_reqheight()
+        if self._tool_host is None:          # on the transport bar: above it
+            y = self.transport.winfo_rooty() - 4 - top.winfo_reqheight()
         top.geometry(f"+{max(0, x)}+{y}")
         top.deiconify()
         top.bind("<Escape>", lambda _e: self._close_legend())
@@ -1805,17 +1883,22 @@ class ViewerPanel(ttk.Frame):
         RAIL_W, so a display-scaled machine (bigger ttk fonts) never clips a
         label. Measured with every readout row holding its widest expected
         value (_READOUT_ROWS' `sample`), so the width is final before any
-        viewer runs. It only ever GROWS: a readout tick, a hello or a close
-        never narrows it, so the viewport beside it never jumps."""
+        viewer runs; only the first rotary reading (a mandrel, five axes)
+        widens it, once, to the `wide` sample. It only ever GROWS: a readout
+        tick, a hello or a close never narrows it, so the viewport beside it
+        never jumps."""
         body = self._rail_scroller.body
         if not _widget_alive(body):
             return
         saved = {k: v.get() for k, v in self._readout_vals.items()}
-        samples = {(r["g"], r["k"]): r["sample"] for r in _READOUT_ROWS}
+        samples = {k: r["wide"] if self._rail_wide and "wide" in r
+                   else r["sample"] for k, r in _READOUT_BY_KEY.items()}
         for key, var in self._readout_vals.items():
             var.set(samples.get(key, var.get()))
         body.update_idletasks()
         need = body.winfo_reqwidth()
+        if self._listing is not None:       # hidden now, shown at this width
+            need = max(need, self._listing["text"].winfo_reqwidth())
         for key, var in self._readout_vals.items():
             var.set(saved[key])
         if hello.get("has_readout", True) and not hello.get("has_rows"):
@@ -2027,12 +2110,16 @@ class ViewerPanel(ttk.Frame):
         except (TypeError, ValueError):
             return
         self._total = total or self._total
-        self._time_var.set(f"{_fmt_time(t)} / {_fmt_time(self._total)}")
+
+        def say(var, text):         # called ten times a second: draw only a change
+            if var.get() != text:
+                var.set(text)
+        say(self._time_var, f"{_fmt_time(t)} / {_fmt_time(self._total)}")
         try:
-            self._speed_var.set(f"x{float(msg['speed']):g}")
+            say(self._speed_var, f"{float(msg['speed']):g}×")
         except (KeyError, TypeError, ValueError):
             pass
-        if not self._scrub_drag:
+        if not self._scrub_drag and any(float(s.get()) != t for s in self._scales):
             self._scrub_guard = True
             try:
                 for scale in self._scales:
@@ -2080,7 +2167,7 @@ class ViewerPanel(ttk.Frame):
 
     # -- fullscreen (native, child-owned; see the class docstring) --------------#
     def toggle_fullscreen(self):
-        """⛶: ask the CHILD to flip its render window to (or from) a native
+        """Fullscreen: ask the CHILD to flip its render window to (or from) a native
         borderless fullscreen surface. State only changes when the child
         replies -- the button is always truthful."""
         if self.session is None or self._hello is None:
@@ -2142,10 +2229,10 @@ class ViewerPanel(ttk.Frame):
         self._fs_native = on
         try:
             if on:
-                self.fs_btn.configure(text="⛶  Exit fullscreen")
-                self.viewport.say("Shown in fullscreen.\nEsc or ⛶ returns.")
+                self.fs_btn.configure(text="Exit fullscreen")
+                self.viewport.say("Shown in fullscreen. Press Esc to return.")
             else:
-                self.fs_btn.configure(text="⛶  Fullscreen")
+                self.fs_btn.configure(text="Fullscreen")
                 if self.session is not None:
                     # resume streaming at the panel's own size
                     self.viewport.say("")
@@ -2264,7 +2351,7 @@ class _EmbedMixin:
 
     # -- micrograph overlay push -------------------------------------------#
     def _unified_import_image(self):
-        """Viewer top-row 'Import image…': open the file dialog (GUI-side) then push
+        """The foot box's 'Import micrograph…': open the file dialog (GUI-side) then push
         the image path DOWN to the open unified viewer as a live layer."""
         if not hasattr(self, "_an_micro_load"):
             return
@@ -2273,15 +2360,13 @@ class _EmbedMixin:
         if micro.pop("_fresh", False):     # a file was picked and read
             if self._push_micrograph_overlay():
                 self.status.set(
-                    os.path.basename(micro["path"]) + " is laid under the "
-                    "scaffold. Fade, move or rotate it on the rail's "
-                    "Micrograph tab, and set its true size with Scale image…")
+                    "Imported " + os.path.basename(micro["path"]))
         sync = getattr(self, "_sync_overlay_buttons", None)
         if callable(sync):
             sync()
 
     def _unified_scale_image(self):
-        """Viewer top-row 'Scale image…': pin a real mm/px on the image (GUI-side 2D
+        """The foot box's 'Set image scale…': pin a real mm/px on the image (GUI-side 2D
         window), then re-push so the overlay rescales in place."""
         if not hasattr(self, "_an_micro_scale_window"):
             return
@@ -2298,9 +2383,7 @@ class _EmbedMixin:
             t="micrograph", image=path, scale_mmpx=micro.get("scale_mmpx"))
         if not pushed:
             try:
-                self.status.set("Nothing is open to lay the image over. "
-                                "Generate a design, or press Open simulation, "
-                                "then import the image again.")
+                self.status.set("Not imported: no simulation is open")
             except Exception:  # noqa: BLE001
                 pass
         return bool(pushed)
@@ -2360,16 +2443,12 @@ class _EmbedMixin:
             the sim page as designed, because that IS what super() selected.
           * Stale deviation colours are handled by _invalidate_analysis, not by
             skipping a panel: a relaunch cannot re-analyze, so carrying the OLD
-            scaffold's deviation onto the new print would be wrong. (Before the
-            U2 merge this loop also skipped a separate "deviation" panel; that
-            role no longer exists -- deviation is an in-scene mode of the one
-            unified Viewer, and a relaunch drops it along with the rest of the
-            scene.)
+            scaffold's deviation onto the new print would be wrong. Deviation
+            is an in-scene mode of the one unified Viewer, and a relaunch
+            drops it along with the rest of the scene.
 
-        GENERATE NEVER NAVIGATES TO THE VIEWER. It briefly did, in 08d4c13, and
-        that was a misreading of the request: what was asked for is that the
-        Viewer loads the newest result WHEN THE USER OPENS IT, not that pressing
-        Generate takes them there. The loading now happens on page entry
+        GENERATE NEVER NAVIGATES TO THE VIEWER: the Viewer loads the newest
+        result WHEN THE USER OPENS IT. The loading happens on page entry
         (`_on_shell_tab_changed` below), and all this does for it is stamp the
         result with `_mark_result_fresh` so entry can tell a stale panel from a
         current one."""
@@ -2417,9 +2496,7 @@ class _EmbedMixin:
     # -- the Viewer loads the newest result WHEN THE USER OPENS IT ---------------#
     #
     # Pressing Generate must leave the user on the page they pressed it from.
-    # What they asked for is the other half: "when you switch to the viewer tab
-    # on your own, it automatically loads the new generated result". So the work
-    # happens on page ENTRY, and the only thing a finished run does is stamp its
+    # The work happens on page ENTRY, and the only thing a finished run does is stamp its
     # result so entry can tell a stale panel from a current one.
     #
     # The stamp is a COUNTER, not the file paths. Every scaffold Generate writes

@@ -54,11 +54,11 @@ def build(app, parent):
             "Coefficient: the sink as a fraction φ of the fiber diameter. "
             "µm or mm: the sink you measured, converted to φ with the fiber "
             "diameter below.")
-    F.entry("Measured fiber diameter", diameter,
+    d_row = F.entry("Measured fiber diameter", diameter,
             "Measure the fiber diameter on the same specimen as the overlap. "
             "It converts a distance into a fraction.", unit="µm")
     message = tk.StringVar(value="")
-    F.live(None, textvariable=message, wrap=440)
+    m_row = F.live(None, textvariable=message, wrap=440)
 
     fields = [fs for fs in mew_calibration.CALIBRATION_FIELDS
               if fs.section == "Fusion" and fs.group == "required"]
@@ -112,6 +112,9 @@ def build(app, parent):
         busy[0] = True
         try:
             unit = mode.get()
+            # both rows are about converting a distance: no distance, no rows
+            for r in (d_row, m_row):
+                r.show(unit != "Coefficient")
             conv, problem = conversion() if unit != "Coefficient" else (None, "")
             message.set(problem or "Distances use the measured fiber diameter and "
                         "current nozzle temperature. The sink limit, φ_max, applies.")

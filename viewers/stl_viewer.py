@@ -990,7 +990,7 @@ def _load_deviation(depo_path, side_path):
         # Floor the colour cap at the float32-storage noise level (defense-in-depth for a
         # legacy sidecar that predates the writer's floor, or a vcap=vmax fallback): a
         # physics-OFF scaffold's only "deviation" is |c|*2^-24 storage dust, which the p99
-        # would otherwise stretch to full red. Supersedes the old max(vtop, 1e-9) guard.
+        # would otherwise stretch to full red.
         # Formula mirrors mew_analysis._DEV_NOISE_ULP_K (K=8); NOT imported here on purpose
         # (stl_viewer stays physics-free: it must run as a bare subprocess).
         max_abs_coord = float(np.abs(depo_xyz).max()) if depo_xyz.size else 0.0
@@ -1287,7 +1287,7 @@ def view(path, gcode_path=None, colors=None, render="exact", embed=None,
             chrome.button(_color_lbl, _color_cb)
 
         # optional overlays: plate / travels / gcode lines. Each shows only
-        # when its actor exists (matches the old behaviour); no colour chip, so
+        # when its actor exists; no colour chip, so
         # the rows read the same as the sim viewers' buttons.
         def _make_actor_toggle(a, name):
             def _lbl():
@@ -1328,8 +1328,7 @@ def view(path, gcode_path=None, colors=None, render="exact", embed=None,
         chrome.button(_lbl, _cb, toggle=(
             "Origin", lambda: bool(origin_actor.GetVisibility())))
 
-        # Print-time estimate: same info the old top-corner label carried,
-        # relocated to the sidebar footer so the 3D view stays clean.
+        # Print-time estimate, in the sidebar footer so the 3D view stays clean.
         if _print_time_secs > 0:
             chrome.footer_section("Info")
             chrome.footer_label(
@@ -1344,7 +1343,7 @@ def view(path, gcode_path=None, colors=None, render="exact", embed=None,
         if chrome.buttons:
             chrome.install_click_handler(interactor)
     else:
-        # Fallback -- gui_viewer_shell not available, keep the old floating
+        # Fallback -- gui_viewer_shell not available: a floating
         # button stack. (Kept minimal; skipping decoration because the modern
         # shell is the target path -- this branch is a safety net.)
         buttons_legacy = []        # list of (text_actor, name, actor)
@@ -1402,8 +1401,7 @@ def view(path, gcode_path=None, colors=None, render="exact", embed=None,
 
 # The option flags the viewer parses, beyond the positional <file.stl>
 # [source.gcode]. --colors drives per-part colour; --render picks the view quality.
-# (The machine-bounds box is gone -- it was a player-only reference and the GUI no
-# longer passes any bounds/home/origin flags to the STL inspector.)
+# (The GUI passes no bounds/home/origin flags to the STL inspector.)
 _VIEWER_FLAGS = ("--colors", "--render", "--deviation", "--thumbnail",
                  "--shots", "--shots-size", "--shots-views")
 
@@ -1742,7 +1740,7 @@ def main(argv):
         for s in rep["shots"]:
             print("%-6s %s" % (s["view"], s["file"]))
         fb = rep["fibre_bounds"]
-        print("source=%s  fibre z %.4f..%.4f mm" % (rep["source"], fb[4], fb[5]))
+        print("source=%s  fiber z %.4f..%.4f mm" % (rep["source"], fb[4], fb[5]))
         if "clearance_mm" in rep:
             # The numbers worth reading before the pictures. The verdict is
             # driven by the UNDERSIDE gap, because that is what "on the plate"
@@ -1753,7 +1751,7 @@ def main(argv):
             u = rep.get("underside_clearance_mm")
             d = rep.get("diameter_mm") or 0.0
             if u is None:
-                print("  fibre diameter unknown -- underside gap not computed")
+                print("  fiber diameter unknown -- underside gap not computed")
             else:
                 tol = max(d * 0.02, 1e-9)
                 if u < -tol:

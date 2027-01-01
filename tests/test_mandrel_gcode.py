@@ -11,9 +11,9 @@ FOUR COMPARATORS, none of them written by the code under test:
      requires the same comparison to reject it.
   2. **Invariants needing no reference.** A layer must return to its own start:
      `u` back where it began AND the mandrel turned a WHOLE number of
-     revolutions. That is the closure McColl's Eqs 3.1/4.2 exist to buy, and it
+     revolutions. That is the closure [S58]'s Eqs 3.1/4.2 exist to buy, and it
      is checkable with no fixture at all.
-  3. **McColl's printed Fig 2a**, the worked example `mew_tube` reproduces: a 1.5 mm mandrel at 20 deg closes at 3.2368 mm with 4 pivot points
+  3. **[S58]'s printed Fig 2a**, the worked example `mew_tube` reproduces: a 1.5 mm mandrel at 20 deg closes at 3.2368 mm with 4 pivot points
      and a 90 deg pivot angle. Here the g-code itself must show that -- four
      passes, and the A word stepping by exactly 90 deg.
   4. **The planar generator, untouched.** Mandrel mode is a sibling emitter, so
@@ -53,7 +53,7 @@ def check(name, ok, detail=""):
                        ("   " + detail) if detail else ""))
 
 
-# McColl Fig 2a / Table 2 row eta = 4: a 1.5 mm-diameter mandrel at 20 deg
+# [S58] Fig 2a / Table 2 row eta = 4: a 1.5 mm-diameter mandrel at 20 deg
 # closes at 3.24 mm with 4 pivot points and a 90 deg pivot angle.
 DIAM, OMEGA, LENGTH = 1.5, 20.0, 3.24
 RADIUS = 0.5 * DIAM
@@ -74,11 +74,10 @@ def _parse(text, radius=RADIUS, **kw):
 
 
 def _commanded(design, layers, start_x=0.0, start_z=0.0, fiber=FIBER):
-    """The path the generator was ASKED for, rebuilt from McColl Eq 6.1 here --
+    """The path the generator was ASKED for, rebuilt from [S58] Eq 6.1 here --
     deliberately a second expression of the same intent, so the round-trip
     compares two independent constructions rather than one function with
-    itself. A LAYER IS ONE WHOLE CIRCUIT, out and back over all `n_pivots`
-    (2026-10-28), and the nozzle steps out one fibre diameter per
+    itself. A LAYER IS ONE WHOLE CIRCUIT, out and back over all `n_pivots`, and the nozzle steps out one fibre diameter per
     layer, so there is one returned array per layer and per circuit.
 
     The pivot ladder is continuous across the whole program, so `t`
@@ -139,9 +138,9 @@ def test_the_roundtrip_harness_can_fail():
 
 
 def test_a_pure_rotation_is_no_longer_dropped():
-    """The defect phase 1 fixed, asserted from the generator's own output: the
-    tube's total circumferential travel must be REAL, not zero. Under the old
-    XYZ-only whitelist a rotary-only component vanished silently."""
+    """Asserted from the generator's own output: the
+    tube's total circumferential travel must be REAL, not zero. An
+    XYZ-only whitelist drops a rotary-only component silently."""
     text = sg.generate_mandrel_gcode(DIAM, LENGTH, OMEGA, FIBER, 1, SPEED)
     got = _parse(text)
     # a full revolution is a CIRCUIT, which is one layer
@@ -158,11 +157,10 @@ def test_a_pure_rotation_is_no_longer_dropped():
 def test_a_layer_closes_on_itself():
     """u returns to its start AND the mandrel turns a whole number of
     revolutions. Fail either and the layer above lands between this one's
-    fibres instead of on them (McColl, Fig 2b).
+    fibres instead of on them ([S58], Fig 2b).
 
     A layer is one whole circuit, so each parsed layer
-    must close on its own. From 2026-09-03 to then a layer was HALF a
-    circuit, which closes by construction never -- that half is the control
+    must close on its own. HALF a circuit never closes: that is the control
     below, read off the first `n_pivots // 2` passes of the same path."""
     for eta in (2, 3, 4, 6, 7, 12):
         d = sg.mandrel_design(DIAM, OMEGA, LENGTH, eta=eta)
@@ -227,7 +225,7 @@ def test_the_pivot_reverses_u_and_never_v():
 
 
 def test_layers_register_on_each_other():
-    """McColl: 'All proceeding layers follow the same pattern.' A layer must
+    """[S58]: 'All proceeding layers follow the same pattern.' A layer must
     trace the layer below it, shifted by whole revolutions, one fibre
     diameter further out. A layer is one whole circuit, both fibre families,
     so it lands on the one below rather than crossing it. Registration is
@@ -291,7 +289,7 @@ def test_the_world_geometry_is_concentric_shells_outside_the_mandrel():
 
 
 # --------------------------------------------------------------------------- #
-# 3. McColl's printed worked example, in the g-code itself
+# 3. [S58]'s printed worked example, in the g-code itself
 # --------------------------------------------------------------------------- #
 def test_fig2a_prints_as_four_passes_ninety_degrees_apart():
     text = sg.generate_mandrel_gcode(DIAM, LENGTH, OMEGA, FIBER, 1, SPEED)
@@ -342,7 +340,7 @@ def test_omega_mode_scales_the_feed_with_the_wall():
                                      speed_mode="omega")
     fs = [float(w[1:]) for l in text.splitlines() for w in l.split()
           if w.startswith("F")]
-    # one F per PLY since 2026-09-03: the nozzle steps out per ply, and the
+    # one F per LAYER: the nozzle steps out per layer, and the
     # feed follows the radius it steps to. 4 layers -> 4 feeds.
     want = [SPEED * (RADIUS + i * 0.05) / RADIUS for i in range(4)]
     check("omega mode emits one F per ply, rising with the wall",
@@ -375,7 +373,7 @@ def test_it_refuses_rather_than_guessing():
     check("an unknown speed mode is refused", name == "ValueError")
     name, _ = _raises(sg.mandrel_design, 0.0, OMEGA, LENGTH)
     check("a zero-diameter mandrel is refused", name == "ValueError")
-    # McColl Fig 2b: 3.25 mm does not close on this mandrel
+    # [S58] Fig 2b: 3.25 mm does not close on this mandrel
     name, msg = _raises(sg.mandrel_design, DIAM, OMEGA, 3.25,
                         max_relative_error=1e-4)
     check("a non-closing length is refused, not rounded to silently",
@@ -407,9 +405,8 @@ def test_a_layer_is_one_whole_circuit():
     steps out `layer_step` (default one fibre diameter) between them. Any
     count from 1 is legal, and every layer ends back at the near end.
 
-    This REVERSES 2026-09-03's meaning, under which a layer was a ply, HALF
-    a circuit, and an odd count stopped at the far end. The control is that
-    meaning's own number: 1 layer must lay N passes, not N/2.
+    The control is a PLY, half a circuit, which would stop an odd count at the
+    far end: 1 layer must lay N passes, not N/2.
 
     RED CONTROLS INCLUDED, because "it emitted something" is not evidence:
       * `layer_step` must move the radii, so the default is not the only
@@ -507,7 +504,7 @@ def test_the_tube_runs_off_the_end_it_finishes_on():
 def test_an_end_turn_tube_is_exactly_what_was_asked():
     """`--tube-pivots`: angle, length AND pore, all built.
 
-    THE CASE that started it: 3 mm rod, 36 deg, 20 mm, 800 um. McColl's Eq
+    THE CASE that started it: 3 mm rod, 36 deg, 20 mm, 800 um. [S58]'s Eq
     3.1 closes there only with N = 2 -- one 7.8 mm diamond, 9 lines of g-code.
     COMPARATORS, none of them the code under test: the PARSER's (u, v) read
     of the emitted file (angle, length, turns, pivot spacing, closure), and
@@ -564,7 +561,7 @@ def test_an_end_turn_tube_is_exactly_what_was_asked():
           "failing (N, paths, angle err, length err, ends, pivots, closed): "
           "%s" % (bad[:4],))
     # a length that closes on its own needs no turn, and then the file IS
-    # McColl's: byte-identical to the length-closed design
+    # [S58]'s: byte-identical to the length-closed design
     mc = mew_tube.TubeDesign(r, w, 2, 1)
     tt = mew_tube.TurnedTubeDesign(r, w, 2, mc.length)
     same = (sg.generate_mandrel_gcode(2 * r, mc.length, w, FIBER, 4, SPEED,

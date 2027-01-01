@@ -19,37 +19,35 @@ the case seen failing on target; the clean run is the GREEN control):
                              engine render already equals the seam's.
   highlight_lights_the_line  RED: `_gce_hl_geometry` reading line n+3
                              (11 mm off; clean: 0.0000 mm).
-                             RED: the pre-2026-10-26 lookup, one merged
-                             time sort cut wherever the fiber changed
-                             (fiber 0 lit only to x=9.7; clean: 8..10, one
-                             piece each). Seen as dashes along a 4-axis ply.
+                             RED: a lookup of one merged time sort cut
+                             wherever the fiber changes (fiber 0 lit only to
+                             x=9.7; clean: 8..10, one piece each), which reads
+                             as dashes along a 4-axis ply.
   option_flip_adds_no_chip   RED: `_gce_record_edits` using
-                             `_gce_model_sync()` (the 2026-10-23 defect: 12
-                             bogus chips per flip).
+                             `_gce_model_sync()` (12 bogus chips per flip).
   insert_form_anchors        RED: `anchor_at(line)` -> `anchor_at(0)`.
   form_session_one_step      RED: `end_group` not folding the session (two
                              undos needed). Cancel: `m.restore` skipped.
   edit_lives_in_anatomy      RED: `_gce_home` returning "n:file" always.
   typed_line_places_edit     RED: `Document.move_to_line` returning before
-                             the move (2026-10-24; replaced the Up/Down case
-                             when those buttons went).
+                             the move.
   typing_is_never_lost       RED: `_gce_edit_finish` not recording the
                              typing (the line gone after Done); `_same_text`
                              as plain equality (the last-line typing never
-                             adopted). Both seen on screen 2026-10-24.
+                             adopted).
   stitch_is_an_edit          RED: the first-to-last-move trim skipped (G28
                              and M104 come through).
   library_edit_is_the_form   RED: `_gce_edit_recipe` always adding a new copy
-                             (2026-10-24; the saved row used to open its own
+                             (the saved row must open the form, not its own
                              panel).
   scale_from_the_form        RED: `_apply_transform` ignoring "scale".
   typed_edit_opens_in_form   RED: `_gce_edit_finish` leaving `typed` set.
   chips_off_is_designer      RED: `_gce_toggle_chip` not calling toggle.
   undo_restores_chips        RED: `_gce_changed` not attaching the snapshots.
   generate_carries_doc       RED: `_build_args_scaffold` override returning
-                             the bare argv. Its badge check was RED against
-                             the first build, which also counted the Export
-                             card's own option rows (5 vs 3).
+                             the bare argv. Its badge check is RED when the
+                             Export card's own option rows are counted (5 vs
+                             3).
   generate_carries_unrecorded_typing
                              RED: the "has changes" test run before the
                              pending typing is recorded.
@@ -61,7 +59,7 @@ the case seen failing on target; the clean run is the GREEN control):
   save_writes_page_text      RED: `save_gcode_as` writing the parse form.
   cad_page_stands_alone      RED: `_gce_full_window` a no-op (the sidebar
                              stays); `_GCE_TYPING` empty (G typed into the
-                             text toggles the overlay). 2026-10-25.
+                             text toggles the overlay).
   tool_speed_on_layer        RED: `_gce_node_scope` giving the whole file
                              (the one-layer checks); the short form off
                              (Type/What/Where showing).
@@ -71,7 +69,7 @@ the case seen failing on target; the clean run is the GREEN control):
                              selected line.
   delete_tool_removes_lines  RED: `_gce_record_edits` skipped (the text and
                              the document part).
-  tree_x_removes_edit        RED: the release's ✕-column branch removed.
+  tree_x_removes_edit        RED: the release's ×-column branch removed.
   tree_is_bars_over_picture  RED not yet shown.
   repeat_row_and_its_undo    RED: places keyed by `chip` alone (0 copies);
                              `_gce_on_step` without its redraw (the row stays
@@ -177,6 +175,10 @@ def linked_text_is_save_text():
           text == m.render().text)
     saved = (app._last_gcode_is_scaffold, app._last_gcode_is_calibration)
     app._last_gcode_is_scaffold, app._last_gcode_is_calibration = True, False
+    # the seam takes plain text, which has no line map and so no layers to
+    # mark; the page and its Save write the ``;LAYER:n`` lines from the map
+    text = "".join(ln for ln in text.splitlines(keepends=True)
+                   if not ln.startswith(";LAYER"))
     try:
         with _CommentsKept():
             seam = app._gcode_for_display_export(m.base_text)
@@ -265,8 +267,8 @@ def _set(entry, value):
 
 
 def _header_len(app):
-    """Lines of the machine start block heading the page's text (Setup's
-    header and start g-code). Fixed line numbers below count from it, so a
+    """Lines of the machine header heading the page's text (Setup's
+    G-code header). Fixed line numbers below count from it, so a
     longer or shorter header leaves them on the same g-code."""
     return sum(1 for o in app._gce_model.render().lines
                if o.chip == "machine:start")
@@ -402,7 +404,7 @@ def typed_line_places_edit():
 
 def library_edit_is_the_form():
     """A saved edit's Edit button in My library opens the My library window
-    on that script (one script library, b98e37b8). The edit in this file
+    on that script (one script library). The edit in this file
     opens the ONE edit form, with the library's choices in it."""
     app = _M["app"]
     m = app._gce_model
@@ -445,7 +447,7 @@ def library_edit_is_the_form():
             app._gce_open_edit(cid)
             pump(0.3)
         _button(app, "Remove from library").invoke()
-        _button(app, "Sure? Remove it").invoke()
+        _button(app, "Confirm remove").invoke()
         pump(0.3)
         check("Remove from library keeps the edit in this file",
               not [r for r in app._gce_library() if r.name == name]
@@ -579,7 +581,7 @@ def scale_from_the_form():
 def typed_edit_opens_in_form():
     app = _M["app"]
     m = app._gce_model
-    # past the machine start block that heads the page (6ce07407)
+    # past the machine header that heads the page
     ln = 30 + _header_len(app)
     app.gce.goto_line(ln)
     app.gce.text.insert("%d.0 lineend" % ln, "\nM117 hello")
@@ -686,10 +688,10 @@ def generate_carries_doc():
 
 def generate_carries_unrecorded_typing():
     """A line typed with no chips yet, and Generate pressed before anything
-    recorded it: the page's Generate still carries it. Reported: an added
-    move never reached the locked simulation, which played the designer's
-    file. The typing was unrecorded (the preview does not adopt typing the
-    render re-spells), so the "has changes" test ran before the record."""
+    recorded it: the page's Generate still carries it. The preview does not
+    adopt typing the render re-spells, so the typing must be recorded before
+    the "has changes" test, or the locked simulation plays the designer's
+    file."""
     app = _M["app"]
     m = app._gce_model
     snap = m.snapshot()
@@ -1057,7 +1059,7 @@ def delete_tool_removes_lines():
 
 
 def tree_x_removes_edit():
-    """The ✕ at the end of an edit's bar in the tree deletes the edit."""
+    """The × at the end of an edit's bar in the tree deletes the edit."""
     app, root = _M["app"], _M["root"]
     m = app._gce_model
     cid = _M["tool_dwell"]
@@ -1077,7 +1079,7 @@ def tree_x_removes_edit():
     app._gce_tree_release(ev)
     pump(0.3)
     _hide()
-    check("the ✕ on an edit's row removes it",
+    check("the × on an edit's row removes it",
           cid not in [c.id for c in m.changes] and not tree.exists(iid),
           f"spot={x, y}")
 
@@ -1528,7 +1530,7 @@ def cad_page_stands_alone():
     included, and the page's tools ride in the top row; G toggles the
     g-code overlay unless the key is typing."""
     app, root = _M["app"], _M["root"]
-    # The status row stays on every page (6146e5d2): a refusal or a run's
+    # The status row stays on every page: a refusal or a run's
     # result is written there, and a row folded away on Simulation or the
     # G-code window put it where no one could see it.
     st = app._shell_status
@@ -1576,9 +1578,9 @@ def cad_page_stands_alone():
 def page_flavor_sets_tube_feeds():
     """Aerotech picked on THIS page (the Machine page still Klipper): a 4-axis
     tube's export must carry split feeds, F linear + E rotary, because the
-    page spells it for an Aerotech, which runs F as the X rate. RED before
-    (2026-10-28): the feeds followed the Machine page alone and the export
-    was `LINEAR ... F800` with no E -- 1.9x the surface speed on a real rig.
+    page spells it for an Aerotech, which runs F as the X rate. RED: feeds that
+    follow the Machine page alone export `LINEAR ... F800` with no E -- 1.9x the
+    surface speed on a real rig.
     Picked back to Klipper, no E may survive: Klipper would extrude it."""
     app = _M["app"]
     coll = app.s_collector.get()

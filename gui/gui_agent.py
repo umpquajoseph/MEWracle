@@ -3471,7 +3471,7 @@ class _AgentMixin(_AgentCommandsMixin):
         label = meta.get("label") or key
         where = meta.get("where") or "G-code window › Parameters"
         gui_finder.ring(self, cell["w"], ())
-        self.status.set("“%s” is in %s." % (label, where))
+        self.status.set("%s: %s" % (label, where))
 
         def reply():
             return {"label": label, "where": where, "setting": key,
@@ -3483,7 +3483,7 @@ class _AgentMixin(_AgentCommandsMixin):
         if not self._agent_on_screen(w, where):
             self._agent_show_page_of(w, where)
         gui_finder.ring(self, w, ())
-        self.status.set("“%s” is in %s." % (label, where))
+        self.status.set("%s: %s" % (label, where))
 
         def reply():
             out = {"label": label, "where": where,

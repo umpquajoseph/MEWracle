@@ -1,6 +1,6 @@
-"""Term A -- the cylindrical placement deviation (Neuhaus 2025 Eqs 1-5).
+"""Term A -- the cylindrical placement deviation ([S73] Eqs 1-5).
 
-Neuhaus, Loewner, Heymann, Webering, Synofzik, Blume & Blume, "Fiber deviation
+[S73], Loewner, Heymann, Webering, Synofzik, Blume & Blume, "Fiber deviation
 and optimized toolpath strategies in melt electrowriting of tubular scaffolds",
 Materials & Design 254 (2025) 114147, doi 10.1016/j.matdes.2025.114147, CC BY.
 The model is Neuhaus's, ported and cited, never claimed;
@@ -25,7 +25,7 @@ THE THREE TRAPS -- each gives wrong numbers rather than an error:
   1. `S` IS MEASURED FROM THE MANDREL AXIS, so it tracks the radius at a fixed
      gap: `S = r + 0.75*gap`. Holding Fig 3D's printed "S = 3.8" flat gives
      251 um at r = 2 against a measured ~136, worsening as the mandrel shrinks.
-  2. `S` ALSO FALLS WITH PRINT SPEED (`S(v) = 3.8 - 0.002*v`, Neuhaus's own
+  2. `S` ALSO FALLS WITH PRINT SPEED (`S(v) = 3.8 - 0.002*v`, [S73]'s own
      best-agreement variant): a constant S over-predicts by ~27% at 100 mm/s.
      That slope is one rig's fit, so it is a Calibration field defaulting to 0.
   3. AT alpha = 90 THE ROOT SITS ON THE DOMAIN EDGE `phi = R_cir/r`, so
@@ -42,7 +42,7 @@ import math
 
 import numpy as np
 
-#: Neuhaus's calibrated constants, read from the Fig 3 panel insets. Test
+#: [S73]'s calibrated constants, read from the Fig 3 panel insets. Test
 #: fixtures, and the values to type into a Calibration when reproducing the
 #: paper -- NOT defaults (they are one rig, PCL Mn 45k, 1 mm gap, 0.25 mm
 #: nozzle, 10 kPa, 2 kV, 85 degC, fibre 31 +/- 3 um).
@@ -59,13 +59,13 @@ NEUHAUS_FIG3 = {
 #: `R_ax > R_cir` always: the physical signature of a collector that curves away
 #: circumferentially but not axially.
 def fig3c_lag_radii(speed):
-    """Neuhaus Fig 3C's fitted (R_ax, R_cir) in mm at print speed `speed` mm/s."""
+    """[S73] Fig 3C's fitted (R_ax, R_cir) in mm at print speed `speed` mm/s."""
     return (13.25 - 15.1 * speed ** -0.0674,
             4.96 - 6.61 * speed ** -0.1475)
 
 
 # --------------------------------------------------------------------------- #
-# The model -- Neuhaus Eqs 1-5
+# The model -- [S73] Eqs 1-5
 # --------------------------------------------------------------------------- #
 def contact_point(phi, r, R_ax, R_cir):
     """Eq 1 -- the locus of possible contact points.
@@ -198,11 +198,11 @@ def support_length(r, gap, speed=None, frac=0.75, speed_coeff=0.0):
 
     S is measured from the mandrel AXIS to a virtual point below the nozzle at
     roughly 3/4 of the surface-to-nozzle gap, so it tracks the mandrel radius
-    (trap 1). `speed_coeff` is trap 2: Neuhaus's best-agreement variant is
+    (trap 1). `speed_coeff` is trap 2: [S73]'s best-agreement variant is
     `-0.002` mm per mm/s, but that is one rig's fit, so it defaults to 0 here
     and lives in the Calibration.
 
-    Neuhaus calls S the model's weak point ("predicting or measuring the length
+    [S73] calls S the model's weak point ("predicting or measuring the length
     S... remains difficult") and fits it -- but `S = r + 0.75*gap - 0.002*v`
     reproduces all four Fig 3 panels, so it may be geometry plus one speed
     coefficient rather than a free parameter. One rig is not two.
@@ -292,26 +292,26 @@ def circumferential_lag(lag_distance, radius, gap):
 
     THE PLANAR LIMIT IS EXACT AND UNCHANGED. `theta - arcsin(sin(theta)/(1 +
     H/r)) -> tan(theta)*H/r` as `r -> inf`, so `r*phi -> H*tan(theta) = R_ax`:
-    the ellipse becomes Neuhaus's planar circle, which is the one property
+    the ellipse becomes [S73]'s planar circle, which is the one property
     `r/(r+H)` was kept for in the first place.
 
-    IT IS SELF-BOUNDING, which the ratio form was not. As `theta -> 90 deg`
+    IT IS SELF-BOUNDING, which the ratio form is not. As `theta -> 90 deg`
     the arc tends to `r*arccos(r/(r+H))` -- exactly `tangency_arc`, the
     farthest round the mandrel a straight jet can reach -- from BELOW and
-    without ever touching it. So `cap_circumferential_lag` can no longer fire
-    on this path, and the `info["lag_arc_saturated"]` channel it feeds now
+    without ever touching it. So `cap_circumferential_lag` cannot fire
+    on this path, and the `info["lag_arc_saturated"]` channel it feeds
     stays quiet for a derived R_cir. The cap call is kept because a CALIBRATED
     ratio (`Calibration.mandrel_lag_circ/_axial`) still reaches the same
     formation sites and is still unbounded.
 
-    THE COST, stated because it is the reason to look twice. Against Neuhaus
+    THE COST, stated because it is the reason to look twice. Against [S73]
     Fig 3C's fitted radii over 20-100 mm/s at r = 3, H = 1 this is **20.7%
     RMS** where `R_ax*r/(r+H)` was **2.0%**, and it is low on all three Fig 3
     panels (-6.5% / -16.9% / -12.8% on 3A / 3B / 3D). End to end the 45 deg
-    deviation moves less -- 3.5% and 6.8% low on 3A and 3D against Neuhaus's
+    deviation moves less -- 3.5% and 6.8% low on 3A and 3D against [S73]'s
     own measured pair -- because `deviation()` is much flatter in R_cir than
     R_cir is in R_ax. Either the constant-normal-angle premise is not what sets
-    the landing azimuth, or Neuhaus's independently fitted R_cir absorbs
+    the landing azimuth, or [S73]'s independently fitted R_cir absorbs
     something this geometry does not carry; nothing here settles which.
 
     WHY THE AGREEMENT IS SPENT ANYWAY. `R_ax*r/(r+H)` is the FIRST-ORDER term
@@ -349,12 +349,12 @@ def lag_radii_from_jet(lag_distance, radius, gap, model=None):
 
     TWO LIMITS this function cannot fix, and the first one CHANGED SHAPE when
     the exact form replaced the ratio. The r-dependence is still validated at
-    ONE radius (Neuhaus measured the ellipse at r = 3 mm only) and Fig 3D's
-    radius sweep still mildly disfavours ANY r-dependence; what is new is that
-    the exact form no longer reproduces the fitted radii themselves, so "the
-    ratio is right at r = 3" is no longer available as a defence either. And
-    our flat lag law caps at 1.148*H against Hrynevich's 2.86*H asymptote and
-    Neuhaus's measured 2.18*H at 100 mm/s, running up to 31% under the curve it
+    ONE radius ([S73] measured the ellipse at r = 3 mm only) and Fig 3D's
+    radius sweep still mildly disfavours ANY r-dependence; and
+    the exact form does not reproduce the fitted radii themselves, so "the
+    ratio is right at r = 3" is not available as a defence either. And
+    our flat lag law caps at 1.148*H against [S3]'s 2.86*H asymptote and
+    [S73]'s measured 2.18*H at 100 mm/s, running up to 31% under the curve it
     was fitted to beyond ~6*CTS; term A inherits that ceiling, and fixing it in
     `mew_physics` would improve term A for free.
     """
@@ -476,7 +476,7 @@ def lag_arc_from_curvature(lag_distance, k, gap):
         raise ValueError(
             "lag_arc_from_curvature: k=%r with gap=%r gives k*gap=%r, "
             "at or past %r of the pole at k*gap = -1 -- the nozzle would "
-            "sit %.1f%% of the way from a concave surface to its centre "
+            "sit %.1f%% of the way from a concave surface to its center "
             "of curvature (radius %r mm), where the projection factor is "
             "%r and diverging. Nothing published measures lag on a "
             "concave collector at all, so this refuses rather than "
@@ -529,7 +529,7 @@ def lag_radii_from_curvature(lag_distance, k1, k2, gap):
         no anisotropy factor and amplitude absorbed all of it". Separating
         them needs a doubly-curved patch with k1 != k2.
 
-    THE r-DEPENDENCE IS DISFAVOURED; KEPT ONLY FOR THE PLANAR LIMIT. Neuhaus's
+    THE r-DEPENDENCE IS DISFAVOURED; KEPT ONLY FOR THE PLANAR LIMIT. [S73]'s
     raw radius-sweep prints (r in [2, 3] mm) rank this factor's r-dependence
     LAST of three hypotheses (MANDREL_LAG_DERIVATION.md 11, item 2), and the exact
     arc is 20.7% RMS against Fig 3C's fitted radii where the retired ratio was 2.0% (`circumferential_lag`'s docstring). It
@@ -537,9 +537,7 @@ def lag_radii_from_curvature(lag_distance, k1, k2, gap):
     the form the cylinder path ships; this function inherits every caveat.
 
     CONCAVE (k < 0) -- ADMITTED, BOUNDED, AND EVERY NUMBER IS A PREDICTION.
-    Concave is in v1 so the model can be compared against
-    Terranova, whose validation collector carries a concave region
-    and is the only external comparator this model has. A concave direction
+    A concave direction
     returns a LONGER arc than the flat lag; past the steepest incidence the
     patch allows it is held at its reach bound (`lag_arc_from_curvature`),
     and `k*gap <= -CONCAVE_POLE_FRACTION` raises. Nothing published measures
@@ -581,11 +579,9 @@ def tangency_arc_from_curvature(k, gap):
     `k = 1e-14`, 12.6% out at `1e-16`, and returns EXACTLY 0.0 at `1e-18`,
     where `1 + k*gap` rounds to 1 and `acos(1.0)` is 0. Zero is not a large
     bound, it is the tightest possible one -- a nearly flat direction would
-    have had its lag clamped to nothing, which is the opposite of "a flat
-    collector has no reachability limit" and would have been a plausible small
-    number rather than an error. The two forms agree to 2.2e-16 relative at
-    every rig in 12.5's seven-rig table, so this is a repair at the limit and
-    not a change to any geometry anyone has printed.
+    have its lag clamped to nothing, a plausible small number rather than an
+    error. The two forms agree to 2.2e-16 relative at
+    every rig in 12.5's seven-rig table.
 
     k <= 0 (FLAT OR CONCAVE): returns `math.inf`. Flat (k=0) is the divergent
     limit above, evaluated exactly rather than approached. Concave (k<0) has no
@@ -660,7 +656,7 @@ def deviation_from_calibration(cal, r, alpha_deg, gap, speed=None):
     zero deviation. `S` comes from `support_length` unless the calibration
     overrides it with a fitted scalar.
 
-    **This is the STANDALONE Neuhaus evaluator, not the deposition path, and it
+    **This is the STANDALONE [S73] evaluator, not the deposition path, and it
     is the one caller that reads the two radii as ABSOLUTE lengths.** That is
     what makes it a faithful port of Eqs 1-5 and it is why the Fig 3 fixture can
     quote his numbers directly. A print goes through
@@ -696,7 +692,7 @@ def deviation_from_calibration(cal, r, alpha_deg, gap, speed=None):
 # decomposes about the direction of travel -- ALONG-track to the tracker's
 # scalar lag, CROSS-track to a lateral PRE-OFFSET of the nozzle path -- and so
 # `mew_physics.integrate_contact_path_2nd` needs no change at all.  SIGN TRAP:
-# this is the PREDICTION (where the fibre lands, +D); Neuhaus's Strategy-1
+# this is the PREDICTION (where the fibre lands, +D); [S73]'s Strategy-1
 # COMPENSATION, which a generator would apply, is -D.  Do not swap them.
 
 
@@ -704,7 +700,7 @@ def unrolled_contact(alpha_deg, r, S, R_ax, R_cir):
     """Eq 4's equilibrium contact, unrolled about the nozzle: `(u, v) >= 0` mm.
 
     `u` is axial and `v` is circumferential ARC LENGTH, both measured from the
-    nozzle's projection on the surface, in the quadrant Neuhaus parameterises
+    nozzle's projection on the surface, in the quadrant [S73] parameterises
     (his travel direction is `-(cos alpha, sin alpha)`, so his contact is at
     positive u and v).  `ContactPlacement` maps that quadrant onto an arbitrary
     heading with the cylinder's two mirror symmetries.
@@ -737,11 +733,11 @@ class ContactPlacement(object):
                      5's deviation as a signed vector in the unrolled frame.
 
     THE TWO SYMMETRIES, and why there is no sign hunt.  The cylinder plus a
-    fixed nozzle is symmetric under `u -> -u` and under `v -> -v`.  Neuhaus
+    fixed nozzle is symmetric under `u -> -u` and under `v -> -v`.  [S73]
     solves travel `-(cos alpha, sin alpha)` and finds the contact at
     `(+u_c, +v_c)`, so for ANY heading it is at
     `(-sign(d_u)*u_c, -sign(d_v)*v_c)` with alpha the angle between travel and
-    the axis.  Reversing the rotation flips only `v`, which reproduces Neuhaus's
+    the axis.  Reversing the rotation flips only `v`, which reproduces [S73]'s
     own observed alternating line spacing for free.
 
     R_ax IS the flat jet lag, so it is passed in per call
@@ -819,7 +815,7 @@ class ContactPlacement(object):
         at the bare radius, so `mew_deposition` never calls it.
 
         ``CylinderFrame`` keeps coordinates unrolled at the bare radius, while a
-        later fibre lands on the wall at ``R0 + h``.  Neuhaus's ``r`` is that
+        later fibre lands on the wall at ``R0 + h``.  [S73]'s ``r`` is that
         local surface radius, entering both the support distance and the
         circumferential lag radius, so the bare surface reuses this instance and
         anything else caches an equivalent local model.  An explicitly
@@ -972,7 +968,7 @@ class CurvedPlacement(object):
       along-track trail, which is the half the deposition loop consumes, and
       NO cross-track offset. `resolve` therefore returns `off_u = off_v = 0`
       by refusal, not because a doubly-curved collector has no lateral
-      deviation. On a cylinder Neuhaus measured one.
+      deviation. On a cylinder [S73] measured one.
 
     SO A CYLINDER MUST NOT COME HERE, and does not: when one principal
     curvature is exactly zero the patch IS locally a cylinder, Eq 4's premise
