@@ -129,7 +129,7 @@ datas = vtk_datas + mpl_datas + [
 # A frozen app has no Git checkout. Carry the release version and the source
 # revision so print headers and Print History can identify the build that
 # produced a file. Bump VERSION with each published release.
-VERSION = "1.2.0-beta"
+VERSION = "1.2.1-beta"
 build_version = "%s (%s)" % (VERSION, HEAD[:7])
 os.makedirs("build", exist_ok=True)
 build_version_path = os.path.join("build", "mewracle_build_version.txt")
