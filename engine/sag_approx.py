@@ -643,7 +643,8 @@ class _Structure:
     as searching every layer, 2-6x faster at 30-100 layers.
 
     A periodic frame (the four-axis mandrel) keeps the single all-layers
-    index: its seam machinery lives in `g2f._SegIndex`."""
+    index: its seam machinery lives in `g2f._SegIndex`. Its rest heights skip
+    the layers that cannot matter another way, `_cull`."""
 
     def __init__(self, cell, period=None, near_layers=None, extent=None,
                  reach=None, rest_layers=None):
@@ -674,6 +675,10 @@ class _Structure:
         self.n = 0
         self.prev_lo = 0
         self.prev_hi = 0
+        # first segment id of each committed layer, and each fibre's block
+        # maxima of height (`_block_tops`); read by `_cull`
+        self._layer_lo = []
+        self._tops = {}
         self._flat = None
         # near/deep split (see the class docstring); inert unless `layered`
         self._layers = []             # the near layers: [grid, seg_hi, fids,
@@ -723,6 +728,7 @@ class _Structure:
                 fid=np.full(x0.size, fid, dtype=np.int64)))
             self.n += x0.size
         self.prev_lo, self.prev_hi = start, self.n
+        self._layer_lo.append(start)
         self._flat = None
         if self.layered:
             self._layers.append([layer_grid, self.n, fids, False])
@@ -898,6 +904,42 @@ class _Structure:
             cat["len2"] = np.maximum(cat["dx"] ** 2 + cat["dy"] ** 2, 1e-18)
             self._flat = cat
         return self._flat
+
+    def tops(self, fid):
+        """Largest height in each run of `_CULL_BLOCK` profile samples of
+        committed fibre `fid`, each run taking in the next one's first."""
+        got = self._tops.get(fid)
+        if got is None:
+            z = self.f_z[fid]
+            st = np.arange(0, z.size, _CULL_BLOCK)
+            got = np.maximum.reduceat(z, st)
+            got[:-1] = np.maximum(got[:-1], z[st[1:]])
+            self._tops[fid] = got
+        return got
+
+    def top_within(self, fid, a0, a1):
+        """Upper bound on fibre `fid`'s height anywhere on arcs a0..a1."""
+        out = np.empty(fid.size, dtype=np.float64)
+        order = np.argsort(fid, kind="stable")
+        of = fid[order]
+        bounds = np.r_[np.flatnonzero(np.r_[True, of[1:] != of[:-1]]), of.size]
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            f = int(of[a])
+            idx = order[a:b]
+            arcs = self.f_arc[f]
+            tops = self.tops(f)
+            n = tops.size
+            i0 = np.clip(np.searchsorted(arcs, a0[idx], side="right") - 1,
+                         0, arcs.size - 1) // _CULL_BLOCK
+            i1 = np.clip(np.searchsorted(arcs, a1[idx], side="left"),
+                         0, arcs.size - 1) // _CULL_BLOCK
+            # max over tops[i0..i1]: reduceat's even slots are those ranges
+            # (the sentinel keeps an end of `n` a legal index)
+            ends = np.empty(2 * idx.size, dtype=np.int64)
+            ends[0::2] = i0
+            ends[1::2] = np.minimum(i1 + 1, n)
+            out[idx] = np.maximum.reduceat(np.r_[tops, -np.inf], ends)[0::2]
+        return out
 
     def z_at(self, fid, arc):
         """Solved centreline height of committed fibre `fid` at arc position
@@ -1322,6 +1364,113 @@ def _rest_at(arcs, px, py, pairs, struct, s, floor, protect=None):
     tot = int(cnt.sum())
     if tot == 0:
         return out
+    # the query's circumferential coordinate, folded once per point
+    yq = struct.grid._wrap_q(py) if pairs.periodic else py
+    tiers = [np.flatnonzero(cnt > 0)]
+    if pairs.periodic and len(struct._layer_lo) > _REST_LAYERS:
+        # the nearest layers first, then only what could still rise above them
+        older = pairs.sj[tiers[0]] < struct._layer_lo[-_REST_LAYERS]
+        tiers = [tiers[0][~older], tiers[0][older]]
+    for tier, pid in enumerate(tiers):
+        if pid.size:
+            _rest_blocks(out, px, yq, pairs, struct, s, fl, protect,
+                         *_cull(out, arcs, px, py, yq, pairs, struct, s, fl,
+                                lo[pid], cnt[pid], pid, tops=tier > 0))
+    return out
+
+
+def _strand(pairs, fl, p):
+    """(segment id, x0, y0, dx, dy, length squared) of the lower strand of
+    pairs `p`: the stored piece under a periodic frame, else the segment."""
+    j = pairs.sj[p]
+    if pairs.periodic:
+        dx, dy = pairs.sdx[p], pairs.sdy[p]
+        return (j, pairs.sx0[p], pairs.sy0[p], dx, dy,
+                np.maximum(dx * dx + dy * dy, 1e-18))
+    return j, fl["x0"][j], fl["y0"][j], fl["dx"][j], fl["dy"][j], fl["len2"][j]
+
+
+#: query points, and profile samples, per block of `_cull`'s bounds
+_CULL_BLOCK = 32
+
+
+def _cull(out, arcs, px, py, yq, pairs, struct, s, fl, lo, cnt, pid, tops):
+    """The parts of windows (`lo`, `cnt`, of pairs `pid`) that could raise
+    `out`, as the same three arrays. Same rest heights, bit for bit.
+
+    A long window is cut at every `_CULL_BLOCK`-th query point, and a stretch
+    of arc length L is dropped whole when it cannot touch its strand: its
+    first point lies more than `s + L` away. A near-parallel pair's window is
+    its whole segment, most of it out of reach.
+
+    `tops` also drops a stretch whose strand tops out at or below `out - s`: a
+    rest height is a maximum over contacts and a contact reaches at most `s`
+    above its strand. Across the stretch the closest point on the strand moves
+    at most L, which bounds the piece of strand asked about. On a tube every
+    layer retraces the ones below over its whole length, and without this the
+    time grew with the square of the layer count."""
+    B = _CULL_BLOCK
+    long = tops | (cnt > B)
+    if not long.any():
+        return lo, cnt, pid
+    keep = [(lo[~long], cnt[~long], pid[~long])]
+    lo, cnt, pid = lo[long], cnt[long], pid[long]
+    if tops:
+        low = np.minimum.reduceat(out, np.arange(0, out.size, B))
+    if pairs.periodic:
+        # how many times the path has crossed the seam, at each point: read off
+        # the folded coordinate's own jumps, because a point within rounding of
+        # the seam folds to a side `py / period` can disagree about
+        turn = np.cumsum(np.r_[False, np.abs(np.diff(yq) - np.diff(py))
+                                      > 0.5 * struct.period])
+    b0 = lo // B
+    nb = (lo + cnt - 1) // B - b0 + 1
+    ends = np.cumsum(nb)
+    a = 0
+    while a < nb.size:
+        b = max(a + 1, int(np.searchsorted(ends, (ends[a] - nb[a])
+                                           + _REST_BLOCK_CANDIDATES,
+                                           side="right")))
+        n = nb[a:b]
+        w = np.repeat(np.arange(a, b, dtype=np.int64), n)
+        blk = b0[w] + (np.arange(w.size, dtype=np.int64)
+                       - np.repeat(np.cumsum(n) - n, n))
+        q0 = np.maximum(lo[w], blk * B)
+        q1 = np.minimum(lo[w] + cnt[w], (blk + 1) * B)
+        p = pid[w]
+        L = arcs[q1 - 1] - arcs[q0]
+        j, x0, y0, dx, dy, len2 = _strand(pairs, fl, p)
+        wx, wy = px[q0] - x0, yq[q0] - y0
+        t = (wx * dx + wy * dy) / len2
+        tc = np.clip(t, 0.0, 1.0)
+        # the slacks absorb rounding
+        live = np.hypot(wx - dx * tc, wy - dy * tc) < (s + L) * (1.0 + 1e-9)
+        if pairs.periodic:
+            # a stretch that crosses the seam jumps a circumference in the
+            # folded coordinate, so it is always read
+            wraps = turn[q0] != turn[q1 - 1]
+            live |= wraps
+        if tops:
+            e = np.flatnonzero(live & ~wraps if pairs.periodic else live)
+            pe, je = p[e], j[e]
+            dt = L[e] / np.sqrt(len2[e]) * (1.0 + 1e-9) + 1e-9
+            t0 = np.clip(t[e] - dt, 0.0, 1.0)
+            t1 = np.clip(t[e] + dt, 0.0, 1.0)
+            if pairs.periodic:
+                sp0 = pairs.st0[pe]
+                span = pairs.st1[pe] - sp0
+                t0, t1 = sp0 + t0 * span, sp0 + t1 * span
+            slen, arc0 = fl["slen"][je], fl["arc0"][je]
+            top = struct.top_within(fl["fid"][je], arc0 + t0 * slen,
+                                    arc0 + t1 * slen)
+            live[e] = top + s > low[blk[e]] - 1e-9
+        keep.append((q0[live], (q1 - q0)[live], p[live]))
+        a = b
+    return tuple(np.concatenate([k[i] for k in keep]) for i in range(3))
+
+
+def _rest_blocks(out, px, yq, pairs, struct, s, fl, protect, lo, cnt, pid):
+    """Fold the contacts of windows (`lo`, `cnt`) of pairs `pid` into `out`."""
     # The candidates (every pair x every query point in its arc window) are
     # expanded a block of pairs at a time, at most _REST_BLOCK_CANDIDATES per
     # block (a single pair over the budget is still one block). A 20-layer
@@ -1331,14 +1480,13 @@ def _rest_at(arcs, px, py, pairs, struct, s, floor, protect=None):
     # running maximum into `out`, so the blocks give the same bits in any order.
     ends = np.cumsum(cnt)
     a = 0
-    while a < pairs.size:
+    while a < cnt.size:
         b = int(np.searchsorted(ends, (ends[a] - cnt[a])
                                 + _REST_BLOCK_CANDIDATES, side="right"))
-        b = max(b, a + 1)
-        _rest_block(out, arcs, px, py, pairs, struct, s, fl, protect,
-                    lo, cnt, a, min(b, pairs.size))
+        b = min(max(b, a + 1), cnt.size)
+        _rest_block(out, px, yq, pairs, struct, s, fl, protect,
+                    lo[a:b], cnt[a:b], pid[a:b])
         a = b
-    return out
 
 
 #: candidates one `_rest_at` block expands; ~15 float64 arrays of this length
@@ -1346,28 +1494,19 @@ def _rest_at(arcs, px, py, pairs, struct, s, floor, protect=None):
 _REST_BLOCK_CANDIDATES = 2_000_000
 
 
-def _rest_block(out, arcs, px, py, pairs, struct, s, fl, protect, lo, cnt,
-                a, b):
-    """`_rest_at`'s candidate expansion and contact maximum for pairs a..b-1,
-    folded into `out` in place."""
-    cnt = cnt[a:b]
+def _rest_block(out, px, yq, pairs, struct, s, fl, protect, lo, cnt, pid):
+    """`_rest_blocks`' candidate expansion and contact maximum for one block
+    of windows, folded into `out` in place."""
     tot = int(cnt.sum())
     if tot == 0:
         return
     cpt = (np.arange(tot, dtype=np.int64)
            - np.repeat(np.cumsum(cnt) - cnt, cnt)
-           + np.repeat(lo[a:b], cnt))
-    cpr = np.repeat(np.arange(a, b, dtype=np.int64), cnt)
-    j = pairs.sj[cpr]
+           + np.repeat(lo, cnt))
+    cpr = np.repeat(pid, cnt)
     X = px[cpt]
-    Y = (struct.grid._wrap_q(py[cpt]) if pairs.periodic else py[cpt])
-    if pairs.periodic:
-        x0, y0 = pairs.sx0[cpr], pairs.sy0[cpr]
-        dx, dy = pairs.sdx[cpr], pairs.sdy[cpr]
-        len2 = np.maximum(dx * dx + dy * dy, 1e-18)
-    else:
-        x0, y0 = fl["x0"][j], fl["y0"][j]
-        dx, dy, len2 = fl["dx"][j], fl["dy"][j], fl["len2"][j]
+    Y = yq[cpt]
+    j, x0, y0, dx, dy, len2 = _strand(pairs, fl, cpr)
     t = np.clip(((X - x0) * dx + (Y - y0) * dy) / len2, 0.0, 1.0)
     hx = X - (x0 + dx * t)
     hy = Y - (y0 + dy * t)

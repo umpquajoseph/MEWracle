@@ -5083,6 +5083,14 @@ def _self_contact_pairs(arcs, xo, yo, diameter, cell, fuse_sink=0.0,
     d_nom = float(diameter) if dloc is None else float(dloc.max())
     arc_gap = _SELF_CONTACT_ARC * d_nom
 
+    # A COARSE CELL IS ONLY EVER A COST HERE. The pair test below is exact, so
+    # the cell decides how many pairs are looked at and never which ones are
+    # kept, and a caller may be running on a grid sized for something else: the
+    # approximate solver's own is 6 diameters and at least 0.35 mm, which on a
+    # 15 um tube handed each point about 1600 candidates and made this check 88%
+    # of the solve. The contact cell is the widest this query has any use for.
+    cell = min(float(cell), _hash_cell(d_nom))
+
     fp = _footprint_frame(frame)
     idx = _SegIndex(cell, period=period, frame=fp)
     idx.add_fiber(np.column_stack([X, Y, np.zeros(n)]),
